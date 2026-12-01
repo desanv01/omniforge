@@ -64,6 +64,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/profiles -p 'test_diagnostic_journal_contract.py' -v
       - name: Check migration reconciliation contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
+      - name: Check supplied backup integrity contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/backup -v
       - name: Check explicit worker configuration with injected I/O
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/worker -v
       - name: Check read-only evidence tool arguments
@@ -138,6 +140,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest tests.integration.scheduler.core_cancellation -v
       - name: Check migration reconciliation contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
+      - name: Check supplied backup integrity contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/backup -v
       - name: Check authenticated event streams and physical read settlement
         run: uv run --locked --no-sync python -B -m tests.integration.core.streaming_runner
   generated-client:
