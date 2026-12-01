@@ -169,6 +169,7 @@ jobs:
           from tests.integration.core.investigator_artifacts import ArtifactListCoreProof
           from tests.integration.core.investigator_search import InvestigatorSearchCoreProof
           from tests.integration.core.run_timeline_storage import RunTimelineStorageCoreProof
+          from tests.integration.provider.case_artifact_listing import CaseArtifactListingCoreProof
 
           def require(condition):
               if not condition:
@@ -194,6 +195,7 @@ jobs:
               (ArtifactListCoreProof, 5, "Investigator artifact listing"),
               (RunTimelineStorageCoreProof, 3, "Run timeline storage"),
               (InvestigatorSearchCoreProof, 4, "Authorized exact evidence search"),
+              (CaseArtifactListingCoreProof, 3, "Investigator listing composition"),
           )
           try:
               for fixture, expected, name in checks:
