@@ -8,6 +8,7 @@ import re
 import secrets
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -179,22 +180,77 @@ def storage_diagnostic(error):
     return result
 
 
-def prepare(runner):
-    root = Path(tempfile.mkdtemp(prefix="omniforge-app-import-", dir=runner.temporary))
-    config = root / "application.json"
+def storage_parent_identity(path, checkout):
+    if (path.resolve(strict=True) != path or path.is_symlink() or not path.is_dir()
+            or checkout.resolve(strict=True) != checkout or not checkout.is_dir()
+            or path.is_relative_to(checkout) or checkout.is_relative_to(path)):
+        raise ValueError("Unexpected synthetic storage parent identity")
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        current = path.stat()
+        with Path(f"/proc/self/fdinfo/{descriptor}").open("rb") as source:
+            raw = source.read(4097)
+        identifiers = re.findall(rb"^mnt_id:\s*([0-9]+)\s*$", raw, re.M)
+        if (not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino)
+                or Path(os.readlink(f"/proc/self/fd/{descriptor}")) != path
+                or len(raw) > 4096 or len(identifiers) != 1):
+            raise ValueError("Unexpected synthetic storage parent identity")
+        return int(identifiers[0]), info.st_dev
+    finally:
+        os.close(descriptor)
+
+
+def qualify_storage(temporary, candidate):
+    root = Path(tempfile.mkdtemp(prefix="omniforge-app-import-", dir=temporary))
     artifacts = root / "artifacts"
     artifacts.mkdir(mode=0o700)
     paths = (artifacts / "staging", artifacts / "blobs")
     for path in paths:
         path.mkdir(mode=0o700)
     try:
-        for path in (artifacts, *paths):
+        for path in (root, artifacts, *paths):
             private_directory(path)
         storage_paths(artifacts, paths)
     except (OSError, Problem, ValueError) as error:
-        emit("storage_qualification", status="unsupported", **storage_diagnostic(error))
+        emit("storage_qualification", candidate=candidate, status="unsupported", **storage_diagnostic(error))
         raise
-    emit("storage_qualification", status="qualified", profile="primary-local-ext4-or-xfs")
+    emit("storage_qualification", candidate=candidate, status="qualified", profile="primary-local-ext4-or-xfs")
+    return root, artifacts
+
+
+def select_storage(runner, checkout):
+    try:
+        default_identity = storage_parent_identity(runner.temporary, checkout)
+    except (OSError, ValueError):
+        emit("storage_qualification", candidate="runner_temp", status="unsupported", check="parent_identity")
+        raise
+    try:
+        return qualify_storage(runner.temporary, "runner_temp")
+    except Problem as error:
+        diagnostic = storage_diagnostic(error)
+        # Only a known production durability refusal permits another candidate.
+        # Ownership, canonical identity, IO and unexpected failures remain fatal.
+        if (error.status != 503 or error.code != "import_application_unavailable"
+                or error.category != "storage" or diagnostic.get("check") not in {"descriptor_mount", "kernel_device"}):
+            raise
+    alternate = Path("/tmp")
+    try:
+        if storage_parent_identity(runner.temporary, checkout) != default_identity:
+            raise ValueError("Unexpected synthetic storage parent identity")
+        alternate_identity = storage_parent_identity(alternate, checkout)
+    except (OSError, ValueError):
+        emit("storage_qualification", candidate="alternate_tmp", status="unsupported", check="parent_identity")
+        raise
+    if alternate_identity[0] == default_identity[0] or alternate_identity[1] == default_identity[1]:
+        emit("storage_qualification", candidate="alternate_tmp", status="unsupported", check="distinct_mount_device")
+        raise ValueError("No qualified synthetic storage parent")
+    return qualify_storage(alternate, "alternate_tmp")
+
+
+def prepare(runner):
+    root, artifacts = select_storage(runner, Path(os.environ["GITHUB_WORKSPACE"]))
+    config = root / "application.json"
     password = secrets.token_urlsafe(36)
     cluster = provision_database(runner, password)
     url = URL.create("postgresql+psycopg", username=OWNER, password=password,
