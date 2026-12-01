@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from services.api import evidence
+from services.api.evidence_import import ImportService, build_router as import_router
 from services.api.contracts import (ArtifactAssociation, ArtifactPage, Capabilities, Capability, Case,
                                    CaseCreate, CasePage, DependencyHealth, ERROR_RESPONSES,
                                    ErrorEnvelope, Health)
@@ -31,11 +32,15 @@ from services.api.streams import PrincipalContext, StreamService
 bearer = HTTPBearer(auto_error=False)
 
 
-def create_app(settings=None, *, stream_policy=None):
+def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None):
     @asynccontextmanager
     async def lifespan(app):
+        await app.state.imports.activate(import_fixture_manifest)
         yield
-        await app.state.event_streams.aclose()
+        try:
+            await app.state.imports.close()
+        finally:
+            await app.state.event_streams.aclose()
         if app.state.engine:
             app.state.engine.dispose()
 
@@ -274,10 +279,12 @@ def create_app(settings=None, *, stream_policy=None):
 
     from services.api.runs.repository import read_stream_page
     app.state.event_streams = StreamService(engine, read_stream_page, policy=stream_policy)
+    app.state.imports = ImportService(settings, engine)
     app.include_router(build_router(RunBindings(engine, principal, require_grant, idem, save_idem,
                                                event_principal=event_principal,
                                                stream_events=app.state.event_streams.open)))
     app.include_router(profile_router(ProfileBindings(engine, principal, idem, save_idem)))
+    app.include_router(import_router(app.state.imports, event_principal))
     return app
 
 

@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-import shutil
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,6 +13,8 @@ from sqlalchemy import text
 from services.api.db import lock
 from services.api.errors import Problem
 from services.api.contracts import ArtifactAssociation
+
+IMPORT_STAGE_PREFIX = "import-v1-"
 
 
 class Upload:
@@ -115,10 +117,55 @@ def verify_file(path, expected_hash, expected_bytes):
     if not path.is_file() or path.is_symlink() or path.stat().st_size != expected_bytes:
         return False
     value = hashlib.sha256()
+    remaining = expected_bytes
     with path.open("rb") as handle:
-        while chunk := handle.read(65536):
+        while remaining:
+            chunk = handle.read(min(65536, remaining))
+            if not chunk:
+                return False
+            remaining -= len(chunk)
             value.update(chunk)
-    return value.hexdigest() == expected_hash
+        return not handle.read(1) and value.hexdigest() == expected_hash
+
+
+def publish_file(root, stage_name, sha256, size, *, temporary_path, sync_directory=None):
+    """Verify or publish bytes only. Caller holds the digest advisory lock."""
+    if (not stage_name or Path(stage_name).name != stage_name or stage_name in (".", "..")
+            or any(char in stage_name for char in "/\\:") or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+            or type(size) is not int or not 0 <= size <= 25 * 1024 * 1024):
+        return False
+    stage = root / "staging" / stage_name
+    target = root / "blobs" / sha256
+    if target.is_symlink():
+        return False
+    if target.exists():
+        if not verify_file(target, sha256, size):
+            return False
+        if sync_directory is not None:
+            sync_directory(target.parent)
+        return True
+    if not verify_file(stage, sha256, size):
+        return False
+    temporary = temporary_path()
+    remaining = size
+    value = hashlib.sha256()
+    with stage.open("rb") as source, temporary.open("xb") as output:
+        while remaining:
+            chunk = source.read(min(65536, remaining))
+            if not chunk:
+                return False
+            remaining -= len(chunk)
+            value.update(chunk)
+            if output.write(chunk) != len(chunk):
+                raise OSError("Short publication write")
+        if source.read(1) or value.hexdigest() != sha256:
+            return False
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, target)
+    if sync_directory is not None:
+        sync_directory(target.parent)
+    return verify_file(target, sha256, size)
 
 
 def publish(conn, root, association_id):
@@ -126,25 +173,11 @@ def publish(conn, root, association_id):
     item = association(conn, association_id)
     stage_name = conn.execute(text("SELECT stage_name FROM artifact_associations WHERE id=:id"),
                               {"id": association_id}).scalar_one()
-    # Database-controlled names are validated before joining paths.
-    if Path(stage_name).name != stage_name or "/" in stage_name or "\\" in stage_name:
+    if stage_name.startswith(IMPORT_STAGE_PREFIX):
         raise Problem(503, "publication_unavailable", "storage", "Publication needs reconciliation", True)
-    stage = root / "staging" / stage_name
-    target = root / "blobs" / item["sha256"]
     lock(conn, "blob:" + item["sha256"])
-    if target.exists():
-        valid = verify_file(target, item["sha256"], item["bytes"])
-    elif verify_file(stage, item["sha256"], item["bytes"]):
-        temporary = root / "staging" / (str(uuid4()) + ".publish")
-        with stage.open("rb") as source, temporary.open("xb") as output:
-            shutil.copyfileobj(source, output, 65536)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, target)
-        valid = verify_file(target, item["sha256"], item["bytes"])
-    else:
-        valid = False
-    if not valid:
+    if not publish_file(root, stage_name, item["sha256"], item["bytes"],
+                        temporary_path=lambda: root / "staging" / (str(uuid4()) + ".publish")):
         raise Problem(503, "publication_unavailable", "storage", "Publication needs reconciliation", True)
     conn.execute(text("UPDATE artifact_associations SET publication_status='committed', revision=revision+1 WHERE id=:id AND publication_status='pending'"), {"id": association_id})
     result = association(conn, association_id)
@@ -155,17 +188,49 @@ def publish(conn, root, association_id):
 
 
 def reconcile(engine, root, limit=20):
-    """Bounded explicit recovery only; no deleting originals/stages/orphan blobs."""
-    if not 1 <= limit <= 100:
+    """Fixed candidate snapshot, one association and one blob lock per transaction."""
+    if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Invalid reconciliation bound")
-    repaired, pending = [], []
-    with engine.begin() as conn:
-        ids = conn.execute(text("SELECT id FROM artifact_associations WHERE publication_status='pending' ORDER BY imported_at,id LIMIT :limit FOR UPDATE SKIP LOCKED"), {"limit": limit}).scalars().all()
-        for item_id in ids:
-            try:
-                with conn.begin_nested():
-                    publish(conn, root, item_id)
-                repaired.append(str(item_id))
-            except (Problem, OSError):
-                pending.append(str(item_id))
-    return {"repaired": repaired, "pending": pending}
+    result = {key: [] for key in ("repaired", "pending", "skipped", "unconfirmed", "unattempted")}
+    eligible = "publication_status='pending' AND stage_name NOT LIKE :reserved"
+    with engine.connect() as conn:
+        ids = conn.execute(text(f"SELECT id FROM artifact_associations WHERE {eligible} ORDER BY imported_at,id LIMIT :limit"),
+                           {"limit": limit, "reserved": IMPORT_STAGE_PREFIX + "%"}).scalars().all()
+    for index, item_id in enumerate(ids):
+        candidate = str(item_id)
+        known_failure = None
+        try:
+            with engine.begin() as conn:
+                row = conn.execute(text(f"SELECT id FROM artifact_associations WHERE id=:id AND {eligible} FOR UPDATE SKIP LOCKED"),
+                                   {"id": item_id, "reserved": IMPORT_STAGE_PREFIX + "%"}).scalar_one_or_none()
+                if row is None:
+                    current = conn.execute(text("SELECT publication_status,stage_name FROM artifact_associations WHERE id=:id"),
+                                           {"id": item_id}).one_or_none()
+                    reason = "locked_or_changed"
+                    if current is None or current[0] != "pending" or current[1].startswith(IMPORT_STAGE_PREFIX):
+                        reason = "settled_missing_or_ineligible"
+                else:
+                    reason = None
+                    try:
+                        publish(conn, root, item_id)
+                    except (Problem, OSError) as error:
+                        known_failure = error
+                        raise
+            if reason is None:
+                result["repaired"].append(candidate)
+            else:
+                result["skipped"].append({"id": candidate, "reason": reason})
+        except (Problem, OSError) as error:
+            # If transaction exit replaced the publication failure, its outcome
+            # is uncertain even if both exceptions have the same Python type.
+            if known_failure is error:
+                result["pending"].append(candidate)
+                continue
+            result["unconfirmed"].append(candidate)
+            result["unattempted"] = [str(value) for value in ids[index + 1:]]
+            break
+        except (Exception, KeyboardInterrupt, SystemExit):
+            result["unconfirmed"].append(candidate)
+            result["unattempted"] = [str(value) for value in ids[index + 1:]]
+            break
+    return result

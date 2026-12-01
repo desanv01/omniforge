@@ -237,6 +237,44 @@ export type DependencyHealth = {
 };
 
 /**
+ * Derivation
+ */
+export type Derivation = {
+    /**
+     * Coverage
+     */
+    coverage: 'complete' | 'partial' | 'unknown';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Input Artifact Ids
+     */
+    input_artifact_ids: Array<string>;
+    /**
+     * Options Sha256
+     */
+    options_sha256: string;
+    /**
+     * Output Artifact Id
+     */
+    output_artifact_id: string;
+    /**
+     * Tool
+     */
+    tool: string;
+    /**
+     * Tool Version
+     */
+    tool_version: string;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+};
+
+/**
  * ErrorEnvelope
  */
 export type ErrorEnvelope = {
@@ -274,6 +312,40 @@ export type ErrorEnvelope = {
      * Schema Version
      */
     schema_version?: 1;
+};
+
+/**
+ * EvidenceImportReceipt
+ */
+export type EvidenceImportReceipt = {
+    /**
+     * Admitted Case Revision
+     */
+    admitted_case_revision: number;
+    derivation: Derivation;
+    extracted: ArtifactAssociation | null;
+    /**
+     * Logical Name
+     */
+    logical_name: string;
+    origin: Location | null;
+    original: ArtifactAssociation;
+    /**
+     * Original Content Reused
+     */
+    original_content_reused: boolean;
+    /**
+     * Record Count
+     */
+    record_count: number;
+    /**
+     * Schema Version
+     */
+    schema_version?: 1;
+    /**
+     * Status
+     */
+    status: 'pending' | 'committed';
 };
 
 /**
@@ -356,6 +428,40 @@ export type InputSnapshot = {
      * Source Id
      */
     source_id: string;
+};
+
+/**
+ * Location
+ */
+export type Location = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Encoding
+     */
+    encoding?: 'utf-8' | null;
+    /**
+     * End
+     */
+    end: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'bytes' | 'lines';
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Start
+     */
+    start: number;
 };
 
 /**
@@ -1421,6 +1527,107 @@ export type UploadArtifactResponses = {
 };
 
 export type UploadArtifactResponse = UploadArtifactResponses[keyof UploadArtifactResponses];
+
+export type ImportCaseEvidenceData = {
+    body: Blob | File;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Logical Name
+         */
+        logical_name: string;
+        /**
+         * Captured At
+         */
+        captured_at?: string | null;
+    };
+    url: '/api/v1/cases/{case_id}/imports';
+};
+
+export type ImportCaseEvidenceErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Request Timeout
+     */
+    408: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Import concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type ImportCaseEvidenceError = ImportCaseEvidenceErrors[keyof ImportCaseEvidenceErrors];
+
+export type ImportCaseEvidenceResponses = {
+    /**
+     * Successful Response
+     */
+    201: EvidenceImportReceipt;
+    /**
+     * Accepted
+     */
+    202: EvidenceImportReceipt;
+};
+
+export type ImportCaseEvidenceResponse = ImportCaseEvidenceResponses[keyof ImportCaseEvidenceResponses];
 
 export type ListProviderProfilesData = {
     body?: never;
