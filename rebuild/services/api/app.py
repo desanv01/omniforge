@@ -62,7 +62,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         except Exception:
             result = response(request_id, 500, "internal_error", "internal", "Request failed")
         result.headers["X-Request-ID"] = request_id
-        result.headers["Cache-Control"] = "no-store"
+        if result.headers.get("Cache-Control") != "private, no-store":
+            result.headers["Cache-Control"] = "no-store"
         result.headers["X-Content-Type-Options"] = "nosniff"
         return result
 

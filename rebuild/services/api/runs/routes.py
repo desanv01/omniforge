@@ -2,16 +2,21 @@
 from dataclasses import dataclass
 import re
 from typing import Callable
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from services.api.db import digest
-from services.api.errors import Problem
+from services.api.errors import Problem, response as error_response
 from services.api.runs import repository
-from services.api.runs.contracts import Run, RunCancel, RunCreate, RunEventPage
+from services.api.runs.contracts import Run, RunCancel, RunCreate, RunEventPage, RunTimelinePage
+from services.api.runs.timeline_storage import bind_run_timeline_storage, RunTimelineStorageError
+from services.api.streams import PrincipalContext
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,34 @@ def cursor(after, last):
     if parsed_after is not None and parsed_last is not None and parsed_after != parsed_last:
         raise Problem(409, "event_cursor_conflict", "conflict", "Event cursors disagree")
     return parsed_last if parsed_last is not None else (parsed_after if parsed_after is not None else 0)
+
+
+class _TimelineRoute(APIRoute):
+    """Only timeline responses, including early dependency failures, are private."""
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handle(request):
+            request_id = getattr(request.state, "request_id", None) or str(uuid4())
+            try:
+                result = await original(request)
+            except Problem as error:
+                result = error_response(request_id, error.status, error.code, error.category,
+                                        error.message, error.retryable)
+            except HTTPException as error:
+                if error.status_code == 401:
+                    result = error_response(request_id, 401, "authentication_required", "unauthenticated",
+                        "Bearer authentication required", headers={"WWW-Authenticate": "Bearer"})
+                else:
+                    result = error_response(request_id, 404, "not_found", "not_found", "Resource not found")
+            except RequestValidationError:
+                result = error_response(request_id, 422, "invalid_request", "validation", "Request validation failed")
+            except Exception:
+                result = error_response(request_id, 503, "timeline_unavailable", "storage", "Run timeline unavailable", True)
+            result.headers["Cache-Control"] = "private, no-store"
+            return result
+
+        return handle
 
 
 def build_router(bindings: RunBindings):
@@ -126,4 +159,42 @@ def build_router(bindings: RunBindings):
                 return repository.replay(conn, row, after_value, limit)
         return await run_in_threadpool(read_json)
 
+    timeline_router = APIRouter(route_class=_TimelineRoute)
+
+    def unavailable_identity():
+        raise Problem(503, "timeline_unavailable", "storage", "Run timeline unavailable", True)
+
+    @timeline_router.get("/api/v1/runs/{run_id}/timeline", response_model=RunTimelinePage,
+                         operation_id="get_run_timeline")
+    def get_timeline(run_id: UUID, identity=Depends(bindings.event_principal or unavailable_identity),
+                     after: str | None = Query(default=None, max_length=19),
+                     limit: str = Query(default="25", max_length=3),
+                     last: str | None = Header(default=None, alias="Last-Event-ID", max_length=19)):
+        if type(identity) is not PrincipalContext:
+            raise Problem(503, "timeline_unavailable", "storage", "Run timeline unavailable", True)
+        after_value = cursor(after, last)
+        limit_value = cursor(limit, None)
+        if not 1 <= limit_value <= 100:
+            raise Problem(422, "invalid_request", "validation", "Request validation failed")
+        failed = None
+        try:
+            with bindings.engine().connect() as conn:
+                projection = bind_run_timeline_storage(conn, identity, run_id)(
+                    after_sequence=after_value, limit=limit_value)
+                result = RunTimelinePage.model_validate(projection, from_attributes=True)
+                if result.run_id != str(run_id) or result.after_sequence != after_value or len(result.entries) > limit_value:
+                    raise ValueError()
+        except RunTimelineStorageError as error:
+            failed = error.code
+        if failed is not None:
+            if failed in {"forbidden", "invalid_context"}:
+                raise Problem(404, "not_found", "not_found", "Resource not found")
+            if failed == "cursor_ahead":
+                raise Problem(409, "event_cursor_ahead", "conflict", "Event cursor is ahead of persisted history")
+            if failed == "invalid_window":
+                raise Problem(422, "invalid_event_cursor", "validation", "Invalid event cursor")
+            raise Problem(503, "timeline_unavailable", "storage", "Run timeline unavailable", True)
+        return result  # Request-owned connection has exited before response serialization.
+
+    router.include_router(timeline_router)
     return router
