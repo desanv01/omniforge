@@ -2,6 +2,7 @@
 import base64
 from datetime import datetime, timezone
 import unittest
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from services.api.contracts import ArtifactAssociation
@@ -35,9 +36,21 @@ class Connection:
         self.isolation = "READ COMMITTED"
         self.calls, self.page_calls, self.results = [], [], []
         self.reader_error = False
+        self.closed, self.invalidated = False, False
+        self.isolation_calls = 0
+        self.after_isolation = None
+        self.after_execute = None
 
     def get_isolation_level(self):
+        self.isolation_calls += 1
+        if self.after_isolation is not None:
+            self.after_isolation(self)
         return self.isolation
+
+    def returned(self, result):
+        if self.after_execute is not None:
+            self.after_execute(self)
+        return result
 
     def execute(self, statement, parameters):
         query = str(statement)
@@ -46,14 +59,14 @@ class Connection:
             allowed = self.decisions.pop(0) if self.decisions else True
             allowed = allowed and parameters == {"principal": self.principal.principal_id,
                 "token": self.principal.token_digest, "case": self.case}
-            return Result(scalar=self.principal.principal_id if allowed else None)
+            return self.returned(Result(scalar=self.principal.principal_id if allowed else None))
         if query == PAGE_SQL:
             self.page_calls.append(dict(parameters))
             if self.reader_error:
                 raise RuntimeError("SENSITIVE_DRIVER_ERROR")
             result = Result(records=self.pages.pop(0))
             self.results.append(result)
-            return result
+            return self.returned(result)
         raise AssertionError("Unexpected SQL")
 
     def commit(self):
@@ -177,6 +190,53 @@ class InvestigatorArtifacts(unittest.TestCase):
                 bind_artifact_list(conn, principal, case)
             self.assertEqual(error.exception.code, "forbidden")
             self.assertEqual(conn.calls, [])
+
+    def test_dead_or_nonboolean_connection_state_denies_before_isolation(self):
+        for closed, invalidated in ((True, False), (False, True), (None, False), (False, None),
+                                    (0, False), (False, 0)):
+            conn = Connection(self.principal, self.case, [])
+            conn.closed, conn.invalidated = closed, invalidated
+            with self.subTest(closed=closed, invalidated=invalidated):
+                self.refused(bind_artifact_list(conn, self.principal, self.case), {}, "forbidden")
+                self.assertEqual(conn.isolation_calls, 0)
+                self.assertEqual(conn.calls, [])
+        conn = Connection(self.principal, self.case, [])
+        del conn.invalidated
+        self.refused(bind_artifact_list(conn, self.principal, self.case), {}, "forbidden")
+        self.assertEqual(conn.isolation_calls, 0)
+        self.assertEqual(conn.calls, [])
+
+    def test_invalidation_during_isolation_denies_before_authority_sql(self):
+        conn = Connection(self.principal, self.case, [])
+        conn.after_isolation = lambda current: setattr(current, "invalidated", True)
+        self.refused(bind_artifact_list(conn, self.principal, self.case), {}, "forbidden")
+        self.assertEqual(conn.isolation_calls, 1)
+        self.assertEqual(conn.calls, [])
+
+    def test_dead_connection_between_sql_stages_never_reacquires(self):
+        for attribute in ("invalidated", "closed"):
+            for stage in (1, 2, 3):
+                conn = Connection(self.principal, self.case, [self.records(self.rows[:1])])
+                def invalidate(current):
+                    if len(current.calls) == stage:
+                        setattr(current, attribute, True)
+                conn.after_execute = invalidate
+                with self.subTest(attribute=attribute, stage=stage):
+                    self.refused(bind_artifact_list(conn, self.principal, self.case), {}, "forbidden")
+                    self.assertEqual(len(conn.calls), stage)
+                    self.assertEqual(len(conn.page_calls), int(stage == 3))
+                    self.assertEqual(conn.isolation_calls, 1)
+
+    def test_invalidation_after_cursor_validation_denies_before_page_sql(self):
+        conn = Connection(self.principal, self.case, [])
+        def invalidate(*args):
+            conn.invalidated = True
+            return None
+        with patch("services.api.investigator_artifacts._anchor", side_effect=invalidate):
+            self.refused(bind_artifact_list(conn, self.principal, self.case), {}, "forbidden")
+        self.assertEqual(len(conn.calls), 2)
+        self.assertEqual(conn.page_calls, [])
+        self.assertEqual(conn.isolation_calls, 1)
 
 
 if __name__ == "__main__":

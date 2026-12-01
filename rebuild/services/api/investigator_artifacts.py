@@ -79,15 +79,25 @@ def bind_artifact_list(connection, principal, case_id):
         denied = False
         isolation_checked = False
 
+        def live_connection():
+            try:
+                return connection.closed is False and connection.invalidated is False
+            except Exception:
+                return False
+
         def authorize():
             nonlocal denied, isolation_checked
             if denied:
                 return False
             try:
+                if not live_connection():
+                    raise ValueError()
                 if not isolation_checked:
                     if connection.get_isolation_level() != "READ COMMITTED":
                         raise ValueError()
                     isolation_checked = True
+                if not live_connection():
+                    raise ValueError()
                 allowed = connection.execute(text(AUTHORITY_SQL), scope).scalar_one_or_none()
                 if allowed != principal_id:
                     raise ValueError()
@@ -97,11 +107,15 @@ def bind_artifact_list(connection, principal, case_id):
                 return False
 
         def read_page(limit, cursor):
+            nonlocal denied
             if not authorize():
                 raise ArtifactListError("forbidden")
             args = parse_tool_arguments("list_case_artifacts", {"limit": limit, "cursor": cursor})
             after = _anchor(args.cursor, principal_id, fixed_case)
             take = args.limit + 1
+            if not live_connection():
+                denied = True
+                raise ArtifactListError("forbidden")
             result = connection.execute(text(PAGE_SQL), {"case": fixed_case, "after": after, "take": take})
             records = result.mappings().fetchmany(take + 1)
             if not records or len(records) > take:
