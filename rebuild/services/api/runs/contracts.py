@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from services.api.contracts import ContractModel
 
@@ -117,3 +117,46 @@ class RunEventPage(ContractModel):
     items: list[RunEvent] = Field(max_length=100)
     next_after: int = Field(ge=0)
     has_more: bool
+
+
+class RunTimelineEntry(ContractModel):
+    model_config = ConfigDict(extra="forbid", strict=True, from_attributes=True, frozen=True)
+    sequence: int = Field(ge=1, le=2**63-1)
+    event_type: RunEvent.model_fields["type"].annotation
+    attempt_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    occurred_at_original: str = Field(min_length=20, max_length=64)
+    occurred_at_utc: str = Field(min_length=20, max_length=64)
+    terminal_looking_label: bool
+    cleanup_label: bool
+
+
+class RunTimelinePage(ContractModel):
+    model_config = ConfigDict(extra="forbid", strict=True, from_attributes=True, frozen=True)
+    schema_version: Literal[1] = 1
+    run_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    after_sequence: int = Field(ge=0, le=2**63-1)
+    next_after: int = Field(ge=0, le=2**63-1)
+    has_more: bool
+    partial: bool
+    entries: tuple[RunTimelineEntry, ...] = Field(max_length=100)
+    authority: Literal["supplied_metadata_only"] = "supplied_metadata_only"
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def exact_schema(cls, value):
+        if type(value) is not int or value != 1:
+            raise ValueError("Invalid timeline schema")
+        return value
+
+    @model_validator(mode="after")
+    def bounded_window(self):
+        if (self.partial != (self.after_sequence != 0 or self.has_more) or
+                self.next_after != (self.entries[-1].sequence if self.entries else self.after_sequence) or
+                self.has_more and (not self.entries or self.next_after == 2**63-1)):
+            raise ValueError("Invalid timeline window")
+        previous = self.after_sequence
+        for entry in self.entries:
+            if entry.sequence != previous + 1:
+                raise ValueError("Invalid timeline order")
+            previous = entry.sequence
+        return self

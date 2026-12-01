@@ -838,6 +838,78 @@ export type RunEventPage = {
 };
 
 /**
+ * RunTimelineEntry
+ */
+export type RunTimelineEntry = {
+    /**
+     * Attempt Id
+     */
+    attempt_id?: string | null;
+    /**
+     * Cleanup Label
+     */
+    cleanup_label: boolean;
+    /**
+     * Event Type
+     */
+    event_type: 'queued' | 'cancel_requested' | 'canceled' | 'running' | 'lease_renewed' | 'interrupted' | 'succeeded' | 'failed' | 'uncertain' | 'delivery_rearmed' | 'cleanup_received' | 'cleanup_reopened' | 'cleanup_unresolved';
+    /**
+     * Occurred At Original
+     */
+    occurred_at_original: string;
+    /**
+     * Occurred At Utc
+     */
+    occurred_at_utc: string;
+    /**
+     * Sequence
+     */
+    sequence: number;
+    /**
+     * Terminal Looking Label
+     */
+    terminal_looking_label: boolean;
+};
+
+/**
+ * RunTimelinePage
+ */
+export type RunTimelinePage = {
+    /**
+     * After Sequence
+     */
+    after_sequence: number;
+    /**
+     * Authority
+     */
+    authority?: 'supplied_metadata_only';
+    /**
+     * Entries
+     */
+    entries: Array<RunTimelineEntry>;
+    /**
+     * Has More
+     */
+    has_more: boolean;
+    /**
+     * Next After
+     */
+    next_after: number;
+    /**
+     * Partial
+     */
+    partial: boolean;
+    /**
+     * Run Id
+     */
+    run_id: string;
+    /**
+     * Schema Version
+     */
+    schema_version?: 1;
+};
+
+/**
  * UnknownUsage
  */
 export type UnknownUsage = {
@@ -2358,6 +2430,95 @@ export type ListRunEventsResponses = {
 };
 
 export type ListRunEventsResponse = ListRunEventsResponses[keyof ListRunEventsResponses];
+
+export type GetRunTimelineData = {
+    body?: never;
+    headers?: {
+        /**
+         * Last-Event-Id
+         */
+        'Last-Event-ID'?: string | null;
+    };
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: {
+        /**
+         * After
+         */
+        after?: string | null;
+        /**
+         * Limit
+         */
+        limit?: string;
+    };
+    url: '/api/v1/runs/{run_id}/timeline';
+};
+
+export type GetRunTimelineErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type GetRunTimelineError = GetRunTimelineErrors[keyof GetRunTimelineErrors];
+
+export type GetRunTimelineResponses = {
+    /**
+     * Successful Response
+     */
+    200: RunTimelinePage;
+};
+
+export type GetRunTimelineResponse = GetRunTimelineResponses[keyof GetRunTimelineResponses];
 
 export type GetSystemHealthData = {
     body?: never;

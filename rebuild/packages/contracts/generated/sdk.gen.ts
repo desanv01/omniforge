@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
+import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunResponses, GetRunTimelineData, GetRunTimelineErrors, GetRunTimelineResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -207,6 +207,15 @@ export const cancelRun = <ThrowOnError extends boolean = false>(options: Options
 export const listRunEvents = <ThrowOnError extends boolean = false>(options: Options<ListRunEventsData, ThrowOnError>): RequestResult<ListRunEventsResponses, ListRunEventsErrors, ThrowOnError> => (options.client ?? client).get<ListRunEventsResponses, ListRunEventsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/runs/{run_id}/events',
+    ...options
+});
+
+/**
+ * Get Timeline
+ */
+export const getRunTimeline = <ThrowOnError extends boolean = false>(options: Options<GetRunTimelineData, ThrowOnError>): RequestResult<GetRunTimelineResponses, GetRunTimelineErrors, ThrowOnError> => (options.client ?? client).get<GetRunTimelineResponses, GetRunTimelineErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/runs/{run_id}/timeline',
     ...options
 });
 
