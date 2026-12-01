@@ -8,7 +8,7 @@ The standalone command reads one bounded JSON request from stdin and emits one d
 python -B infra/migration/legacy_case_dry_run.py
 ```
 
-The command accepts no arguments. The request has exactly `schema_version`, `kind` and `cases`. Version must be integer 1 and kind must be `legacy_defensive_case_projection_dry_run`. Each case envelope has exactly `source_system`, `source_id`, `created_at` and `original_base64`. The first three independently supplied fields are validated against the decoded exported DTO by `project_legacy_case`.
+The command accepts no arguments. The request has exactly `schema_version`, `kind` and `cases`. Version must be integer 1 and kind must be `legacy_defensive_case_projection_dry_run`. Each case envelope has exactly `source_system`, `source_id`, `created_at` and `original_base64`. The source installation is caller-supplied and checked for format. `project_legacy_case` checks that the case ID and creation instant agree with the decoded exported DTO.
 
 ## Admission and limits
 
