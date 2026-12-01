@@ -76,8 +76,8 @@ def _contents(entries):
     return contents
 
 
-def verify_document(raw):
-    """Rebuild the supplied snapshot and require its exact canonical metadata."""
+def verify_snapshot(raw):
+    """Return the actual rebuilt snapshot only after all bundle checks pass."""
     if type(raw) is not bytes or len(raw) > MAX_INPUT_BYTES:
         raise RequestError()
     text = raw.decode("utf-8", errors="strict")
@@ -121,6 +121,12 @@ def verify_document(raw):
                          "base64": base64.b64encode(blob.content).decode("ascii")} for blob in snapshot.blobs]
     if _canonical(wire["content"]) != _canonical(expected_content):
         raise RequestError()
+    return snapshot
+
+
+def verify_document(raw):
+    """Preserve the receiving command's metadata-only verification receipt."""
+    snapshot = verify_snapshot(raw)
     return {
         "schema_version": 1, "kind": "source_capture_bundle_verification", "profile": PROFILE,
         "integrity": "verified_bundle_contents", "snapshot_id": str(snapshot.id),
