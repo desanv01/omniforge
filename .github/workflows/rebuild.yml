@@ -60,6 +60,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/source -v
       - name: Check provider journal contracts without database or migration execution
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/profiles -p 'test_diagnostic_journal_contract.py' -v
+      - name: Check migration reconciliation contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
       - name: Check explicit worker configuration with injected I/O
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/worker -v
   postgres-core:
@@ -126,6 +128,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest tests.integration.scheduler.core_delivery -v
       - name: Check active cancellation and cleanup receipts with injected scheduler
         run: uv run --locked --no-sync python -B -m unittest tests.integration.scheduler.core_cancellation -v
+      - name: Check migration reconciliation contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
       - name: Check authenticated event streams and physical read settlement
         run: uv run --locked --no-sync python -B -m tests.integration.core.streaming_runner
   generated-client:
