@@ -910,6 +910,78 @@ export type RunTimelinePage = {
 };
 
 /**
+ * SearchMatch
+ */
+export type SearchMatch = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * End
+     */
+    end: number;
+    /**
+     * Location Id
+     */
+    location_id: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Start
+     */
+    start: number;
+};
+
+/**
+ * SearchResponse
+ */
+export type SearchResponse = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Coverage
+     */
+    coverage: 'supplied_snapshot_only';
+    /**
+     * Has More
+     */
+    has_more: boolean;
+    /**
+     * Matches
+     */
+    matches: Array<SearchMatch>;
+    /**
+     * Next Cursor
+     */
+    next_cursor: string | null;
+    /**
+     * Query Fingerprint
+     */
+    query_fingerprint: string;
+    /**
+     * Schema Version
+     */
+    schema_version: 1;
+    /**
+     * Snapshot Identity
+     */
+    snapshot_identity: string;
+    /**
+     * Total Matches
+     */
+    total_matches: number;
+};
+
+/**
  * UnknownUsage
  */
 export type UnknownUsage = {
@@ -1599,6 +1671,100 @@ export type UploadArtifactResponses = {
 };
 
 export type UploadArtifactResponse = UploadArtifactResponses[keyof UploadArtifactResponses];
+
+export type SearchSelectedCaseEvidenceData = {
+    /**
+     * SearchBody
+     */
+    body: {
+        /**
+         * Association Ids
+         */
+        association_ids: Array<string>;
+        /**
+         * Cursor
+         */
+        cursor?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Query
+         */
+        query: string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/evidence/search';
+};
+
+export type SearchSelectedCaseEvidenceErrors = {
+    /**
+     * authentication_required; WWW-Authenticate: Bearer
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * not_found for both unknown and inaccessible cases
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * stale_cursor or stale_selection; no stale result
+     */
+    409: ErrorEnvelope;
+    /**
+     * body_too_large before JSON parsing
+     */
+    413: ErrorEnvelope;
+    /**
+     * unsupported_media_type; application/json required
+     */
+    415: ErrorEnvelope;
+    /**
+     * invalid_request or match_limit
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * search_unavailable; no storage or exception details
+     */
+    503: ErrorEnvelope;
+};
+
+export type SearchSelectedCaseEvidenceError = SearchSelectedCaseEvidenceErrors[keyof SearchSelectedCaseEvidenceErrors];
+
+export type SearchSelectedCaseEvidenceResponses = {
+    /**
+     * Successful Response
+     */
+    200: SearchResponse;
+};
+
+export type SearchSelectedCaseEvidenceResponse = SearchSelectedCaseEvidenceResponses[keyof SearchSelectedCaseEvidenceResponses];
 
 export type ImportCaseEvidenceData = {
     body: Blob | File;
