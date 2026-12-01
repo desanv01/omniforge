@@ -1,5 +1,5 @@
 import { createClient } from '../../../packages/contracts/generated/client';
-import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline } from '../../../packages/contracts/generated/sdk.gen';
+import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline, getArtifactAssociation, searchSelectedCaseEvidence } from '../../../packages/contracts/generated/sdk.gen';
 import type { CaseCreate, ErrorEnvelope } from '../../../packages/contracts/generated/types.gen';
 
 export class RequestFailure extends Error {
@@ -11,10 +11,12 @@ export class RequestFailure extends Error {
 // This client lives only as long as the in-memory authenticated workspace.
 export function workspaceApi(token: string) {
   const client = createClient({ baseUrl: '', auth: () => token, redirect: 'error', cache: 'no-store' });
+  const authLoss = new Set<() => void>();
   async function result<T>(request: Promise<{ data?: T; error?: unknown; response?: Response }>): Promise<T> {
     try {
       const reply = await request;
       if (!reply.response?.ok || reply.data === undefined) {
+        if (reply.response && [401, 403].includes(reply.response.status)) for (const listener of authLoss) listener();
         const value = reply.error;
         const envelope = value && typeof value === 'object' && 'request_id' in value && 'message' in value ? value as ErrorEnvelope : undefined;
         if (reply.error instanceof DOMException && reply.error.name === 'AbortError') throw reply.error;
@@ -27,6 +29,9 @@ export function workspaceApi(token: string) {
     }
   }
   return {
+    subscribeAuthLoss: (listener: () => void) => { authLoss.add(listener); return () => { authLoss.delete(listener); }; },
+    search: (id: string, query: string, associationIds: string[], cursor: string | null, signal?: AbortSignal) => result(searchSelectedCaseEvidence({ client, path: { case_id: id }, body: { query, association_ids: associationIds, cursor, limit: 25 }, signal })),
+    artifact: (id: string, signal?: AbortSignal) => result(getArtifactAssociation({ client, path: { association_id: id }, signal })),
     timeline: (id: string, after: number, signal?: AbortSignal) => result(getRunTimeline({ client, path: { run_id: id }, query: { after: String(after), limit: '25' }, signal })),
     cases: (cursor?: string, signal?: AbortSignal) => result(listCases({ client, query: { cursor, limit: 20 }, signal })),
     case: (id: string, signal?: AbortSignal) => result(getCase({ client, path: { case_id: id }, signal })),
