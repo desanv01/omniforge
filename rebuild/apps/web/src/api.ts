@@ -1,5 +1,5 @@
 import { createClient } from '../../../packages/contracts/generated/client';
-import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange } from '../../../packages/contracts/generated/sdk.gen';
+import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline } from '../../../packages/contracts/generated/sdk.gen';
 import type { CaseCreate, ErrorEnvelope } from '../../../packages/contracts/generated/types.gen';
 
 export class RequestFailure extends Error {
@@ -27,6 +27,7 @@ export function workspaceApi(token: string) {
     }
   }
   return {
+    timeline: (id: string, after: number, signal?: AbortSignal) => result(getRunTimeline({ client, path: { run_id: id }, query: { after: String(after), limit: '25' }, signal })),
     cases: (cursor?: string, signal?: AbortSignal) => result(listCases({ client, query: { cursor, limit: 20 }, signal })),
     case: (id: string, signal?: AbortSignal) => result(getCase({ client, path: { case_id: id }, signal })),
     create: (body: CaseCreate, key: string, signal?: AbortSignal) => result(createCase({ client, body, headers: { 'Idempotency-Key': key }, signal })),
