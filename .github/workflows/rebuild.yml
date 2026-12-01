@@ -148,7 +148,7 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/backup -v
       - name: Check authenticated event streams and physical read settlement
         run: uv run --locked --no-sync python -B -m tests.integration.core.streaming_runner
-      - name: Check investigator artifact listing against disposable PostgreSQL
+      - name: Check authorized investigation reads against disposable PostgreSQL
         timeout-minutes: 2
         run: |
           uv run --locked --no-sync python -B - <<'PY'
@@ -162,6 +162,7 @@ jobs:
           from services.api.db import engine_for
           from services.api.settings import Settings
           from tests.integration.core.investigator_artifacts import ArtifactListCoreProof
+          from tests.integration.core.run_timeline_storage import RunTimelineStorageCoreProof
 
           def require(condition):
               if not condition:
@@ -182,17 +183,23 @@ jobs:
                   == ("postgresql+psycopg", "omniforge_rebuild", "127.0.0.1", 5432, "omniforge_rebuild")
                   and not url.query)
           engine = engine_for(settings)
-          ArtifactListCoreProof.engine = engine
+          checks = (
+              (ArtifactListCoreProof, 5, "Investigator artifact listing"),
+              (RunTimelineStorageCoreProof, 3, "Run timeline storage"),
+          )
           try:
-              suite = unittest.defaultTestLoader.loadTestsFromTestCase(ArtifactListCoreProof)
-              require(suite.countTestCases() == 5)
-              result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
-              require(engine.pool.checkedout() == 0)
-              if not result.wasSuccessful() or result.testsRun != 5 or result.skipped:
-                  raise SystemExit(1)
-              print("Investigator artifact listing: 5 PostgreSQL cases passed")
+              for fixture, expected, name in checks:
+                  fixture.engine = engine
+                  suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture)
+                  require(suite.countTestCases() == expected)
+                  result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
+                  require(engine.pool.checkedout() == 0)
+                  if not result.wasSuccessful() or result.testsRun != expected or result.skipped:
+                      raise SystemExit(1)
+                  print(f"{name}: {expected} PostgreSQL cases passed")
           finally:
-              ArtifactListCoreProof.engine = None
+              for fixture, _, _ in checks:
+                  fixture.engine = None
               engine.dispose()
           PY
   generated-client:
