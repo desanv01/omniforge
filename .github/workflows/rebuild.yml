@@ -252,6 +252,9 @@ jobs:
         run: node infra/core/client-tooling/node_modules/typescript/bin/tsc -p infra/core/client-tooling/tsconfig.json
   cases-ui:
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:ee15712262f017b8157421b212b12099146645f44b1bc5c0514cbbe6a229b1d0
+      options: --user 1001
     timeout-minutes: 10
     defaults:
       run:
@@ -265,8 +268,6 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Compile and build the Cases workspace
         run: npm run build
-      - name: Install headless Chromium for bounded browser checks
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Check synthetic browser journeys and transport contracts
         shell: bash
         run: |
