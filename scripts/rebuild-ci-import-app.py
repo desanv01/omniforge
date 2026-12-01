@@ -147,6 +147,38 @@ def provision_database(runner, role_password):
     return cluster
 
 
+def storage_diagnostic(error):
+    """Report the failing check without logging paths, options or device IDs."""
+    result = {"check": "controller"}
+    trace = error.__traceback__
+    while trace is not None:
+        frame = trace.tb_frame
+        name = frame.f_code.co_name
+        if frame.f_globals.get("__name__") == "services.api.import_activation" and name in {
+            "private_directory", "mount_metadata", "parse_mounts", "descriptor_mount",
+            "storage_paths", "kernel_device", "open_flags", "platform",
+        }:
+            result.update(check=name, source_line=trace.tb_lineno)
+            if name == "descriptor_mount":
+                mount = frame.f_locals.get("mount")
+                if mount is not None:
+                    options = mount["options"]
+                    kind = mount["type"]
+                    result.update(
+                        filesystem=kind if kind in {"ext4", "xfs", "overlay", "tmpfs", "btrfs"} else "other",
+                        whole_mount=mount["root"] == "/",
+                        block_source=mount["source"].startswith("/dev/"),
+                        writable="rw" in options and "ro" not in options,
+                        unsafe_options=bool(frame.f_locals.get("forbidden", set()) & options),
+                        unique_whole_mount=sum(
+                            item["device"] == mount["device"] and item["root"] == "/"
+                            for item in frame.f_locals["records"]
+                        ) == 1,
+                    )
+        trace = trace.tb_next
+    return result
+
+
 def prepare(runner):
     root = Path(tempfile.mkdtemp(prefix="omniforge-app-import-", dir=runner.temporary))
     config = root / "application.json"
@@ -159,8 +191,8 @@ def prepare(runner):
         for path in (artifacts, *paths):
             private_directory(path)
         storage_paths(artifacts, paths)
-    except (OSError, Problem, ValueError):
-        emit("storage_qualification", status="unsupported")
+    except (OSError, Problem, ValueError) as error:
+        emit("storage_qualification", status="unsupported", **storage_diagnostic(error))
         raise
     emit("storage_qualification", status="qualified", profile="primary-local-ext4-or-xfs")
     password = secrets.token_urlsafe(36)
