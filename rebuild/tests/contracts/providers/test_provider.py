@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import datetime, timezone
 import hashlib
 import json
 import unittest
@@ -11,6 +12,9 @@ from adapters.models.mock import ScriptedMock, final_round, tool_round
 from adapters.secrets.store import CredentialRef, SecretStoreError, SecretValue
 from services.api.providers.answer import answer
 from services.api.providers.answer import MAX_TOOL_ARGUMENT_BYTES
+from services.api.providers.answer import CaseArtifactListing, LIST_ITEM_BYTES, LIST_PAGE_OVERHEAD
+from services.api.contracts import ArtifactAssociation, ArtifactPage
+from services.api.providers.artifact_list import ArtifactListContext, list_case_artifacts
 
 
 class SyntheticStore:
@@ -265,6 +269,136 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual(result.error, "provider_unavailable")
         self.assertNotIn("secret-private", repr(result))
         self.assertEqual(result.usage.input_tokens.state, "unknown")
+
+    def listing_fixture(self, *, authorize=lambda: True, on_read=lambda: None, row_changes=None):
+        self.list_reads = []
+        row = ArtifactAssociation(id=self.loc.association_id, case_id=self.ctx.case_id,
+            artifact_id=self.loc.artifact_id, source_id=uuid4(), sha256=self.loc.sha256,
+            bytes=len(self.data), media_type="text/plain", original_name="private-name",
+            imported_at=datetime.now(timezone.utc), publication_status="committed", revision=1,
+            warnings=["private-warning"])
+        if row_changes:
+            row = row.model_copy(update=row_changes)
+        def read(limit, cursor):
+            self.list_reads.append((limit, cursor))
+            on_read()
+            return ArtifactPage(items=[row], next_cursor=None)
+        listing_context = ArtifactListContext(self.ctx.case_id, authorize, read)
+        return CaseArtifactListing(self.ctx.case_id, lambda args: list_case_artifacts(listing_context, args))
+
+    def listing_round(self, arguments=None):
+        result = tool_round(self.loc)
+        function = result["choices"][0]["message"]["tool_calls"][0]["function"]
+        function["name"] = "list_case_artifacts"
+        function["arguments"] = json.dumps({"limit": 1} if arguments is None else arguments)
+        return result
+
+    def insufficient_round(self):
+        result = final_round(self.loc)
+        result["choices"][0]["message"]["content"] = json.dumps({"observations": [], "claims": [],
+            "outcome": "insufficient_data", "reason": "Only metadata was listed."})
+        return result
+
+    def listing_budget(self, pages=1, range_bytes=0):
+        return self.budget.model_copy(update={"tool_bytes": pages * (LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES) + range_bytes})
+
+    def test_listing_default_disabled_and_case_mismatch_before_provider(self):
+        result = self.run_answer([self.listing_round()])
+        self.assertEqual(result.error, "unsupported")
+        capability = self.listing_fixture()
+        result = self.run_answer(artifact_listing=replace(capability, case_id=uuid4()))
+        self.assertEqual((result.error, result.usage.calls, self.store.reads), ("forbidden", 0, 0))
+        self.assertEqual(self.list_reads, [])
+
+    def test_listing_explicit_metadata_projection_and_full_charge(self):
+        capability = self.listing_fixture()
+        payload_tools, results = [], []
+        original = ScriptedMock.complete
+        def capture(transport, profile, secret, payload, timeout):
+            payload_tools.append([tool["function"]["name"] for tool in payload["tools"]])
+            results.extend(message["content"] for message in payload["messages"] if message["role"] == "tool")
+            return original(transport, profile, secret, payload, timeout)
+        with patch.object(ScriptedMock, "complete", capture):
+            result = self.run_answer([self.listing_round(), self.insufficient_round()],
+                                     artifact_listing=capability, budget=self.listing_budget())
+        self.assertIsNone(result.error)
+        self.assertEqual(self.list_reads, [(1, None)])
+        self.assertEqual(payload_tools[0], ["read_evidence_range", "list_case_artifacts"])
+        self.assertEqual(set(json.loads(results[0])["items"][0]),
+                         {"id", "artifact_id", "source_id", "sha256", "bytes", "media_type", "revision"})
+        self.assertNotIn("private", results[0])
+        self.assertEqual(result.usage.tool_bytes, LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES)
+        self.assertEqual(self.reads, [])
+
+    def test_listing_never_admits_citations_or_new_locations(self):
+        capability = self.listing_fixture()
+        result = self.run_answer([self.listing_round(), final_round(self.loc)],
+                                 artifact_listing=capability, budget=self.listing_budget())
+        self.assertEqual(result.error, "forbidden")
+        self.assertEqual(self.reads, [])
+        result = self.run_answer([self.listing_round(), tool_round(self.loc), final_round(self.loc)],
+                                 artifact_listing=capability, budget=self.listing_budget(range_bytes=4))
+        self.assertIsNone(result.error)
+        self.assertEqual(result.usage.tool_bytes, LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES + 4)
+        self.assertEqual(len(self.reads), 1)
+        foreign = tool_round(self.loc)
+        function = foreign["choices"][0]["message"]["tool_calls"][0]["function"]
+        args = json.loads(function["arguments"])
+        args["location_id"] = str(uuid4())
+        function["arguments"] = json.dumps(args)
+        self.reads.clear()
+        result = self.run_answer([self.listing_round(), foreign], artifact_listing=capability,
+                                 budget=self.listing_budget(range_bytes=4))
+        self.assertEqual(result.error, "forbidden")
+        self.assertEqual(self.reads, [])
+
+    def test_listing_argument_and_page_failures_are_fixed_no_read_on_bad_wire(self):
+        capability = self.listing_fixture()
+        for bad in ('{"limit":1,"limit":1}', '{"case_id":"private-input"}',
+                    '{"limit":true}', '[]', ' ' * (MAX_TOOL_ARGUMENT_BYTES + 1)):
+            response = self.listing_round()
+            response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = bad
+            result = self.run_answer([response], artifact_listing=capability, budget=self.listing_budget())
+            self.assertEqual(result.error, "invalid_schema")
+            self.assertEqual(self.list_reads, [])
+            self.assertNotIn("private-input", repr(result))
+        for change in ({"case_id": uuid4()}, {"publication_status": "pending"}):
+            result = self.run_answer([self.listing_round()], artifact_listing=self.listing_fixture(row_changes=change),
+                                     budget=self.listing_budget())
+            self.assertEqual(result.error, "tool_failure")
+        result = self.run_answer([self.listing_round()], budget=self.listing_budget(),
+            artifact_listing=CaseArtifactListing(self.ctx.case_id, lambda args: {"raw": "private-payload"}))
+        self.assertEqual(result.error, "tool_failure")
+        self.assertNotIn("private-payload", repr(result))
+
+    def test_listing_authority_revocation_and_cancellation_keep_usage(self):
+        decision = iter([True, False])
+        result = self.run_answer([self.listing_round()], budget=self.listing_budget(),
+                                 artifact_listing=self.listing_fixture(authorize=lambda: next(decision)))
+        self.assertEqual(result.error, "forbidden")
+        self.assertEqual(result.usage.input_tokens.value, 30)
+        canceled = [False]
+        capability = self.listing_fixture(on_read=lambda: canceled.__setitem__(0, True))
+        result = self.run_answer([self.listing_round()], budget=self.listing_budget(), artifact_listing=capability,
+                                 ctx=replace(self.ctx, canceled=lambda: canceled[0]))
+        self.assertEqual((result.error, result.usage.calls), ("canceled", 1))
+        self.assertEqual(result.usage.tool_bytes, LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES)
+        allowed = [True]
+        capability = self.listing_fixture(on_read=lambda: allowed.__setitem__(0, False))
+        result = self.run_answer([self.listing_round()], budget=self.listing_budget(), artifact_listing=capability,
+                                 ctx=replace(self.ctx, authorize_profile=lambda p: allowed[0]))
+        self.assertEqual(result.error, "forbidden")
+
+    def test_listing_budget_checked_before_reader_and_shared_across_rounds(self):
+        capability = self.listing_fixture()
+        result = self.run_answer([self.listing_round()], artifact_listing=capability)
+        self.assertEqual(result.error, "budget")
+        self.assertEqual(self.list_reads, [])
+        self.assertEqual(result.usage.tool_bytes, 0)
+        result = self.run_answer([self.listing_round(), self.listing_round()],
+                                 artifact_listing=capability, budget=self.listing_budget())
+        self.assertEqual((result.error, len(self.list_reads), result.usage.calls), ("budget", 1, 2))
+        self.assertEqual(result.usage.tool_bytes, LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES)
 
 
 if __name__ == "__main__":
