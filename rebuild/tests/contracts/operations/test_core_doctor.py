@@ -1,5 +1,6 @@
 """Synthetic configuration and injected connector proof for the normal CLI."""
 import importlib.util
+from dataclasses import dataclass
 import io
 import json
 import logging
@@ -9,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from types import ModuleType
 from unittest.mock import patch
 
 from sqlalchemy.pool import QueuePool
@@ -107,7 +109,7 @@ class CoreDoctorTests(unittest.TestCase):
         self.assertEqual(result['status'], 'ready')
         self.assertTrue(result['ready'])
         self.assertEqual(result['optional'], {'provider': 'unverified', 'scheduler': 'unverified',
-                                             'executor': 'unsupported', 'managed_import': 'not_configured'})
+                                             'executor': 'unsupported', 'managed_import': 'unsupported'})
         self.assertEqual(engine.events, ['connect', 'begin', 'SET TRANSACTION READ ONLY', 'migration_at', 'rollback', 'close', 'dispose'])
         self.assertEqual(result['database_cleanup'], 'complete')
         factory.assert_called_once()
@@ -241,14 +243,60 @@ class CoreDoctorTests(unittest.TestCase):
                 outer_log.setLevel(original_level)
                 outer_log.propagate = original_propagate
 
-    def test_managed_import_is_only_configuration_metadata(self):
+    def test_managed_import_config_is_outside_baseline_doctor_scope(self):
         self.data['imports'] = {'profile': 'local-managed-v1',
                                 'manifest': str(self.artifacts / 'import-application.json')}
         self.write_config()
         code, raw, err, engine, factory = self.invoke()
-        self.assertEqual((code, err), (0, b''))
-        self.assertEqual(json.loads(raw)['optional']['managed_import'], 'configured_unverified')
+        self.assertEqual((code, err), (1, b''))
+        self.assertEqual(json.loads(raw)['status'], 'invalid_config')
+        self.assertEqual(json.loads(raw)['optional']['managed_import'], 'unsupported')
+        factory.assert_not_called()
         self.assertFalse((self.artifacts / 'import-application.json').exists())
+
+    def test_fresh_import_and_normal_probe_against_narrow_baseline_settings(self):
+        # Faithful baseline data/validation API: exactly three fields and no
+        # PR72 import_config/unique_config helpers or imports instance member.
+        @dataclass(frozen=True)
+        class BaselineSettings:
+            database_url: str
+            artifact_root: Path
+            upload_limit: int = 25 * 1024 * 1024
+
+            def __post_init__(self):
+                url = cli.make_url(self.database_url)
+                if (url.drivername != 'postgresql+psycopg' or url.host != '127.0.0.1'
+                        or not (url.database or '').startswith('omniforge_rebuild')):
+                    raise ValueError()
+                root = self.artifact_root.resolve()
+                if (root == ROOT or ROOT in root.parents or not root.is_absolute()
+                        or not 1 <= self.upload_limit <= 25 * 1024 * 1024):
+                    raise ValueError()
+                object.__setattr__(self, 'artifact_root', root)
+
+        baseline = ModuleType('services.api.settings')
+        baseline.Settings = BaselineSettings
+        self.assertEqual(set(BaselineSettings.__dataclass_fields__),
+                         {'database_url', 'artifact_root', 'upload_limit'})
+        self.assertFalse(hasattr(baseline, 'import_config'))
+        self.assertFalse(hasattr(baseline, 'unique_config'))
+        spec = importlib.util.spec_from_file_location('baseline_only_core_doctor_entry', ENTRY)
+        isolated = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {'services.api.settings': baseline}):
+            spec.loader.exec_module(isolated)
+        self.assertIs(isolated.Settings, BaselineSettings)
+        self.assertFalse(hasattr(isolated, 'import_config'))
+        events = []
+        out, err = io.BytesIO(), io.BytesIO()
+        with patch.dict(os.environ, {'OMNIFORGE_CONFIG': str(self.config)}, clear=True), \
+                patch.object(isolated, 'engine_for', return_value=FakeEngine(events)), \
+                patch.object(isolated, 'migration_at', return_value=isolated.MIGRATION):
+            status = isolated.main([], stdout=out, stderr=err)
+        self.assertEqual((status, err.getvalue()), (0, b''))
+        result = json.loads(out.getvalue())
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual(result['optional']['managed_import'], 'unsupported')
+        self.assertEqual(events, ['connect', 'begin', 'SET TRANSACTION READ ONLY', 'rollback', 'close', 'dispose'])
 
     def test_standalone_driver_notices_cancellation_and_logging_restoration(self):
         names = ('psycopg', 'sqlalchemy.dialects.postgresql')

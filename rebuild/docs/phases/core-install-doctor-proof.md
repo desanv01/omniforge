@@ -12,9 +12,9 @@ python -B infra/core/doctor.py
 
 Only `OMNIFORGE_CONFIG` selects a configuration file. There is no default-path, legacy or credential discovery in the command. Redirecting database environment values, including all `PG*` variables and recognized database URL/host settings, refuse before opening configuration. The environment is checked again immediately before constructing a connection engine.
 
-The selected config must be an explicit absolute canonical path. A descriptor read uses no-follow/nonblocking flags where supported, rejects nonregular or empty files, bounds content to 64 KiB and checks file identity/length/time across the read. POSIX config files must be owned by the operator and private. Config parsing rejects duplicate fields, nonfinite JSON constants and unsupported fields. Accepted keys are `database_url`, `artifact_root` and optional existing `imports` configuration.
+The selected config must be an explicit absolute canonical path. A descriptor read uses no-follow/nonblocking flags where supported, rejects nonregular or empty files, bounds content to 64 KiB and checks file identity/length/time across the read. POSIX config files must be owned by the operator and private. Config parsing rejects duplicate fields, nonfinite JSON constants and unsupported fields. Accepted keys are exactly `database_url` and `artifact_root`. A small local duplicate-key guard keeps parsing independent of optional settings extensions.
 
-The database URL must use `postgresql+psycopg`, exact host `127.0.0.1`, an explicit valid port, username and password, an isolated `omniforge_rebuild` database name with lowercase/digit/underscore suffix, and no query parameters. Alternate hosts, hostaddr/service/options URL overrides, alternate drivers, ambient-password dependency and missing ports refuse. Artifact settings and optional managed-import path validation reuse current `Settings` behavior. Optional import metadata does not open or activate an import manifest.
+The database URL must use `postgresql+psycopg`, exact host `127.0.0.1`, an explicit valid port, username and password, an isolated `omniforge_rebuild` database name with lowercase/digit/underscore suffix, and no query parameters. Alternate hosts, hostaddr/service/options URL overrides, alternate drivers, ambient-password dependency and missing ports refuse. Artifact settings reuse the baseline `Settings` constructor. Managed-import configuration is outside this doctor version's scope and is rejected before connector creation.
 
 ## Read-only checks and summary
 
@@ -24,13 +24,13 @@ Schema equality compares against the tracked migration constant. Unexpected revi
 
 Output is bounded to 4096 encoded bytes and uses fixed keys, status/action vocabulary and optional component states. It contains no configured path, URL, password, underlying exception text or live database data. Overall states are `missing_config`, `invalid_config`, `db_unavailable`, `schema_mismatch`, `artifact_unavailable` and `ready`, with fixed actionable codes. Component fields retain separate schema, artifact and cleanup observations even when another failure takes overall priority.
 
-Provider and scheduler stay `unverified`, executor stays `unsupported`, and managed import is `not_configured` or `configured_unverified`. Ready status covers this core schema and artifact metadata check only. It grants no authentication, import, scheduler, provider, backup or restore authority.
+Provider and scheduler stay `unverified`, while executor and managed import stay `unsupported`. Ready status covers this core schema and artifact metadata check only. It grants no authentication, import, scheduler, provider, backup or restore authority.
 
 Exit 0 means ready, exit 1 means a complete diagnostic summary needs operator action, exit 2 is fixed usage refusal, and exit 74 represents output-stream failure. Usage errors emit only `core_doctor_usage` and newline. A writable stderr receives only `core_doctor_io_failure` and newline for output failure. Direct descriptor output avoids a buffered reflush on interpreter shutdown after a broken pipe. Failed transports can expose partial bytes; a complete JSON result and its exit status are required together.
 
-## Executed synthetic proof
+## Initial synthetic evidence
 
-One focused suite ran in the existing Python 3.11.15 environment from the sibling root, with bytecode writes disabled.
+The initial version's focused suite ran in the existing Python 3.11.15 environment from the sibling root, with bytecode writes disabled. Its historical results below are retained alongside the subsequent corrections.
 
 ```text
 python -B -m unittest discover -s tests/contracts/operations -p test_core_doctor.py -v
@@ -60,3 +60,13 @@ The changed focused suite ran once with the same command and installed Python 3.
 The owned pool sink continues to latch swallowed lifecycle failures independently of those named driver/dialect logger flags. The direct command catches `KeyboardInterrupt` after the database cleanup `finally` paths, attempts only `core_doctor_cancelled` plus newline on stderr, and exits 130 without a raw interruption traceback. Cancellation preserves exit 130 even if stderr is unavailable. As with other interrupted transports, an output interrupted after publication begins is not a successful complete summary.
 
 The corrected focused suite ran once using the same installed Python 3.11.15 environment and command. All eleven tests passed in 3.593 seconds, exit 0. New synthetic cases call the installed module-named driver/dialect loggers with hostile notice/cancellation message arguments, then exercise success, `KeyboardInterrupt` and ordinary query failure. They verify no sentinel reaches logs or CLI streams, cancellation returns exactly exit 130 and the fixed diagnostic, rollback/close/dispose complete, and both initially enabled and pre-disabled logger flags are restored. The earlier real-pool inert-DBAPI regressions and actual CLI/pipe subprocesses also passed. All database activity remains mocked or inert, with no server or network contact.
+
+## Delivered Settings baseline compatibility correction
+
+OF-P11-CORE-INSTALL-DOCTOR-BASE-COMPAT-FIX, 1 December 2026. Main reported that PR #91 head `b74b156d` failed both Windows and PostgreSQL CI during module import on delivered base `292412d`. The previous sibling-only proof loaded unmerged PR #72 settings helpers. The delivered baseline exposes `Settings` with `database_url`, `artifact_root` and default `upload_limit`, and lacks the optional import API.
+
+The corrected doctor imports only baseline `Settings`, constructs it with the two required fields, and uses its own closed duplicate-key guard. It accesses no `imports` member or helper. Configuration accepts exactly the baseline two keys. An `imports` key produces fixed invalid-config status without opening an import manifest or constructing a connector. Managed import is explicitly `unsupported` in all summaries. The logger interception, cancellation handling, read-only database transaction and cleanup behavior from the preceding corrections are retained.
+
+The changed focused suite ran once using the same installed Python 3.11.15 environment and command. All twelve tests passed in 2.354 seconds, exit 0. A fresh import regression injects a narrow module containing only a faithful three-field baseline Settings constructor and validation behavior. The module exposes neither unmerged helper and its instances have no `imports` member. The newly imported doctor then completes the normal synthetic read-only probe and cleanup. This catches dependency on absent import symbols, constructor keywords or instance attributes even while the development sibling contains later settings code. The managed-import test now verifies explicit refusal before connector creation. The real pool redaction, standalone cancellation and actual CLI subprocess checks also pass.
+
+This is local synthetic compatibility evidence. Main owns the corrected exact-head hosted CI and integration result.

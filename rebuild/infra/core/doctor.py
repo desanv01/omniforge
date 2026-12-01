@@ -15,7 +15,7 @@ try:
     from sqlalchemy.engine import make_url
     from sqlalchemy.exc import MultipleResultsFound, NoResultFound, ProgrammingError
     from services.api.db import MIGRATION, engine_for, migration_at
-    from services.api.settings import Settings, import_config, unique_config
+    from services.api.settings import Settings
 finally:
     sys.path.pop(0)
 
@@ -75,10 +75,19 @@ def _invalid_constant(_value):
     raise ValueError()
 
 
+def _unique_config(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError()
+        result[name] = value
+    return result
+
+
 def _settings(raw):
-    data = json.loads(raw, object_pairs_hook=unique_config, parse_constant=_invalid_constant)
+    data = json.loads(raw, object_pairs_hook=_unique_config, parse_constant=_invalid_constant)
     required = {'database_url', 'artifact_root'}
-    if type(data) is not dict or set(data) not in (required, required | {'imports'}):
+    if type(data) is not dict or set(data) != required:
         raise ValueError()
     if type(data['database_url']) is not str or not 1 <= len(data['database_url']) <= 4096:
         raise ValueError()
@@ -93,10 +102,7 @@ def _settings(raw):
     root = Path(data['artifact_root'])
     if not root.is_absolute() or '\x00' in data['artifact_root']:
         raise ValueError()
-    imports = None
-    if 'imports' in data:
-        imports = import_config(data['imports'], data['artifact_root'], data['database_url'])
-    return Settings(data['database_url'], root, imports=imports)
+    return Settings(data['database_url'], root)
 
 
 class _OwnedLifecycleLog:
@@ -211,7 +217,7 @@ def diagnose():
               'schema': 'not_checked', 'artifacts': 'not_checked', 'database_cleanup': 'not_needed',
               'expected_schema': MIGRATION,
               'optional': {'provider': 'unverified', 'scheduler': 'unverified',
-                           'executor': 'unsupported', 'managed_import': 'not_configured'}}
+                           'executor': 'unsupported', 'managed_import': 'unsupported'}}
     value = os.environ.get('OMNIFORGE_CONFIG')
     if not _environment_allowed():
         result.update(status='invalid_config', config='invalid')
@@ -224,7 +230,6 @@ def diagnose():
             result.update(status='invalid_config', config='invalid')
         else:
             result['config'] = 'valid'
-            result['optional']['managed_import'] = 'configured_unverified' if settings.imports else 'not_configured'
             state, cleanup = _database(settings)
             result['database_cleanup'] = cleanup
             result['database'] = 'ready' if state in ('ready', 'schema_mismatch') else 'unavailable'
