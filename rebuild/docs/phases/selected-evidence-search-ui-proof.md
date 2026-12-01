@@ -178,3 +178,27 @@ the existing search/inspection suite9.4seconds and parent-cache regression
 2.3seconds. No live backend or token was used. The exact owned candidate was
 stopped and64516 listener absence verified. The six sibling/candidate paths are
 frozen for independent delta review; shared source and Git remain untouched.
+
+## V4 shipped timeline-test compatibility
+
+Hosted suite execution found the older timeline journey continued after401/403
+without reconnecting, then expected the ordinary Cases heading. The V3 production
+guard correctly withheld Cases. The timeline spec's sibling and candidate copies
+were verified identical to the shipped baseline before this test-only correction.
+That baseline and the V3 proof were preserved privately.
+
+The existing failure loop still checks every original fixed error/recovery action.
+After each401/403 it now explicitly navigates to Cases, verifies access renewal
+and absence of ordinary Cases/new-case controls, uses the existing reconnect,
+verifies empty token entry and a fresh successful authenticated Cases read, then
+returns to the timeline. The subsequent original authorized Cases heading-focus,
+pending-request cancellation, session cancellation and redaction assertions remain.
+No production guard or selected-evidence test was weakened or changed.
+
+One changed combined headless Edge run passed3 tests in22.7seconds: selected search
+12.4seconds, parent retirement3.1seconds, timeline3.6seconds. This was a focused
+timeline plus selected-evidence run, not a repeat of the complete hosted suite.
+Production source and selected-evidence test hashes remained exactly V3; no new
+production build, install, live backend or token operation was needed. The owned
+candidate was stopped and64516 listener absence verified. Main owns intended-head
+CI and Git delivery of this two-file compatibility correction.

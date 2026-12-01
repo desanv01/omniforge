@@ -15,12 +15,13 @@ function projection(id: string, after: number, entries: ReturnType<typeof entry>
 
 test('timeline metadata paging, fixed failures, focus, stale cancellation and Cases navigation', async ({ page }) => {
   let mode = 'success'; let pending: Route | null = null;
+  let caseReads = 0;
   const requests: { id: string; after: string | null }[] = [];
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     expect(url.href).not.toContain('synthetic-timeline-token');
-    if (!url.pathname.endsWith('/timeline')) return route.fulfill({ json: { items: [], next_cursor: null } });
+    if (!url.pathname.endsWith('/timeline')) { caseReads++; expect(route.request().headers().authorization).toBe('Bearer synthetic-timeline-token'); return route.fulfill({ json: { items: [], next_cursor: null } }); }
     const id = url.pathname.split('/').at(-2)!; const after = Number(url.searchParams.get('after'));
     requests.push({ id, after: url.searchParams.get('after') });
     expect(url.searchParams.get('limit')).toBe('25');
@@ -70,6 +71,22 @@ test('timeline metadata paging, fixed failures, focus, stale cancellation and Ca
     if (failure === '409') { mode = 'success'; await restart.click(); await expect(journal).toContainText('Sequence 1'); expect(requests.at(-1)?.after).toBe('0'); }
     await expect(page.locator('body')).not.toContainText('SYNTHETIC_RAW_ERROR_MUST_NOT_RENDER');
     await expect(page.locator('body')).not.toContainText('SYNTHETIC_PRIVATE');
+    if (failure === '401' || failure === '403') {
+      // Auth retirement intentionally withholds Cases until a fresh positive
+      // connection. Do not run the later authorized focus journey in this session.
+      await page.getByRole('button', { name: /^Cases/ }).click();
+      await expect(page.getByRole('heading', { name: 'Access needs renewal', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Cases.', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '+ New case', exact: true })).toHaveCount(0);
+      const beforeReconnect = caseReads;
+      await page.getByRole('button', { name: 'Reconnect to workspace', exact: true }).click();
+      await expect(page.getByLabel('Access token')).toHaveValue(''); mode = 'success';
+      await page.getByLabel('Access token').fill('synthetic-timeline-token');
+      await page.getByRole('button', { name: 'Connect to workspace' }).click();
+      await expect(page.getByRole('heading', { name: 'Cases.', exact: true })).toBeVisible();
+      expect(caseReads).toBeGreaterThan(beforeReconnect);
+      await navigation.click(); await expect(heading).toBeFocused(); await idField.fill(run);
+    }
   }
   mode = 'empty'; await page.getByRole('button', { name: 'Retry page' }).click(); await expect(page.getByRole('heading', { name: 'No journal events' })).toBeVisible(); await expect(heading).toBeFocused();
 
