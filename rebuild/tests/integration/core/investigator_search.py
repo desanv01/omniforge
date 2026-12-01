@@ -13,11 +13,13 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from services.api.db import MIGRATION, migration_at
 from services.api.evidence_access import bind_read_range as real_bind_read_range
 from services.api.investigator_search import bind_exact_evidence_search, InvestigatorSearchError
+from services.api.settings import Settings
 from services.api.streams import PrincipalContext
 from tests.integration.core.worker_authority import snapshot, schema_projection
 
@@ -108,6 +110,54 @@ class InvestigatorSearchCoreProof(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         self.assertNotIn(PRIVATE_TEXT, str(caught.exception))
         self.assertNotIn(self.digest, str(caught.exception))
+
+    def test_05_registered_http_search_preserves_case_authority(self):
+        with patch.object(Settings, "from_env", return_value=None):
+            from services.api.app import create_app
+        app = create_app(Settings(self.engine.url.render_as_string(hide_password=False), self.root))
+        path = f"/api/v1/cases/{self.case}/evidence/search"
+        body = {"query": "α", "association_ids": [str(self.ids["primary"])], "limit": 1}
+
+        def credentials(principal):
+            return {"Authorization": "Bearer public-search:" + str(principal)}
+
+        with self.engine.connect() as conn:
+            before = snapshot(conn)
+        with TestClient(app) as client:
+            def search(data=body, principal=self.principal, where=path):
+                return client.post(where, headers=credentials(principal) if principal else {}, json=data)
+
+            first = search()
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.headers["Cache-Control"], "private, no-store")
+            page = first.json()
+            self.assertEqual([(match["start"], match["end"]) for match in page["matches"]], [(0, 2)])
+            self.assertEqual(page["coverage"], "supplied_snapshot_only")
+            self.assertIs(page["has_more"], True)
+            for private in (PRIVATE_TEXT, "private-search-name", str(self.root), self.digest, "original_bytes"):
+                self.assertNotIn(private, first.text)
+            following = {**body, "cursor": page["next_cursor"]}
+            second = search(following)
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual([(match["start"], match["end"]) for match in second.json()["matches"]], [(3, 5)])
+            self.assertIs(second.json()["has_more"], False)
+            stale = search({**following, "query": "x"})
+            denied = search(principal=self.foreign_principal)
+            absent = search(where=f"/api/v1/cases/{uuid4()}/evidence/search")
+            unauthenticated = search(principal=None)
+            for response, status, code in ((stale, 409, "stale_cursor"), (denied, 404, "not_found"),
+                                           (absent, 404, "not_found"), (unauthenticated, 401, "authentication_required")):
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["code"], code)
+                self.assertEqual(response.json()["request_id"], response.headers["X-Request-ID"])
+                self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+                self.assertNotIn("matches", response.json())
+            self.assertEqual(denied.json()["message"], absent.json()["message"])
+            self.assertEqual(unauthenticated.headers["WWW-Authenticate"], "Bearer")
+            self.assertEqual(app.state.engine.pool.checkedout(), 0)
+        self.assertEqual(app.state.engine.pool.checkedout(), 0)
+        with self.engine.connect() as conn:
+            self.assertEqual(snapshot(conn), before, "Registered search changed durable rows")
 
     def test_01_real_verified_bytes_multibyte_paging_and_redaction(self):
         with self.engine.connect() as conn:

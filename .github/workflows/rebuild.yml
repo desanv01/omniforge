@@ -194,7 +194,7 @@ jobs:
           checks = (
               (ArtifactListCoreProof, 5, "Investigator artifact listing"),
               (RunTimelineStorageCoreProof, 3, "Run timeline storage"),
-              (InvestigatorSearchCoreProof, 4, "Authorized exact evidence search"),
+              (InvestigatorSearchCoreProof, 5, "Authorized exact evidence search"),
               (CaseArtifactListingCoreProof, 3, "Investigator listing composition"),
           )
           try:

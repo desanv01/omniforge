@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunResponses, GetRunTimelineData, GetRunTimelineErrors, GetRunTimelineResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
+import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunResponses, GetRunTimelineData, GetRunTimelineErrors, GetRunTimelineResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, SearchSelectedCaseEvidenceData, SearchSelectedCaseEvidenceErrors, SearchSelectedCaseEvidenceResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -95,6 +95,21 @@ export const uploadArtifact = <ThrowOnError extends boolean = false>(options: Op
     ...options,
     headers: {
         'Content-Type': null,
+        ...options.headers
+    }
+});
+
+/**
+ * Selected Search
+ *
+ * Literal search over explicit selected evidence only. JSON body is bounded to 8192 bytes before parsing; metadata response to 65536 bytes. Responses are private, no-store; no snippets or raw bytes.
+ */
+export const searchSelectedCaseEvidence = <ThrowOnError extends boolean = false>(options: Options<SearchSelectedCaseEvidenceData, ThrowOnError>): RequestResult<SearchSelectedCaseEvidenceResponses, SearchSelectedCaseEvidenceErrors, ThrowOnError> => (options.client ?? client).post<SearchSelectedCaseEvidenceResponses, SearchSelectedCaseEvidenceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/cases/{case_id}/evidence/search',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
         ...options.headers
     }
 });

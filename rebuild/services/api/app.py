@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException
 
 from services.api import evidence
 from services.api.evidence_import import ImportService, build_router as import_router
+from services.api.investigator_search_routes import SearchBindings, build_router as search_router
 from services.api.contracts import (ArtifactAssociation, ArtifactPage, Capabilities, Capability, Case,
                                    CaseCreate, CasePage, DependencyHealth, ERROR_RESPONSES,
                                    ErrorEnvelope, Health)
@@ -286,6 +287,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                                                stream_events=app.state.event_streams.open)))
     app.include_router(profile_router(ProfileBindings(engine, principal, idem, save_idem)))
     app.include_router(import_router(app.state.imports, event_principal))
+    app.include_router(search_router(SearchBindings(engine, event_principal,
+                                                   settings.artifact_root if settings else None)))
     return app
 
 
