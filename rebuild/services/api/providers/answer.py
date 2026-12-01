@@ -9,6 +9,49 @@ from adapters.models.contracts import (Answer, Budget, Measurement, Profile, Pro
                                       ReadOnlyContext, Transport, Usage)
 from adapters.models.deepseek import ProviderFailure, validate_profile
 from adapters.secrets.store import SecretStore, SecretStoreError
+from packages.contracts.investigation.evidence_tools import parse_tool_arguments
+
+
+MAX_TOOL_ARGUMENT_BYTES = 4096
+
+
+def _range_arguments(wire, locations):
+    """Bound one wire object before adapting a trusted location to association args."""
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ProviderFailure("invalid_schema")
+            value[key] = item
+        return value
+
+    def invalid_constant(value):
+        raise ProviderFailure("invalid_schema")
+
+    if type(wire) is not str or len(wire) > MAX_TOOL_ARGUMENT_BYTES:
+        raise ProviderFailure("invalid_schema")
+    try:
+        if len(wire.encode("utf-8")) > MAX_TOOL_ARGUMENT_BYTES:
+            raise ProviderFailure("invalid_schema")
+        args = json.loads(wire, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        if type(args) is not dict or set(args) != {"location_id", "expected_sha256", "start_byte", "end_byte"}:
+            raise ProviderFailure("invalid_schema")
+        if type(args["location_id"]) is not str:
+            raise ProviderFailure("invalid_schema")
+        location_id = UUID(args["location_id"])
+        loc = locations.get(location_id)
+        if (loc is None or args["expected_sha256"] != loc.sha256
+                or type(args["start_byte"]) is not int or type(args["end_byte"]) is not int
+                or (args["start_byte"], args["end_byte"]) != (loc.start_byte, loc.end_byte)):
+            raise ProviderFailure("forbidden")
+        # The association identity comes solely from the admitted context, never wire.
+        typed = parse_tool_arguments("read_evidence_range", {
+            "association_id": loc.association_id, "expected_sha256": args["expected_sha256"],
+            "start_byte": args["start_byte"], "end_byte": args["end_byte"],
+        })
+        return loc, typed
+    except (ValueError, TypeError, RecursionError):
+        raise ProviderFailure("invalid_schema") from None
 
 
 TOOL = {"type": "function", "function": {"name": "read_evidence_range",
@@ -134,20 +177,13 @@ def answer(context: ReadOnlyContext, profile: Profile, budget: Budget, *, store:
                     ids.add(call_id)
                     if call["type"] != "function" or call["function"]["name"] != "read_evidence_range":
                         raise ProviderFailure("unsupported")
-                    args = json.loads(call["function"]["arguments"])
-                    if set(args) != {"location_id", "expected_sha256", "start_byte", "end_byte"}:
-                        raise ProviderFailure("invalid_schema")
-                    loc = locations.get(UUID(args["location_id"]))
-                    if (loc is None or args["expected_sha256"] != loc.sha256
-                        or type(args["start_byte"]) is not int or type(args["end_byte"]) is not int
-                        or (args["start_byte"], args["end_byte"]) != (loc.start_byte, loc.end_byte)):
-                        raise ProviderFailure("forbidden")
-                    size = loc.end_byte - loc.start_byte
+                    loc, typed = _range_arguments(call["function"]["arguments"], locations)
+                    size = typed.end_byte - typed.start_byte
                     if tool_bytes + size > budget.tool_bytes:
                         raise ProviderFailure("budget")
                     tool_bytes += size  # reserve before authority boundary, including failed reads
                     try:
-                        data = context.read_range(loc.association_id, loc.sha256, loc.start_byte, loc.end_byte)
+                        data = context.read_range(typed.association_id, typed.expected_sha256, typed.start_byte, typed.end_byte)
                     except Exception:
                         raise ProviderFailure("tool_failure") from None
                     checkpoint()

@@ -10,6 +10,7 @@ from adapters.models.deepseek import DeepSeekHTTPS, ProviderFailure
 from adapters.models.mock import ScriptedMock, final_round, tool_round
 from adapters.secrets.store import CredentialRef, SecretStoreError, SecretValue
 from services.api.providers.answer import answer
+from services.api.providers.answer import MAX_TOOL_ARGUMENT_BYTES
 
 
 class SyntheticStore:
@@ -80,6 +81,44 @@ class ProviderContractTests(unittest.TestCase):
                 self.reads.clear()
                 self.assertEqual(self.run_answer([tool]).error, "forbidden")
                 self.assertEqual(self.reads, [])
+
+    def test_bounded_single_wire_object_and_duplicate_keys_reject_before_reader(self):
+        valid = tool_round(self.loc)["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
+        invalid = [None, {}, valid.encode(), "[]", "null", "true", "1", valid + " {}",
+                   " " * (MAX_TOOL_ARGUMENT_BYTES + 1), '{"x":"' + "Ω" * 2100 + '"}',
+                   '{"location_id":null}', '{"x":NaN}', '{"x":Infinity}',
+                   '[' * 1100 + '0' + ']' * 1100,
+                   valid[:-1] + ',"start_byte":1}',
+                   valid[:-1] + ',"start_\\u0062yte":1}',
+                   valid[:-1] + ',"case_id":"private-marker"}',
+                   valid[:-1] + ',"association_id":"' + str(uuid4()) + '"}']
+        for wire in invalid:
+            with self.subTest(wire_type=type(wire).__name__):
+                first = tool_round(self.loc)
+                first["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = wire
+                self.reads.clear()
+                result = self.run_answer([first])
+                self.assertEqual(result.error, "invalid_schema")
+                self.assertIsNone(result.answer)
+                self.assertEqual(self.reads, [])
+                self.assertEqual((result.usage.calls, result.usage.tool_bytes), (1, 0))
+                self.assertEqual(result.usage.input_tokens.value, 30)
+                self.assertNotIn("private-marker", repr(result))
+
+    def test_wire_ids_types_and_scope_stay_closed(self):
+        for field, value, code in (("location_id", True, "invalid_schema"),
+                                   ("location_id", "invalid", "invalid_schema"),
+                                   ("location_id", str(uuid4()), "forbidden"),
+                                   ("start_byte", "1", "forbidden"),
+                                   ("end_byte", 5.0, "forbidden")):
+            first = tool_round(self.loc)
+            function = first["choices"][0]["message"]["tool_calls"][0]["function"]
+            args = json.loads(function["arguments"])
+            args[field] = value
+            function["arguments"] = json.dumps(args)
+            self.reads.clear()
+            self.assertEqual(self.run_answer([first]).error, code)
+            self.assertEqual(self.reads, [])
 
     def test_bound_profile_and_endpoint_fail_before_secret(self):
         for profile in (replace(self.profile, endpoint="https://evil.invalid/chat/completions"),
