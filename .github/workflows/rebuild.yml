@@ -152,6 +152,7 @@ jobs:
         timeout-minutes: 2
         run: |
           uv run --locked --no-sync python -B - <<'PY'
+          import json
           import os
           from pathlib import Path
           import unittest
@@ -173,8 +174,9 @@ jobs:
           require(root.resolve(strict=True) == root and root.parent == temporary
                   and root.name.startswith("omniforge-core-ci-")
                   and config.resolve(strict=True) == config == root / "config.json")
+          require(set(json.loads(config.read_text(encoding="utf-8"))) == {"database_url", "artifact_root"})
           settings = Settings.from_env()
-          require(settings is not None and settings.artifact_root == root / "artifacts" and settings.imports is None)
+          require(settings is not None and settings.artifact_root == root / "artifacts")
           url = make_url(settings.database_url)
           require((url.drivername, url.username, url.host, url.port, url.database)
                   == ("postgresql+psycopg", "omniforge_rebuild", "127.0.0.1", 5432, "omniforge_rebuild")
