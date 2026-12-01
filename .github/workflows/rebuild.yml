@@ -56,6 +56,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest -f tests.contracts.evidence.test_import_core -v
       - name: Check standalone provider contracts without network or OS credentials
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -v
+      - name: Check supplied source snapshot contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/source -v
       - name: Check provider journal contracts without database or migration execution
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/profiles -p 'test_diagnostic_journal_contract.py' -v
       - name: Check explicit worker configuration with injected I/O
@@ -102,6 +104,8 @@ jobs:
         env:
           OMNIFORGE_EVIDENCE_PROOF_ROOT: ${{ runner.temp }}/omniforge-evidence-proof
         run: uv run --locked --no-sync python -B -m tests.contracts.evidence.check
+      - name: Check supplied source snapshot contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/source -v
       - name: Apply isolated database migration
         run: uv run --locked --no-sync python -m infra.core.migrate --target 0009_provider_diagnostics
       - name: Seed synthetic local principal
