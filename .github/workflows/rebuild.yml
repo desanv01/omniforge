@@ -66,6 +66,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
       - name: Check explicit worker configuration with injected I/O
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/worker -v
+      - name: Check inert capability manifest contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/capabilities -v
       - name: Check read-only evidence tool arguments
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/investigation -v
   postgres-core:
@@ -102,6 +104,8 @@ jobs:
         run: uv run --locked --no-sync python ../scripts/rebuild-ci-config.py
       - name: Check Linux worker configuration with injected I/O
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/worker -v
+      - name: Check inert capability manifest contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/capabilities -v
       - name: Check offline detection metrics and comparison contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/detection -v
       - name: Check bounded text JSON CSV import core
