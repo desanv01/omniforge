@@ -213,6 +213,11 @@ jobs:
               InvestigatorSearchCoreProof.artifact_root = None
               engine.dispose()
           PY
+      - name: Restore a quiescent synthetic database and paired artifacts
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.operations.run_backup_restore
   generated-client:
     runs-on: ubuntu-latest
     timeout-minutes: 10
