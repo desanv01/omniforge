@@ -50,6 +50,8 @@ jobs:
         run: uv run --locked --no-sync python -m services.api.smoke
       - name: Check credential adapter contracts without live store access
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/secrets -v
+      - name: Check standalone install doctor contracts without live access
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/operations -p test_core_doctor.py -v
       - name: Check offline detection metrics and comparison contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/detection -v
       - name: Check bounded text JSON CSV import core
@@ -122,6 +124,9 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Apply isolated database migration
         run: uv run --locked --no-sync python -m infra.core.migrate --target 0009_provider_diagnostics
+      - name: Verify redacted install doctor against disposable migrated core
+        timeout-minutes: 1
+        run: uv run --locked --no-sync python -B -m infra.core.doctor
       - name: Seed synthetic local principal
         run: uv run --locked --no-sync python -m infra.core.bootstrap seed "$OMNIFORGE_CI_ROOT"
       - name: Check persisted cases, grants, artifacts and recovery
