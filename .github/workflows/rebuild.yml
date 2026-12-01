@@ -1,9 +1,9 @@
 name: Rebuild foundation
 on:
   push:
-    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py']
+    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py']
   pull_request:
-    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py']
+    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -332,3 +332,47 @@ jobs:
       - name: Record unavailable proof after preparation failure
         if: always() && steps.worker-context.outcome != 'success'
         run: echo "Worker authority proof unavailable because context preparation did not succeed."
+  postgres-durable-import:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        proof: [functional, budget]
+    services:
+      postgres:
+        image: postgres@sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197
+        env:
+          POSTGRES_USER: omniforge_rebuild_import_ci
+          POSTGRES_DB: omniforge_rebuild_import_ci
+          POSTGRES_PASSWORD: ephemeral-import-ci-only
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U omniforge_rebuild_import_ci -d omniforge_rebuild_import_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: rebuild
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: '0.11.25'
+          python-version: '3.11.15'
+          working-directory: rebuild
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Check focused durable import contracts
+        if: matrix.proof == 'functional'
+        timeout-minutes: 2
+        run: uv run --locked --no-sync python -B -m unittest -f tests.contracts.evidence.test_durable_import -v
+      - name: Verify synthetic durable publication and recovery
+        env:
+          OMNIFORGE_IMPORT_PROOF: ${{ matrix.proof }}
+          OMNIFORGE_IMPORT_SERVICE_ID: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B ../scripts/rebuild-ci-import.py
