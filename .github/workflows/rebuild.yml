@@ -64,6 +64,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/migration -v
       - name: Check explicit worker configuration with injected I/O
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/worker -v
+      - name: Check read-only evidence tool arguments
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/investigation -v
   postgres-core:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -116,6 +118,8 @@ jobs:
         run: uv run --locked --no-sync python tests/integration/core/check.py
       - name: Check deterministic provider against persisted core authority
         run: uv run --locked --no-sync python -B -m unittest tests.integration.core.provider_integration -v
+      - name: Check read-only evidence tool arguments
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/investigation -v
       - name: Check case-scoped provider metadata without credentials or network
         run: uv run --locked --no-sync python -B -m unittest tests.integration.core.profiles -v
       - name: Check persisted profile binding with fake input and storage
