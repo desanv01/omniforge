@@ -167,6 +167,7 @@ jobs:
           from services.api.db import engine_for
           from services.api.settings import Settings
           from tests.integration.core.investigator_artifacts import ArtifactListCoreProof
+          from tests.integration.core.investigator_search import InvestigatorSearchCoreProof
           from tests.integration.core.run_timeline_storage import RunTimelineStorageCoreProof
 
           def require(condition):
@@ -188,9 +189,11 @@ jobs:
                   == ("postgresql+psycopg", "omniforge_rebuild", "127.0.0.1", 5432, "omniforge_rebuild")
                   and not url.query)
           engine = engine_for(settings)
+          InvestigatorSearchCoreProof.artifact_root = root
           checks = (
               (ArtifactListCoreProof, 5, "Investigator artifact listing"),
               (RunTimelineStorageCoreProof, 3, "Run timeline storage"),
+              (InvestigatorSearchCoreProof, 4, "Authorized exact evidence search"),
           )
           try:
               for fixture, expected, name in checks:
@@ -205,6 +208,7 @@ jobs:
           finally:
               for fixture, _, _ in checks:
                   fixture.engine = None
+              InvestigatorSearchCoreProof.artifact_root = None
               engine.dispose()
           PY
   generated-client:
