@@ -1,6 +1,21 @@
 # E5 synthetic HTTPS exchange fixture preparation
 
-Current candidate: **SANITIZED DIAGNOSTIC DELTA / SOURCE AND FAKE CHECKS ONLY**.
+## Preserved post-merge negative-TLS checkpoint
+
+Before this fixture-only correction, source SHA256 was
+`9CF0E958FE6168E300E6A973F3A3978141BD5FB2917900D4892B50A3D277B04F`
+and proof SHA256 was
+`74280121E13F7052359B343566F237339B5D5149D06119F41ED947099B0BDA86`.
+Main reports intended head f1831e7 passed all workflows including exact4/4 on
+Windows/Ubuntu and merged at4115012566e25893920b81ad2921ddad3c0f7ab6.
+Post-merge Windows job143857575979 failed closed with tests4/skips0/errors0/
+failures1/cleanup_complete=true and only test_wrong_ca_refused_before_http named;
+Ubuntu passed. The specific assertion/root cause remains **unobserved**. This
+checkpoint does not infer that a server alert/reset classification caused it.
+The following candidate corrects the evidence boundary and adds assertion-stage
+diagnostics; Main still owns real changed local/hosted execution.
+
+Previous diagnostic candidate (historical): **SOURCE AND FAKE CHECKS ONLY**.
 The hosted Windows cause remains unobserved. This release does not change any
 production source, optional pin, certificate/TLS behavior, protocol case, timeout,
 skip rule or successful-result requirement. Only diagnostic classification,
@@ -304,6 +319,112 @@ pins to make it pass, publish raw child output, or infer provider/login acceptan
 The next changed runner must supply observed closed diagnostic evidence before a
 cause-specific correction can be justified.
 
+## Current candidate: real client certificate-refusal observation
+
+Status: **FIXTURE-ONLY NEGATIVE-TLS EVIDENCE CORRECTION / SOURCE AND FAKE CHECKS**.
+The original failing assertion/root cause remains unknown. This change makes
+client certificate-chain/hostname refusal independently measurable rather than
+requiring the peer to classify a TLS alert identically on every platform. All
+four exact production SHA256 pins, optional pins, workflows, real signature checks,
+four cases, zero-skip requirement, deadlines, no-HTTP, replay and cleanup checks
+remain unchanged. No production source or workflow is edited.
+
+The fixture scopes a pass-through `SSLSocket` subclass to the exact private
+SSLContext already constructed by production DirectTokenTransport. It uses the
+documented instance `sslsocket_class` hook, requiring the original actual
+SSLContext/CERT_REQUIRED/hostname policy and default socket class. It overrides
+only do_handshake to call the real superclass implementation with the original
+arguments. Only an actual `SSLCertVerificationError` is observed and immediately
+re-raised unchanged to production refusal/cleanup. No certificate verification,
+network I/O, context, socket factory, exception or success is mocked in the later
+real fixture. The context hook is restored on exit, including exception paths.
+[Python3.11 socket-class hook](https://docs.python.org/3.11/library/ssl.html#ssl.SSLContext.sslsocket_class),
+[verification exception/code](https://docs.python.org/3.11/library/ssl.html#ssl.SSLCertVerificationError).
+
+An observation records only local/remote socket tuples and the integer verify
+code, never the exception/message, certificate/private bytes or request data.
+It requires that the socket belongs to that exact client context, has the exact
+configured server hostname, dials the selected loopback port, and uses a loopback
+local address. After the server finishes, that local tuple must exactly equal
+the peer tuple observed on its one accepted connection. Exactly one matching
+certificate error is required. No unmatched, duplicate or absent observation
+passes. Socket tuples are private in-process comparison inputs, never diagnostic
+output.
+
+Wrong-CA admission requires one actual certificate-chain verification code from
+the narrow OpenSSL set2/19/20/21 (issuer unavailable, untrusted self-signed chain,
+local issuer unavailable or inability to verify the first certificate). It cannot
+be satisfied by the hostname code, generic SSL failure, reset, timeout or a
+transport_failed error alone. Wrong-hostname independently requires code62, with
+the correct CA and the intentionally unmatched DNS SAN. Unexpected verification
+codes are an explicit refusal/gap, not a fallback. The production class still
+validates the chain and hostname with its actual CA trust and unchanged TLS policy.
+[OpenSSL verification errors](https://docs.openssl.org/3.5/man3/X509_STORE_CTX_get_error/).
+
+The server separately records its handshake-phase outcome. Only a recognized
+certificate-related TLS alert, SSL EOF/zero-return or ConnectionResetError during
+that handshake may accompany the corroborated actual client certificate refusal.
+The recognized alert reasons are a closed certificate-alert set in source.
+Timeout, arbitrary OSError/SSL error, post-handshake failure, a completed HTTP
+request, missing/wrong client error, mismatched connection or failed cleanup cannot
+be accepted. Positive and signed-wrong-nonce cases still require a completed server
+handshake and one HTTP request; neither uses the observer. Every negative case
+still requires transport_failed, exactly one connection, zero HTTP requests, no
+server protocol/cleanup failure, settled thread/socket, restored client context,
+then transaction_rejected replay with no second credential acquisition/connection.
+
+This changes the fixture's proof boundary, not the production transport or claim
+that a reset caused the observed Windows failure. Main must execute the changed
+candidate to establish actual observation/API compatibility on each platform.
+The supported hook needs no shared source change; inability to use it fails the
+exchange_outcome stage rather than weakening verification or accepting a generic
+reset. No real observer/TLS run occurred in the worker.
+
+## Closed assertion-stage diagnostics
+
+The approved fixed diagnostic taxonomy remains. The closed child summary now
+additionally requires `assertion_stages`, a mapping whose keys exactly equal the
+allowlisted failed_tests set and whose values are only these fixed labels:
+
+```text
+preparation exchange_outcome limited_facts client_context_restored
+server_completion server_failure connection_count http_count
+client_certificate_refusal peer_handshake_outcome replay_rejected
+credential_count replay_connection_count cleanup complete unexpected_stage
+```
+
+The original count/result/cleanup fields keep their meaning and acceptance rules.
+Passing summaries require an empty stage map as well as an empty failed list.
+Unknown stage/test strings or wrong/missing map keys fail child_summary_invalid
+before publication. Stages report where a guard failed, not raw assertion details,
+verification code, socket tuple, error message, path or traceback. Existing JSON
+summary validation/refusal and no-stderr/nonzero-exit behavior remain enforced.
+
+## Actual current source/fake evidence
+
+One AST-selected helper invocation b68c6d, exit0: **21 helper-only fake checks**.
+It parsed the entire candidate, retained exactly4 protocol test methods and ran
+only extracted observer/server-helper/summary code against fake SSL classes,
+context/socket objects, events and time. No actual SSLContext or socket was
+created; no fixture module, optional crypto, protocol test, listener, process,
+temporary runtime directory, certificate/key or real handshake was executed.
+
+The ten observer cases check superclass call/return and unchanged error rethrow;
+chain and hostname code separation; rejection of wrong verification code, generic
+reset, no certificate error, wrong remote/context/hostname/server peer and duplicate
+observation; and restoration of the original socket class on every path. Six
+server-helper cases check EOF, zero-return, reset and known alert classification,
+generic SSL/timeout refusal, zero HTTP and one owning close/completion signal.
+Five closed-summary cases check a valid named client-certificate stage and rejection
+of private unknown stage/test names, missing stage keys and Boolean count. These
+are fake control-flow checks, not real certificate-refusal or hosted acceptance.
+
+Main owns independent review and one changed exact local/hosted verification, with
+the same strict explicit runner and immutable production/dependency pins. No
+unchanged CI retry, configured issuer/provider/account/credential, installation,
+Git, new workflow or production mounting occurred here. All source/fake operations
+settled synchronously and no runtime handles remain owned.
+
 ## Observed Windows loopback result on 3 December 2026
 
 After source review, the coordinator ran the exact fixture once on Windows AMD64
@@ -317,3 +438,13 @@ fixture runner after the signed ID-token cases. The hosted command must pass all
 four loopback cases on its tested revision. It uses synthetic local keys and an
 IPv4 loopback endpoint. Configured issuer interoperability and application-mounted
 sign-in remain separate work.
+
+## Observed Windows rerun with the certificate witness
+
+The coordinator ran the corrected fixture once on Windows AMD64 with CPython
+3.11.15, stdlib OpenSSL 3.5.6 and the same admitted optional packages. The runner
+reported four tests, zero skips, errors or failures, an empty assertion-stage map
+and completed fixture cleanup. The command exited 0 in about 5.15 seconds,
+including the preflight. Both certificate-negative cases completed with their real
+client verification witness and zero HTTP requests. The first hosted Windows
+assertion and its root cause remain unknown. Hosted acceptance is separate.
