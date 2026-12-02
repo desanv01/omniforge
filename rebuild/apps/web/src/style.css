@@ -45,3 +45,9 @@
 .command-dialog [role=option] { padding: 14px 12px; min-height: 44px; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .command-dialog [aria-selected=true] { background: var(--green); color: #fff; outline: 2px solid var(--green); outline-offset: 1px; }
 @media(max-width:400px) { .command-dialog { padding: 18px; } .command-heading h2 { font-size: 19px; } }
+.evidence-layout[data-layout=stacked] { grid-template-columns: minmax(0,1fr); }
+.evidence-layout-control { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 24px; }
+.evidence-layout-control label { margin: 0; }
+.evidence-layout-control select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; min-height: 44px; max-width: 100%; }
+.evidence-layout-control select:focus-visible { outline: 3px solid #769c77; outline-offset: 3px; }
+.evidence-layout-control .helper { flex-basis: 100%; margin: 0; }
