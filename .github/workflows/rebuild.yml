@@ -64,6 +64,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
+      - name: Check offline owner identity binding contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/identity -v
       - name: Check provider journal contracts without database or migration execution
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/profiles -p 'test_diagnostic_journal_contract.py' -v
       - name: Check migration reconciliation contracts
@@ -126,6 +128,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
+      - name: Check offline owner identity binding contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/identity -v
       - name: Apply isolated database migration
         run: uv run --locked --no-sync python -m infra.core.migrate --target 0009_provider_diagnostics
       - name: Verify redacted install doctor against disposable migrated core
