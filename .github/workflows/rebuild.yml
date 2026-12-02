@@ -222,6 +222,11 @@ jobs:
         env:
           OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
         run: uv run --locked --no-sync python -B -m tests.integration.operations.run_backup_restore
+      - name: Verify exact case and evidence preservation through core upgrade
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.operations.run_core_upgrade
   generated-client:
     runs-on: ubuntu-latest
     timeout-minutes: 10
