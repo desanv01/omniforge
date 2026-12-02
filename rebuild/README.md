@@ -23,34 +23,66 @@ uv run --locked --no-sync python -m services.api.smoke
 The check uses an in-process client without a server listener, database or model
 call. Dependency installation itself requires the package registry or a cache.
 
-## Run the local core
+## Install and run the Windows local core
 
-The current Windows development bootstrap requires Docker and the exact existing
-PostgreSQL image documented in [the core proof](docs/phases/core-proof.md).
-It is not yet a general installer. Use a new private directory outside this source;
-never point the bootstrap at legacy data or an existing runtime directory.
+Run from the rebuild directory after the locked Python 3.11 setup above. Start
+Docker Desktop with its Linux engine. The
+[Windows local profile](docs/phases/windows-local-install-proof.md#supported-boundary)
+requires the documented immutable PostgreSQL image to be present locally.
+
+For a first install, set an absolute path that does not exist and whose parent
+already exists. Choose a location outside the source tree and away from legacy
+data. Keep the same path for every later operation on this installation.
 
 ```powershell
-uv run --locked --no-sync python -m infra.core.bootstrap prepare <new-private-directory>
-$env:OMNIFORGE_CONFIG = '<new-private-directory>/config.json'
-# Wait for the newly created database to become healthy before migration.
-uv run --locked --no-sync python -m infra.core.migrate
-uv run --locked --no-sync python -m infra.core.bootstrap seed <new-private-directory>
-uv run --locked --no-sync python -m infra.core.serve --port <available-unprivileged-port>
+$ProfileRoot = Join-Path $env:LOCALAPPDATA 'OmniForgeCore'
+uv run --locked --no-sync python -B -m infra.core.install_profile prepare $ProfileRoot
+if ($LASTEXITCODE -ne 0) { throw 'Profile preparation unconfirmed' }
+
+uv run --locked --no-sync python -B -m infra.core.install_profile start $ProfileRoot
+if ($LASTEXITCODE -ne 0) { throw 'Database start unconfirmed' }
+
+$PreviousConfig = $env:OMNIFORGE_CONFIG
+try {
+    $env:OMNIFORGE_CONFIG = Join-Path $ProfileRoot 'config.json'
+    uv run --locked --no-sync python -B -m infra.core.migrate
+    if ($LASTEXITCODE -ne 0) { throw 'Migration unconfirmed' }
+    uv run --locked --no-sync python -B -m infra.core.bootstrap seed $ProfileRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Principal setup unconfirmed' }
+    uv run --locked --no-sync python -B -m infra.core.doctor
+    if ($LASTEXITCODE -ne 0) { throw 'Core health unconfirmed' }
+    uv run --locked --no-sync python -B -m infra.core.serve --port 18080
+} finally {
+    $env:OMNIFORGE_CONFIG = $PreviousConfig
+}
 ```
 
-For an existing development runtime, reuse its recorded container and private
-configuration; do not repeat `prepare`. The server binds to loopback and disables
-access logs. The private `auth-token` is the temporary local API credential, distinct
-from a model API key. Send it in an Authorization Bearer header; never put it in a
-URL, source file or diagnostic output. Browser integration keeps it in memory.
-No environment file is automatically loaded; `OMNIFORGE_CONFIG` selects the private
-configuration explicitly. Do not expose this prototype on a public interface.
+On an ordinary restart of the same installed version, reuse the existing private
+root. Run the profile's `start` command, set the same config path, run the doctor,
+and serve in the foreground on an available loopback port. Preparation and
+principal seeding are first-install steps.
 
-A future native PostgreSQL profile can avoid Docker for the core. Arbitrary tool
-execution has no host fallback and remains unsupported until its isolated executor
-is implemented. Provider credentials have no plaintext fallback: the reviewed
-Windows adapter requires the intended desktop user, and provider setup is pending.
+Stop the foreground API with Ctrl-C before stopping the database. Both commands
+below operate on the same verified profile root. Check for a stopped database
+and a clean exit after it has run.
+
+```powershell
+uv run --locked --no-sync python -B -m infra.core.install_profile stop $ProfileRoot
+if ($LASTEXITCODE -ne 0) { throw 'Database stop unconfirmed' }
+uv run --locked --no-sync python -B -m infra.core.install_profile status $ProfileRoot
+```
+
+The profile controls the PostgreSQL container. The API runs in your foreground
+shell, binds to loopback, and disables access logs. Use the private `auth-token`
+file through the application's connection flow or an Authorization Bearer
+header. Keep it out of URLs, source, and diagnostic output. The local API token
+and provider credentials serve separate purposes.
+
+The [native Windows proof](docs/phases/windows-local-install-proof.md#native-windows-lifecycle-proof)
+covers exact evidence readback after stopping and restarting the API and database.
+The [backup and restore fixture](docs/phases/backup-restore-fixture-proof.md)
+describes a separate quiescent synthetic drill. Upgrade, production snapshot
+consistency, and credential/key recovery remain open.
 
 ## Evidence and verification
 
@@ -65,10 +97,9 @@ Windows adapter requires the intended desktop user, and provider setup is pendin
 - [Architecture decisions](docs/adr): selected boundaries and unverified candidates.
 
 Artifact stages, including failed and replayed uploads, are retained. Quotas and
-safe garbage collection are required before sustained ingestion. Controlled fault
-injection demonstrates publication reconciliation, not power-loss recovery or a
-complete backup restore. Model/provider readiness and scheduler recovery remain
-unverified; no live DeepSeek result is implied by offline tests.
+safe garbage collection are required before sustained ingestion. Publication
+reconciliation has controlled fault-injection evidence. Full power-loss recovery,
+live provider readiness, and scheduler recovery remain open.
 
 Legacy source and history remain separate. Runtime data, credentials, imported
 samples and private coordination evidence must stay outside tracked source. The
