@@ -1,0 +1,53 @@
+# Evidence relation declarations proof
+
+Assignment: OF-E3-EVIDENCE-RELATION-DECLARATIONS-A. Date: 2 December 2026.
+
+An exact existing relation contract was searched for in the shipped contracts; none was present. The shipped portable Manifest already binds case, artifact, association, source/provenance and location metadata consistently. This delivery reuses that reference validation rather than inventing a resolver, graph schema or authority model. The existing report's relation disclaimers do not constitute a declaration contract. No incompatible reference requirement forced a wider scope.
+
+## Exact supplied selection
+
+`declare_relation_selection(case_id, *, revision, artifacts, associations, locations)` accepts only bounded tuples of the exact shipped Artifact, Association and Location DTO types. Association provenance uses the exact shipped Provenance DTO. Plain bounded exact-string-key dictionaries are admitted before lookup, then metadata primitives and UUIDs are detached. All metadata is captured before any supplied datetime/tzinfo callback is invoked; timestamps are resolved to fixed offsets. The portable Manifest re-admits and binds the case/association/artifact/hash/byte-location relationships and rejects private-path/credential-shaped metadata. No bodies, observations, claims, derivations or legacy envelopes are included in this selected manifest.
+
+The canonical immutable RelationSelection records case, caller revision and bounded manifest JSON metadata only. A domain-separated identity binds all those bytes. Projection requires an independently expected case UUID and exact selection digest, revalidates the stored canonical metadata and refuses a mismatched context. A pin establishes exact caller-selected metadata, not that the selection is currently authoritative, accessible, synchronized with a store or semantically complete. Caller-supplied revision is not a database revision attestation.
+
+Bounds are 32 artifacts, 64 associations, 128 locations, 64 KiB selection metadata, 64 relation declarations and eight unique location references per declaration. Shipped Manifest bounds also apply, including aggregate declared artifact bytes and exact hash/byte-extent consistency. Artifact lengths are declarations, not measured bodies. The projection is bounded to 256 KiB canonical ASCII JSON; admission/result overflow refuses without returning a prefix. A combination satisfying individual count limits can still exceed the separate metadata byte ceiling and is refused.
+
+## Declarations and unresolved states
+
+Each exact frozen RelationDeclaration retains its nonzero declaration UUID, revision, source receipt digest, declared/extracted/inferred/unknown mode, fixed predicate, subject/object, location references, unknown/unsupported support state and optional producer-method digest. Extracted or inferred mode requires an explicit method digest, without asserting that producer ran. Fixed predicates include references/contains/related_to/precedes and same_identity/causes as supplied labels only. Unsupported predicates use the fixed unsupported marker instead of reflecting arbitrary content. A verified support or relation-truth input is not admitted.
+
+Endpoints refer to case/artifact/association/location identities from the explicit visible selection, or an explicit unknown endpoint. Unknown or out-of-selection endpoints are retained with a resolution marker; no resolver is invoked and their existence/authority is not inferred. Missing cited locations remain explicit missing_from_selection bindings. No locations, unknown mode, unresolved endpoints or missing citations yield an unknown relation state. Unsupported declarations remain visible as unsupported. Fully metadata-linked declarations are only metadata_linked_unverified, never true or causally established.
+
+Every projected declaration has truth unknown. No identity equivalence, causal inference, transitive edge, automatic relation extraction or graph operation is performed. Mode distinguishes a caller-declared relation from a caller-supplied extracted or inferred one; the mode itself is not an attestation. No declaration is silently omitted because it is unknown or unsupported. Duplicate declaration IDs or location references refuse rather than selecting a winner.
+
+Each bound citation retains canonical metadata JSON for the exact admitted Location, associated Artifact and Association, including source identity, all supplied provenance fields, imported timestamp and original capture/offset/provenance representation. That JSON is metadata only; no original source/evidence content is accepted or returned. Body/line-content verification is not performed. Evidence linkage shows only consistency with the selected manifest and does not verify a relation's assertion.
+
+The visible scope explicitly lists case/revision and sorted artifact/association/location IDs, alongside the exact selection digest. Declaration IDs, revisions and source/method receipts remain stable for later scoped verify/delete/resync work. The tests demonstrate a new selection omitting a location, a changed selection revision/digest and explicit missing-reference output without mutating an older result. This is a supplied-state comparison, not a deletion, synchronization, verification or persistence implementation.
+
+Frozen results sort declarations/references and scope IDs deterministically and include a domain-separated report identity. Metadata ordering cannot change the report. Authority remains unknown_supplied_selection_only, selection currentness caller_pinned_not_attested, and content verification, relation inference and graph storage not_performed. Fixed public errors are raised outside dependency handlers with no supplied diagnostic context/cause; no raw parser values are reflected.
+
+## Executed focused synthetic evidence
+
+The existing installed scheduler Python environment, rebuild PYTHONPATH and bytecode suppression ran:
+
+```text
+python -B -m unittest discover -s omniforge-rebuild/tests/contracts/investigation -p test_evidence_relations.py -v
+```
+
+Initial result: nine tests, eight errors in 0.022s. One bounded synthetic diagnostic identified that strict JSON admission rejects the shipped Association aware datetime fields after its before-validation path. The two Manifest JSON calls were corrected to use the shipped normal JSON admission; detached primitive validation, fixed bounds and canonical comparison remain in place. No shared DTO or schema was changed.
+
+Second result: nine tests, one boundary-test error in 0.049s. All production behavior tests passed; the test incorrectly equated the pre-normalization JSON size with the stored canonical size, although UTC timestamp normalization shortens the latter. The boundary assertion was corrected to test the exact stored canonical selection bytes during projection, without a production or limit change.
+
+Final focused result: **nine tests passed in 0.057s, OK**. Tests cover exact evidence/source/capture binding; declared/extracted/inferred/unknown/unsupported distinctions and causal/identity labels without truth inference; retained missing endpoints/citations; shipped case/hash/byte-bound refusals; deterministic metadata/reference ordering and identities; visible-scope revision/removal/resync behavior; exact declaration/reference/artifact and encoded selection/report ceilings; forged/uninitialized/private metadata and colliding keys with no equality hooks; and a timestamp callback attempting to replace a later captured location. All inputs were newly supplied inert metadata. No unchanged retry or broader suite was run.
+
+Only the three assigned new sibling paths were written. No raw body/content, provider, network, target, app/service/runtime, WSL, Git, install, resolver, scanner or graph/storage operation occurred. No user data or unowned contract changed. Main owns independent source review and any later execution/integration. Exact hashes are reported separately; no operation remains active.
+
+## P2 field-aware admission correction v2
+
+Independent review held v1 because generic primitive admission could defer malformed unrelated fields until after an association timezone callback, and normal Manifest JSON admission could coerce a numeric imported timestamp. The earlier development failures/corrections and nine-test result above remain historical evidence.
+
+V2 replaces generic primitive capture with exact field-specific admission for every Artifact, Location, Association and nested Provenance before any _time or supplied tzinfo method runs. Artifact identity/digest/declared byte count/canonical path, location identity/hash/kind/integer bounds/encoding, provenance bounded required/optional text, and association UUID/name/media/capture fields are checked in their actual roles. Integer positions reject boolean aliases; no arbitrary field may contain datetime, bool, integer or None merely because that is some portable primitive. Imported timestamps require an exact datetime with tzinfo; captured timestamps allow only an exact datetime with tzinfo or the explicitly optional None. Strings, numbers and booleans cannot be coerced into timestamp fields.
+
+Capture provenance/offset/original strings are field-admitted before callbacks, and non-callback parse_capture checks retain the shipped capture representation. The shipped CaptureTime/Manifest validators still perform the later actual capture consistency and portable metadata validation; the correction does not claim timestamp truth or replace their temporal semantics. Duplicate/link/case/hash/byte constraints and portable-text checks are also checked on detached metadata before callbacks, then revalidated by the shipped Manifest afterward. All allowed input DTOs must admit before the second timestamp-resolution pass. Valid metadata canonical identities and existing relation/authority limitations remain unchanged.
+
+Only the owned focused module was rerun: **11 tests in 0.053s, OK**, with no failed v2 attempt or retry. The original nine tests remain passing. Two additional bounded tests cover fifteen malformed unrelated field variants across all four DTO shapes with a counting timezone and exactly zero callbacks; numeric, boolean, string and floating timestamp impostors in both timestamp fields; optional captured null for unknown capture provenance; and mandatory imported timestamp null refusal. Fixed public errors still have no context/cause or raw diagnostics. The same three-file scope and limits apply, with no other edits, actual data, targets, runtime or Git operations. V2 source/test/proof hashes supersede the prior freeze for delta review; no operational or quality acceptance is implied.
