@@ -215,9 +215,21 @@ def _bind_run_storage(connection, principal, run_id, *, portable=False, read_evi
                 context = PrincipalContext(UUID(int=fixed_principal.int), token)
                 return read_evidence(context, UUID(int=fixed_run.int), requested_ids)
 
-            return bind_authorized_portable_run_report(connection, fixed_run,
-                current_authority=authorize, read_page=read_page, read_evidence=evidence_port)(
-                    after_sequence=after_sequence, limit=limit, location_ids=location_ids)
+            portable_error = None
+            try:
+                return bind_authorized_portable_run_report(connection, fixed_run,
+                    current_authority=authorize, read_page=read_page, read_evidence=evidence_port)(
+                        after_sequence=after_sequence, limit=limit, location_ids=location_ids)
+            except RunReportCapabilityError as error:
+                portable_error = error
+            # A private watermark failure is conclusive only while this same
+            # caller still has current authority. Do not expose cursor details
+            # after grant/token/connection loss, even on the error path.
+            if page_failure == "cursor_ahead":
+                if denied or not authorize() or not live_connection():
+                    raise RunReportCapabilityError("forbidden")
+                raise RunTimelineStorageError("cursor_ahead")
+            raise portable_error
 
         error_code = None
         try:

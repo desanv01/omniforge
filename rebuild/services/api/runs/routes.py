@@ -1,11 +1,12 @@
 """B1 router binding to the existing trusted core authority and transaction seam."""
 from dataclasses import dataclass
+import json
 import re
 from typing import Callable
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
@@ -14,8 +15,10 @@ from starlette.concurrency import run_in_threadpool
 from services.api.db import digest
 from services.api.errors import Problem, response as error_response
 from services.api.runs import repository
-from services.api.runs.contracts import Run, RunCancel, RunCreate, RunEventPage, RunTimelinePage
-from services.api.runs.timeline_storage import bind_run_timeline_storage, RunTimelineStorageError
+from services.api.runs.contracts import Run, RunCancel, RunCreate, RunEventPage, RunTimelinePage, RunPortableReportPage
+from services.api.runs.timeline_storage import bind_run_timeline_storage, bind_run_portable_report_storage, RunTimelineStorageError
+from services.api.runs.report_capability import RunReportCapabilityError
+from packages.contracts.investigation.portable_report import MAX_REPORT_BYTES
 from services.api.streams import PrincipalContext
 
 
@@ -73,6 +76,8 @@ def cursor(after, last):
 
 class _TimelineRoute(APIRoute):
     """Only timeline responses, including early dependency failures, are private."""
+    unavailable_code = "timeline_unavailable"
+    unavailable_message = "Run timeline unavailable"
     def get_route_handler(self):
         original = super().get_route_handler()
 
@@ -92,11 +97,16 @@ class _TimelineRoute(APIRoute):
             except RequestValidationError:
                 result = error_response(request_id, 422, "invalid_request", "validation", "Request validation failed")
             except Exception:
-                result = error_response(request_id, 503, "timeline_unavailable", "storage", "Run timeline unavailable", True)
+                result = error_response(request_id, 503, self.unavailable_code, "storage", self.unavailable_message, True)
             result.headers["Cache-Control"] = "private, no-store"
             return result
 
         return handle
+
+
+class _PortableReportRoute(_TimelineRoute):
+    unavailable_code = "report_unavailable"
+    unavailable_message = "Portable run report unavailable"
 
 
 def build_router(bindings: RunBindings):
@@ -197,4 +207,68 @@ def build_router(bindings: RunBindings):
         return result  # Request-owned connection has exited before response serialization.
 
     router.include_router(timeline_router)
+
+    report_router = APIRouter(route_class=_PortableReportRoute)
+
+    def unavailable_report_identity():
+        raise Problem(503, "report_unavailable", "storage", "Portable run report unavailable", True)
+
+    @report_router.get("/api/v1/runs/{run_id}/report", response_model=RunPortableReportPage,
+                       operation_id="get_run_portable_report",
+                       responses={401: {"description": "Bearer authentication required"},
+                                  404: {"description": "Run unavailable to the current caller"},
+                                  409: {"description": "Conflicting or ahead event cursor"},
+                                  503: {"description": "Portable run report unavailable"}})
+    def get_portable_report(request: Request, run_id: UUID,
+                     identity=Depends(bindings.event_principal or unavailable_report_identity),
+                     after: str | None = Query(default=None, max_length=19),
+                     limit: str = Query(default="25", max_length=3),
+                     last: str | None = Header(default=None, alias="Last-Event-ID", max_length=19)):
+        if type(identity) is not PrincipalContext:
+            raise Problem(503, "report_unavailable", "storage", "Portable run report unavailable", True)
+        # This HTTP profile deliberately exposes no evidence resolver, identity
+        # selector or generic composition arguments. Reject unsupported inputs.
+        if (any(key not in {"after", "limit"} for key in request.query_params)
+                or any(len(request.query_params.getlist(key)) > 1 for key in ("after", "limit"))):
+            raise Problem(422, "invalid_request", "validation", "Request validation failed")
+        after_value = cursor(after, last)
+        limit_value = cursor(limit, None)
+        if not 1 <= limit_value <= 100:
+            raise Problem(422, "invalid_request", "validation", "Request validation failed")
+        failed = None
+        try:
+            with bindings.engine().connect() as conn:
+                encoded = bind_run_portable_report_storage(conn, identity, run_id)(
+                    after_sequence=after_value, limit=limit_value)
+                if type(encoded) is not bytes or len(encoded) > MAX_REPORT_BYTES:
+                    raise ValueError()
+                report = RunPortableReportPage.model_validate_json(encoded)
+                timeline = report.windows[0].timeline
+                if (timeline.run_id != str(run_id) or timeline.after_sequence != after_value
+                        or len(timeline.entries) > limit_value):
+                    raise ValueError()
+                canonical = json.dumps(report.model_dump(mode="json"), sort_keys=True,
+                    separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
+                if encoded != canonical:
+                    raise ValueError()
+        except (RunReportCapabilityError, RunTimelineStorageError) as error:
+            failed = "report_failed"
+            if type(error) in (RunReportCapabilityError, RunTimelineStorageError):
+                metadata = object.__getattribute__(error, "__dict__")
+                if (type(metadata) is dict and len(metadata) <= 4
+                        and all(type(key) is str for key in metadata)):
+                    candidate = metadata.get("code")
+                    if type(candidate) is str and len(candidate) <= 32:
+                        failed = candidate
+        if failed is not None:
+            if failed in {"forbidden", "invalid_context"}:
+                raise Problem(404, "not_found", "not_found", "Resource not found")
+            if failed == "cursor_ahead":
+                raise Problem(409, "event_cursor_ahead", "conflict", "Event cursor is ahead of persisted history")
+            if failed == "invalid_window":
+                raise Problem(422, "invalid_event_cursor", "validation", "Invalid event cursor")
+            raise Problem(503, "report_unavailable", "storage", "Portable run report unavailable", True)
+        return Response(content=encoded, media_type="application/json")  # Connection has exited.
+
+    router.include_router(report_router)
     return router

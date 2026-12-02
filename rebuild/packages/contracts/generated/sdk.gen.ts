@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunResponses, GetRunTimelineData, GetRunTimelineErrors, GetRunTimelineResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, SearchSelectedCaseEvidenceData, SearchSelectedCaseEvidenceErrors, SearchSelectedCaseEvidenceResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
+import type { CancelRunData, CancelRunErrors, CancelRunResponses, CreateCaseData, CreateCaseErrors, CreateCaseResponses, CreateProviderProfileData, CreateProviderProfileErrors, CreateProviderProfileResponses, CreateRunData, CreateRunErrors, CreateRunResponses, GetArtifactAssociationData, GetArtifactAssociationErrors, GetArtifactAssociationResponses, GetCapabilitiesData, GetCapabilitiesErrors, GetCapabilitiesResponses, GetCaseData, GetCaseErrors, GetCaseResponses, GetProviderProfileData, GetProviderProfileDiagnosticsData, GetProviderProfileDiagnosticsErrors, GetProviderProfileDiagnosticsResponses, GetProviderProfileErrors, GetProviderProfileResponses, GetRunData, GetRunErrors, GetRunPortableReportData, GetRunPortableReportErrors, GetRunPortableReportResponses, GetRunResponses, GetRunTimelineData, GetRunTimelineErrors, GetRunTimelineResponses, GetSystemHealthData, GetSystemHealthErrors, GetSystemHealthResponses, ImportCaseEvidenceData, ImportCaseEvidenceErrors, ImportCaseEvidenceResponses, ListCaseArtifactsData, ListCaseArtifactsErrors, ListCaseArtifactsResponses, ListCasesData, ListCasesErrors, ListCasesResponses, ListProviderProfilesData, ListProviderProfilesErrors, ListProviderProfilesResponses, ListRunEventsData, ListRunEventsErrors, ListRunEventsResponses, ReadArtifactRangeData, ReadArtifactRangeErrors, ReadArtifactRangeResponses, SearchSelectedCaseEvidenceData, SearchSelectedCaseEvidenceErrors, SearchSelectedCaseEvidenceResponses, UpdateProviderProfileData, UpdateProviderProfileErrors, UpdateProviderProfileResponses, UploadArtifactData, UploadArtifactErrors, UploadArtifactResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -222,6 +222,15 @@ export const cancelRun = <ThrowOnError extends boolean = false>(options: Options
 export const listRunEvents = <ThrowOnError extends boolean = false>(options: Options<ListRunEventsData, ThrowOnError>): RequestResult<ListRunEventsResponses, ListRunEventsErrors, ThrowOnError> => (options.client ?? client).get<ListRunEventsResponses, ListRunEventsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/runs/{run_id}/events',
+    ...options
+});
+
+/**
+ * Get Portable Report
+ */
+export const getRunPortableReport = <ThrowOnError extends boolean = false>(options: Options<GetRunPortableReportData, ThrowOnError>): RequestResult<GetRunPortableReportResponses, GetRunPortableReportErrors, ThrowOnError> => (options.client ?? client).get<GetRunPortableReportResponses, GetRunPortableReportErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/runs/{run_id}/report',
     ...options
 });
 

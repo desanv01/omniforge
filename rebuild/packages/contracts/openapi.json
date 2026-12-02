@@ -1510,6 +1510,122 @@
         "title": "RunEventPage",
         "type": "object"
       },
+      "RunPortableReportPage": {
+        "additionalProperties": false,
+        "description": "HTTP profile has one run window and no configured evidence resolver.",
+        "properties": {
+          "association_relationships": {
+            "const": "not_attested",
+            "title": "Association Relationships",
+            "type": "string"
+          },
+          "authority": {
+            "const": "supplied_metadata_only",
+            "title": "Authority",
+            "type": "string"
+          },
+          "claim_verification": {
+            "const": "not_performed",
+            "title": "Claim Verification",
+            "type": "string"
+          },
+          "cleanup": {
+            "const": "not_inferred_from_labels_or_absence",
+            "title": "Cleanup",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "type": "null"
+            },
+            "maxItems": 0,
+            "title": "Evidence",
+            "type": "array"
+          },
+          "inaccessible_data": {
+            "const": "not_acquired",
+            "title": "Inaccessible Data",
+            "type": "string"
+          },
+          "journal_completeness": {
+            "const": "not_attested_caller_boundaries_only",
+            "title": "Journal Completeness",
+            "type": "string"
+          },
+          "partial_windows": {
+            "title": "Partial Windows",
+            "type": "boolean"
+          },
+          "schema_version": {
+            "const": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "terminal_state": {
+            "const": "not_inferred_from_labels",
+            "title": "Terminal State",
+            "type": "string"
+          },
+          "unresolved_evidence": {
+            "const": false,
+            "title": "Unresolved Evidence",
+            "type": "boolean"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/RunPortableReportWindow"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "windows",
+          "evidence",
+          "partial_windows",
+          "unresolved_evidence",
+          "schema_version",
+          "authority",
+          "journal_completeness",
+          "terminal_state",
+          "cleanup",
+          "claim_verification",
+          "association_relationships",
+          "inaccessible_data"
+        ],
+        "title": "RunPortableReportPage",
+        "type": "object"
+      },
+      "RunPortableReportWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "location_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 0,
+            "title": "Location Ids",
+            "type": "array"
+          },
+          "reference_relationship": {
+            "const": "caller_supplied_not_attested",
+            "title": "Reference Relationship",
+            "type": "string"
+          },
+          "timeline": {
+            "$ref": "#/components/schemas/RunTimelinePage"
+          }
+        },
+        "required": [
+          "timeline",
+          "location_ids",
+          "reference_relationship"
+        ],
+        "title": "RunPortableReportWindow",
+        "type": "object"
+      },
       "RunTimelineEntry": {
         "additionalProperties": false,
         "properties": {
@@ -7270,6 +7386,247 @@
           }
         ],
         "summary": "Get Events"
+      }
+    },
+    "/api/v1/runs/{run_id}/report": {
+      "get": {
+        "operationId": "get_run_portable_report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 19,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": "25",
+              "maxLength": 3,
+              "title": "Limit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 19,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPortableReportPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Bearer authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Case grant required",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Run unavailable to the current caller"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting or ahead event cursor"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Upload limit exceeded",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported media type",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized request validation error",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Stream concurrency limit reached",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized internal error",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested capability is unsupported",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Portable run report unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Portable Report"
       }
     },
     "/api/v1/runs/{run_id}/timeline": {
