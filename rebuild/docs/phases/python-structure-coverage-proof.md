@@ -7,10 +7,10 @@ parser/analyzer completeness claim.
 
 ## Exact files
 
-- `packages/contracts/source/python_structure_coverage.py`: 4639 bytes; SHA-256
-  `85be974522c4f859e415d4e05cde453de7bc26d6280dee5663af9f1e24b499df`.
-- `tests/contracts/source/test_python_structure_coverage.py`: 10212 bytes; SHA-256
-  `bca6b1d35b70cec5e9f955de3193cdef5c77ed264d1f9eb9610ad0fb6a4f7ba3`.
+- `packages/contracts/source/python_structure_coverage.py`: 5066 bytes; SHA-256
+  `a2c0f47d86d260071f6667e0a556f885d16e7bc514a2c9a1c6170445a9709c11`.
+- `tests/contracts/source/test_python_structure_coverage.py`: 12490 bytes; SHA-256
+  `90b12e48ffa7eac1484f72e5d908cbb0b12a85945a3a05c41d4893e776b7f2c1`.
 - `docs/phases/python-structure-coverage-proof.md`: this proof; final hash is
   reported separately to avoid self-reference.
 
@@ -111,3 +111,29 @@ exploit analysis, supplied-code execution, runtime/WSL operation, live data,
 acquisition, DB, network, installation, Git, hosting or shared-source edit occurred.
 There are no temporary resources or child processes to settle. Linux, CI and
 independent review are not claimed. Files are frozen pending review/integration.
+
+## Exception metadata correction
+
+Review identified that an exact public exception type can still carry a replaced
+dictionary or colliding non-string key. Looking up its code without first checking
+the storage/key types could execute a callback inside the dependency handler.
+The correction accepts exception metadata only when it is an exact plain dict
+with at most 16 entries and every key is an exact string of at most 100 characters.
+These checks precede code lookup or key equality. Other metadata selects the
+existing fixed phase fallback. Recognized bounded normal codes are still preserved;
+the public replacement is raised after the handler with empty context/cause.
+
+One added regression covers a dict subclass with lookup/length/iteration hooks,
+a colliding custom key, a colliding string-subclass key, excessive entry count
+and oversized keys. It verifies that refusal calls none of those hooks. Key hashes
+needed to construct the synthetic dictionaries occur only during fixture setup,
+before the no-hook observation window. A normal recognized code also verifies
+compatibility independently of the fallback code.
+
+The initial changed-module execution stopped after two tests because an existing
+fixture statement had been left in the new method and referenced a missing local.
+One bounded fixture correction restored that statement to its original method,
+with no implementation or assertion change. The corrected focused module then
+completed: **exit 0; 9 tests passed in 0.110s; no skips**. No other module or
+unrelated operation ran for this correction. The three files remain frozen for
+changed-source review and integration checks.

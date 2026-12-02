@@ -36,9 +36,15 @@ def _call(function, error_type, messages, fallback):
     except Exception as failure:
         code = fallback
         if type(failure) is error_type:
-            supplied_code = failure.__dict__.get("code")
-            if type(supplied_code) is str and len(supplied_code) <= 40 and supplied_code in messages:
-                code = supplied_code
+            metadata = failure.__dict__
+            # Even an exact exception can carry a replacement dict subclass or
+            # keys whose colliding hash/equality executes code during lookup.
+            # Check plain bounded storage and every key before any lookup.
+            if (type(metadata) is dict and len(metadata) <= 16
+                    and all(type(key) is str and len(key) <= 100 for key in metadata)):
+                supplied_code = metadata.get("code")
+                if type(supplied_code) is str and len(supplied_code) <= 40 and supplied_code in messages:
+                    code = supplied_code
     if code is not None:
         raise error_type(code) from None
     return result

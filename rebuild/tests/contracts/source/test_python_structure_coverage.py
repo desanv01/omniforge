@@ -150,6 +150,57 @@ class PythonStructureCoverageTests(unittest.TestCase):
             self.fixed_failure(coverage.SourceCoverageError, "invalid_rows",
                 lambda: bridge.build_python_structure_coverage(request, **context))
 
+    def test_exception_metadata_dict_subclass_and_colliding_keys_use_hook_free_fallback(self):
+        request, context = fixture()
+        calls = []
+        class HookDict(dict):
+            def get(self, key, default=None):
+                calls.append("get")
+                raise RuntimeError("PRIVATE_BODY")
+
+            def __len__(self):
+                calls.append("len")
+                raise RuntimeError("PRIVATE_BODY")
+
+            def __iter__(self):
+                calls.append("iter")
+                raise RuntimeError("PRIVATE_BODY")
+
+        class CollidingKey:
+            def __hash__(self):
+                calls.append("hash")
+                return hash("code")
+
+            def __eq__(self, other):
+                calls.append("eq")
+                raise RuntimeError("PRIVATE_BODY")
+
+        class HookString(str):
+            def __hash__(self):
+                calls.append("str_hash")
+                return hash("code")
+
+            def __eq__(self, other):
+                calls.append("str_eq")
+                raise RuntimeError("PRIVATE_BODY")
+
+        malformed = (HookDict(code="invalid_reference"), {CollidingKey(): "invalid_reference"},
+                     {HookString("code"): "invalid_reference"},
+                     {"code": "invalid_reference", **{str(index): None for index in range(17)}},
+                     {"code": "invalid_reference", "x" * 101: None})
+        calls.clear()  # Dictionary construction hashes keys; refusal must not.
+        for index, metadata in enumerate(malformed):
+            failure = coverage.SourceCoverageError("invalid_reference")
+            failure.__dict__ = metadata
+            with self.subTest(index=index), patch.object(coverage, "build_coverage", side_effect=failure):
+                self.fixed_failure(coverage.SourceCoverageError, "invalid_rows",
+                    lambda: bridge.build_python_structure_coverage(request, **context))
+            self.assertEqual(calls, [])
+        normal = coverage.SourceCoverageError("invalid_reference")
+        with patch.object(coverage, "build_coverage", side_effect=normal):
+            self.fixed_failure(coverage.SourceCoverageError, "invalid_reference",
+                lambda: bridge.build_python_structure_coverage(request, **context))
+
 
 if __name__ == "__main__":
     unittest.main()
