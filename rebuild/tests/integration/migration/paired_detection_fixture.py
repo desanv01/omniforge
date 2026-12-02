@@ -8,6 +8,9 @@ from packages.contracts.detection import metrics, comparison
 LEGACY_SHA256 = "43da284c7fe7f8ffe41aeb345027f7bf253c75fe0b1d8700eda351677d1d59e6"
 METRICS_SHA256 = "de5382100892a821edff8561150b69174069f2a3c7089a399a32c882a0909457"
 COMPARISON_SHA256 = "0833b640f4f319f7e173aa81e7cb963311b1e7ebf5f773c3ec2ae142a7c2c58d"
+HARNESS_SHA256 = "a468b820f1ab65f394915085e968b35c1094b266b0ce3427dfe05415e14f9beb"
+HARNESS_TEMPLATE = "tests/integration/migration/paired_detection_legacy_main.go.txt"
+SCRATCH_HARNESS = "main.go"
 MAX_REQUEST = 65536
 MAX_RESULT = 131072
 NAMES = ("counts", "zero_denominator", "unknown_classes", "id_overlap", "content_overlap", "no_timing")

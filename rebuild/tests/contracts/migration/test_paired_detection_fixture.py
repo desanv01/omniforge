@@ -1,5 +1,6 @@
 """Inert Python validation only; old-shaped results below are synthetic stubs."""
 import copy
+import ast
 import hashlib
 import json
 import unittest
@@ -112,6 +113,31 @@ class PairedPreparationProof(unittest.TestCase):
                 controller.prepare_and_run(legacy_source=Path("/unused"), legacy_license=Path("/unused-license"),
                     rebuild_root=Path("/unused-root"), destination=Path("/unused-destination"),
                     go_executable=Path("/unused-go"), execution_owner=None)
+
+    def test_go_wrapper_is_pinned_template_materialized_only_in_scratch(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[3]
+        template = root / f.HARNESS_TEMPLATE
+        self.assertEqual(template.name, "paired_detection_legacy_main.go.txt")
+        self.assertFalse(template.with_suffix("").exists())
+        raw = template.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), f.HARNESS_SHA256)
+        self.assertIn(b'closedloop "pairedsmoke/legacy"', raw)
+        self.assertEqual(f.SCRATCH_HARNESS, "main.go")
+        # Inspect actual controller AST without calling its I/O or executor.
+        tree = ast.parse(Path(controller.__file__).read_text(encoding="utf8"))
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        template_reads = [call for call in calls if isinstance(call.func, ast.Name) and call.func.id == "_file"
+                          and len(call.args) == 2 and isinstance(call.args[1], ast.Attribute)
+                          and call.args[1].attr == "HARNESS_SHA256"]
+        self.assertEqual(len(template_reads), 1)
+        writes = [call for call in calls if isinstance(call.func, ast.Attribute) and call.func.attr == "write_bytes"
+                  and call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == "harness"]
+        self.assertEqual(len(writes), 1)
+        target = writes[0].func.value
+        self.assertIsInstance(target, ast.BinOp)
+        self.assertEqual(target.left.id, "destination")
+        self.assertEqual(target.right.attr, "SCRATCH_HARNESS")
 
 
 if __name__ == "__main__":

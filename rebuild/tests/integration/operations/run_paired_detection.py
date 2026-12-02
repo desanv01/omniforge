@@ -89,12 +89,12 @@ def prepare_and_run(*, legacy_source: Path, legacy_license: Path, rebuild_root: 
         # Ensure the imported contracts are those whose bytes were pinned.
         require(Path(fixture.metrics.__file__).resolve() == rebuild_root / "packages/contracts/detection/metrics.py"
                 and Path(fixture.comparison.__file__).resolve() == rebuild_root / "packages/contracts/detection/comparison.py")
-        harness = _file(rebuild_root / "tests/integration/migration/paired_detection_legacy_main.go")
+        harness = _file(rebuild_root / fixture.HARNESS_TEMPLATE, fixture.HARNESS_SHA256)
         request = fixture.request_bytes()
         require(len(request) <= fixture.MAX_REQUEST)
         destination.mkdir(mode=0o700, exist_ok=False)
         (destination / "legacy").mkdir(mode=0o700)
-        (destination / "main.go").write_bytes(harness)
+        (destination / fixture.SCRATCH_HARNESS).write_bytes(harness)
         (destination / "legacy/evaluate.go").write_bytes(original)
         (destination / "LICENSE-legacy").write_bytes(license_bytes)
         (destination / "go.mod").write_text("module pairedsmoke\n\ngo 1.27.4\n", encoding="ascii")

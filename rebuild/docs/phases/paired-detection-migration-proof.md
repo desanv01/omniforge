@@ -32,6 +32,14 @@ the controller supplies only the generated canonical request. Result JSON is cap
 at 128 KiB. Old refusals emit no vendor error text. The wrapper source remains
 uncompiled/unexecuted until Main explicitly releases an isolated runtime.
 
+The wrapper is stored as non-Go template data at
+`tests/integration/migration/paired_detection_legacy_main.go.txt`, exact SHA-256
+`a468b820f1ab65f394915085e968b35c1094b266b0ce3427dfe05415e14f9beb`.
+The later controller validates that pin and materializes identical bytes only as
+`main.go` inside its explicit disposable module. No produced `.go` wrapper resides
+in the repository package tree. Root `go build ./...` must continue unchanged;
+the disposable-only `pairedsmoke/legacy` import is not a repository dependency.
+
 ## Exact interoperability and differences
 
 Python maps actual old per-event Evidence explicitly into the shipped Observation
@@ -142,3 +150,22 @@ dependencies, existing legacy/user data, credentials/config and canonical state
 remain untouched. No DB/service/WSL/target/provider/network/install/Git operation
 occurred. Main owns independent review, delivery, actual isolated execution and
 independent result verification. P12.06 remains open beyond this bounded core.
+
+## PR152 bounded repository-build correction
+
+Main reported exact PR152 Backend failure at the original `.go` wrapper import:
+root `go build -p 4 ./...` discovered `pairedsmoke/legacy` before the disposable
+module existed. The wrapper was therefore renamed to `.go.txt` template data
+without changing its bytes. Fixture constants now pin its relative template path,
+exact hash and scratch `main.go` name; the controller validates and writes those
+identical bytes inside the absent disposable destination only. No CI/build
+requirement was removed, and no shared/systemd-owner source was changed.
+
+One affected inert check passed in0.007s, exit0:
+`python -B -m unittest tests.contracts.migration.test_paired_detection_fixture.PairedPreparationProof.test_go_wrapper_is_pinned_template_materialized_only_in_scratch -v`.
+It verifies the old `.go` path is absent, template SHA is unchanged and actual
+controller AST reads the pinned template and writes `harness` only to
+`destination / SCRATCH_HARNESS`. No scratch was created or Go/compiler/WSL/runtime
+executed; the unchanged six fixture checks were not rerun. Test inventory is now
+seven, not a newly claimed seven-case aggregate. Main owns intended-head Backend
+verification; the correction alone is not evidence that the root build passed.
