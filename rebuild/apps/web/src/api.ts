@@ -1,5 +1,5 @@
 import { createClient } from '../../../packages/contracts/generated/client';
-import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline, getArtifactAssociation, searchSelectedCaseEvidence } from '../../../packages/contracts/generated/sdk.gen';
+import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline, getRunPortableReport, getArtifactAssociation, searchSelectedCaseEvidence } from '../../../packages/contracts/generated/sdk.gen';
 import type { CaseCreate, ErrorEnvelope } from '../../../packages/contracts/generated/types.gen';
 
 export class RequestFailure extends Error {
@@ -32,6 +32,7 @@ export function workspaceApi(token: string) {
     subscribeAuthLoss: (listener: () => void) => { authLoss.add(listener); return () => { authLoss.delete(listener); }; },
     search: (id: string, query: string, associationIds: string[], cursor: string | null, signal?: AbortSignal) => result(searchSelectedCaseEvidence({ client, path: { case_id: id }, body: { query, association_ids: associationIds, cursor, limit: 25 }, signal })),
     artifact: (id: string, signal?: AbortSignal) => result(getArtifactAssociation({ client, path: { association_id: id }, signal })),
+    portableReport: (id: string, after: number, signal?: AbortSignal) => result(getRunPortableReport({ client, path: { run_id: id }, query: { after: String(after), limit: '25' }, signal })),
     timeline: (id: string, after: number, signal?: AbortSignal) => result(getRunTimeline({ client, path: { run_id: id }, query: { after: String(after), limit: '25' }, signal })),
     cases: (cursor?: string, signal?: AbortSignal) => result(listCases({ client, query: { cursor, limit: 20 }, signal })),
     case: (id: string, signal?: AbortSignal) => result(getCase({ client, path: { case_id: id }, signal })),
