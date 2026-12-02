@@ -9,6 +9,9 @@ from sqlalchemy import text
 from packages.contracts.investigation.run_timeline import EVENT_TYPES, MAX_SEQUENCE
 from services.api.runs.contracts import RunEvent, RunEventPage
 from services.api.runs.timeline import bind_run_timeline, RunTimelineCapabilityError
+from services.api.runs.report_capability import (
+    AuthorizedEvidenceSelection, RunReportCapabilityError, bind_authorized_portable_run_report,
+)
 from services.api.streams import PrincipalContext
 
 
@@ -53,7 +56,7 @@ def _uuid(value):
     return UUID(int=value.int)
 
 
-def bind_run_timeline_storage(connection, principal, run_id):
+def _bind_run_storage(connection, principal, run_id, *, portable=False, read_evidence=None):
     """Use a caller-owned, nonconcurrent PostgreSQL READ COMMITTED connection.
 
     No connection/transaction lifetime or isolation change is owned here. Caller
@@ -63,6 +66,8 @@ def bind_run_timeline_storage(connection, principal, run_id):
     """
     invalid = False
     try:
+        if portable and read_evidence is not None and not callable(read_evidence):
+            raise ValueError()
         if type(principal) is not PrincipalContext:
             raise ValueError()
         context = vars(principal).copy()
@@ -77,7 +82,7 @@ def bind_run_timeline_storage(connection, principal, run_id):
         raise RunTimelineStorageError("invalid_context")
     scope = {"principal": fixed_principal, "token": token, "run": fixed_run}
 
-    def execute(*, after_sequence=0, limit=25):
+    def execute(*, after_sequence=0, limit=25, location_ids=()):
         denied = False
         page_failure = None
 
@@ -196,6 +201,24 @@ def bind_run_timeline_storage(connection, principal, run_id):
                 raise RunTimelineStorageError("invalid_page")
             return page
 
+        if portable:
+            def evidence_port(requested_run, requested_ids):
+                if requested_run != fixed_run:
+                    raise ValueError()
+                if read_evidence is None:
+                    if requested_ids:
+                        raise ValueError()
+                    return AuthorizedEvidenceSelection(fixed_run, (), ())
+                # Never expose the mutable original context or share its UUID
+                # object with SQL scope. The trusted port must authorize each
+                # location for these exact principal/token/run values.
+                context = PrincipalContext(UUID(int=fixed_principal.int), token)
+                return read_evidence(context, UUID(int=fixed_run.int), requested_ids)
+
+            return bind_authorized_portable_run_report(connection, fixed_run,
+                current_authority=authorize, read_page=read_page, read_evidence=evidence_port)(
+                    after_sequence=after_sequence, limit=limit, location_ids=location_ids)
+
         error_code = None
         try:
             result = bind_run_timeline(fixed_run, current_authority=authorize, read_page=read_page)(
@@ -207,3 +230,37 @@ def bind_run_timeline_storage(connection, principal, run_id):
         return result
 
     return execute
+
+
+def bind_run_timeline_storage(connection, principal, run_id):
+    """Retain the existing caller-owned READ COMMITTED timeline interface."""
+    reader = _bind_run_storage(connection, principal, run_id)
+
+    def execute(*, after_sequence=0, limit=25):
+        return reader(after_sequence=after_sequence, limit=limit)
+
+    return execute
+
+
+def bind_run_portable_report_storage(connection, principal, run_id, *, read_evidence=None):
+    """Single-run metadata export on the existing caller-owned RC connection.
+
+    Optional read_evidence(context, fixed_run, requested_ids) is a trusted port
+    for the SAME captured PrincipalContext and must independently authorize every
+    returned item. A run grant never grants unrelated evidence access. Without
+    that explicit port only a report with no requested evidence IDs is admitted.
+    It returns the shipped AuthorizedEvidenceSelection; missing permitted IDs are
+    represented by that selection's omissions, never acquired by this binder.
+
+    Authority/page SQL and result lifetime are shared with the timeline binder.
+    No connection acquisition/transaction/timeout/route ownership is added.
+    """
+    reader, invalid = None, False
+    try:
+        reader = _bind_run_storage(connection, principal, run_id,
+                                   portable=True, read_evidence=read_evidence)
+    except Exception:
+        invalid = True
+    if invalid:
+        raise RunReportCapabilityError("invalid_context")
+    return reader

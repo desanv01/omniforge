@@ -170,6 +170,7 @@ jobs:
           from tests.integration.core.investigator_search import InvestigatorSearchCoreProof
           from tests.integration.core.migration_archive_observation import MigrationArchiveObservationCoreProof
           from tests.integration.core.run_timeline_storage import RunTimelineStorageCoreProof
+          from tests.integration.core.run_portable_report import PortableRunReportCoreProof
           from tests.integration.provider.case_artifact_listing import CaseArtifactListingCoreProof
           from tests.integration.provider.case_evidence_search import CaseEvidenceSearchCoreProof
 
@@ -198,6 +199,7 @@ jobs:
           checks = (
               (ArtifactListCoreProof, 5, "Investigator artifact listing"),
               (RunTimelineStorageCoreProof, 3, "Run timeline storage"),
+              (PortableRunReportCoreProof, 3, "Authorized portable run report storage"),
               (InvestigatorSearchCoreProof, 5, "Authorized exact evidence search"),
               (CaseArtifactListingCoreProof, 3, "Investigator listing composition"),
               (CaseEvidenceSearchCoreProof, 3, "Investigator evidence search composition"),
