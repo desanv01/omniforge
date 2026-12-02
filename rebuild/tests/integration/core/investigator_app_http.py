@@ -85,6 +85,7 @@ class InvestigatorAppHttpCoreProof(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.root.chmod(0o700)
         (self.root / "blobs").mkdir(mode=0o700)
+        (self.root / "staging").mkdir(mode=0o700)
         self.files = {}
         self.addCleanup(self.preserve_scope)
         self.owner, self.reader, self.outsider = (uuid4() for _ in range(3))
@@ -156,12 +157,13 @@ class InvestigatorAppHttpCoreProof(unittest.TestCase):
             self.assertEqual({path.name for path in (self.root / "blobs").iterdir()}, set(self.files))
             for digest, raw in self.files.items():
                 self.assertEqual((self.root / "blobs" / digest).read_bytes(), raw)
-            self.assertEqual({path.name for path in self.root.iterdir()}, {"blobs"})
+            self.assertEqual(list((self.root / "staging").iterdir()), [])
+            self.assertEqual({path.name for path in self.root.iterdir()}, {"blobs", "staging"})
         finally:
             self.assertEqual(self.engine.pool.checkedout(), 0)
 
     @contextmanager
-    def client(self, rounds=(), *, mode="enabled", callback=None):
+    def client(self, rounds=(), *, mode="enabled", callback=None, core=False):
         store, transport = FakeSecretPort(self), ScriptedProvider(self, list(rounds), callback)
         if mode == "enabled":
             resolver = InvestigatorResolver(enabled=True, engine=self.engine, evidence_root=self.root,
@@ -171,17 +173,25 @@ class InvestigatorAppHttpCoreProof(unittest.TestCase):
             settings = Settings(database_url=self.engine.url.render_as_string(hide_password=False), artifact_root=self.root)
         else:
             resolver, settings = (None if mode == "absent" else InvestigatorResolver()), None
+            if core:
+                settings = Settings(database_url=self.engine.url.render_as_string(hide_password=False), artifact_root=self.root)
+        owns_engine = core and mode != "enabled"
         with patch.object(Settings, "from_env", return_value=None):
             module = importlib.import_module("services.api.app")
-            with patch.object(module, "engine_for", side_effect=AssertionError("No new app engine")) as construct, patch.object(
-                    self.engine, "dispose", side_effect=AssertionError("App must not dispose borrowed proof engine")) as dispose, patch(
+            with patch.object(module, "engine_for", return_value=self.engine,
+                    side_effect=None if owns_engine else AssertionError("No new app engine")) as construct, patch.object(
+                    self.engine, "dispose", side_effect=None if owns_engine else AssertionError("App must not dispose borrowed proof engine")) as dispose, patch(
                     "adapters.models.deepseek.DeepSeekHTTPS.complete", side_effect=AssertionError("Real provider forbidden")) as live:
                 app = module.create_app(settings=settings, investigator_resolver=resolver)
-                self.assertIs(app.state.engine, self.engine if mode == "enabled" else None)
+                self.assertIs(app.state.engine, self.engine if mode == "enabled" or core else None)
                 with TestClient(app) as client:
                     yield client, store, transport
-                construct.assert_not_called()
-                dispose.assert_not_called()
+                if owns_engine:
+                    construct.assert_called_once_with(settings)
+                    dispose.assert_called_once_with()
+                else:
+                    construct.assert_not_called()
+                    dispose.assert_not_called()
                 live.assert_not_called()
         self.assertEqual(self.engine.pool.checkedout(), 0)
         for value in store.values:
@@ -204,14 +214,48 @@ class InvestigatorAppHttpCoreProof(unittest.TestCase):
             self.assertNotIn("answer", response.json())
         return response
 
+    def capabilities(self, client, store, transport, *, enabled, principal=None):
+        before = (transport.calls, len(store.values))
+        response = client.get("/api/v1/capabilities",
+            headers={"Authorization": "Bearer " + self.tokens[principal or self.owner]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        body = response.json()
+        self.assertEqual(body["schema_version"], 1)
+        self.assertEqual(body["features"]["cases"]["status"], "available")
+        self.assertEqual(body["features"]["artifacts"]["status"], "available")
+        self.assertEqual(body["features"]["provider"]["status"], "unverified")
+        if enabled:
+            self.assertEqual(body["features"]["investigator_answer"], {
+                "status": "available",
+                "reason": "Explicit investigator answer endpoint supported; profile and case authorization are checked per request",
+            })
+        else:
+            self.assertNotIn("investigator_answer", body["features"])
+        self.assertEqual(set(body), {"schema_version", "features"})
+        self.assertEqual(set(body["features"]), {"cases", "artifacts", "provider", "scheduler", "executor"}
+                         | ({"investigator_answer"} if enabled else set()))
+        for feature in body["features"].values():
+            self.assertEqual(set(feature), {"status", "reason"})
+        for value in (PRIVATE, "synthetic-private-name", str(self.root), self.reference.value,
+                      str(self.case), str(self.profile_id), *self.tokens.values()):
+            self.assertNotIn(value, response.text)
+        self.assertEqual((transport.calls, len(store.values)), before)
+        self.assertEqual(self.engine.pool.checkedout(), 0)
+
     def test_01_absent_default_and_explicit_disabled_mount_have_no_dispatch(self):
         for mode, status, private in (("absent", 404, False), ("disabled", 503, True)):
             with self.client(mode=mode) as (client, store, transport):
                 self.request(client, status, private=private)
                 self.assertEqual((transport.calls, len(store.values)), (0, 0))
+            # Separately configure the ordinary authenticated core for capability
+            # inspection; keep the original unconfigured mount assertions above.
+            with self.client(mode=mode, core=True) as (client, store, transport):
+                self.capabilities(client, store, transport, enabled=False)
 
     def test_02_explicit_mount_real_profile_grant_selection_and_verified_search(self):
         with self.client([search_round(), final_round()]) as (client, store, transport):
+            self.capabilities(client, store, transport, enabled=True)
             response = self.request(client, 200, search=True)
             value = response.json()
             self.assertEqual((value["case_id"], value["case_revision"]), (str(self.case), 1))
@@ -232,6 +276,9 @@ class InvestigatorAppHttpCoreProof(unittest.TestCase):
 
     def test_03_stale_foreign_pending_missing_and_read_grant_deny_before_provider(self):
         with self.client() as (client, store, transport):
+            # Endpoint support is also visible to a read-granted principal; it
+            # cannot confer the write/profile authority required by answer.
+            self.capabilities(client, store, transport, enabled=True, principal=self.reader)
             self.assertEqual(self.request(client, 409, revision=2).json()["code"], "stale_revision")
             variants = ({"case": self.foreign_case}, {"case": uuid4()}, {"principal": self.outsider},
                 {"principal": self.reader}, {"selection": (self.associations["foreign"],)},
