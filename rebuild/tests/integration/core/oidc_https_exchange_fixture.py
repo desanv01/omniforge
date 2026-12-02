@@ -34,17 +34,51 @@ SOURCE_HASHES = {
 }
 _ROOT = Path(__file__).resolve().parents[3]
 _RUN_ROOT = None
+_TEST_NAMES = frozenset({"test_signed_success_and_one_use", "test_wrong_ca_refused_before_http",
+                         "test_wrong_hostname_refused_before_http", "test_signed_mismatched_nonce_refused"})
+_DIAGNOSTICS = frozenset({
+    "preflight_python", "child_temp_root", "child_suite_count", "child_suite_execution", "child_cleanup_check",
+    "parent_temp_create", "child_start", "child_timeout", "child_communication", "child_termination",
+    "child_stderr_present", "child_exit_nonzero", "child_summary_missing", "child_summary_invalid",
+    "child_test_result_rejected", "child_cleanup_incomplete", "child_result_rejected", "parent_cleanup",
+    "explicit_runner_required", "unexpected_exception",
+} | {"preflight_dependency_" + name + "_" + outcome for name in DEPENDENCIES
+     for outcome in ("absent", "mismatch", "unavailable")}
+  | {"preflight_source_" + name.removeprefix("oidc_").removesuffix(".py") + "_" + outcome
+     for name in SOURCE_HASHES for outcome in ("unavailable", "mismatch")})
+
+
+class FixtureDiagnostic(RuntimeError):
+    def __init__(self, code):
+        self.code = code if type(code) is str and code in _DIAGNOSTICS else "unexpected_exception"
+        super().__init__("Synthetic fixture rejected.")
+
+
+def _emit(code, *, child=False):
+    code = code if type(code) is str and code in _DIAGNOSTICS else "unexpected_exception"
+    print(json.dumps({"fixture_child_diagnostic" if child else "fixture_diagnostic": code}, sort_keys=True), file=sys.stderr)
 
 
 def preflight():
     if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 11):
-        raise RuntimeError("Exact reviewed CPython3.11 optional environment required")
+        raise FixtureDiagnostic("preflight_python")
     for name, version in DEPENDENCIES.items():
-        if metadata.version(name) != version:
-            raise RuntimeError("Exact reviewed optional dependencies required")
+        try:
+            actual = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            raise FixtureDiagnostic("preflight_dependency_" + name + "_absent") from None
+        except Exception:
+            raise FixtureDiagnostic("preflight_dependency_" + name + "_unavailable") from None
+        if actual != version:
+            raise FixtureDiagnostic("preflight_dependency_" + name + "_mismatch")
     for name, digest in SOURCE_HASHES.items():
-        if hashlib.sha256((_ROOT / "services/api/identity" / name).read_bytes()).hexdigest() != digest:
-            raise RuntimeError("Reviewed production source hash mismatch")
+        code = "preflight_source_" + name.removeprefix("oidc_").removesuffix(".py")
+        try:
+            actual = hashlib.sha256((_ROOT / "services/api/identity" / name).read_bytes()).hexdigest()
+        except Exception:
+            raise FixtureDiagnostic(code + "_unavailable") from None
+        if actual != digest:
+            raise FixtureDiagnostic(code + "_mismatch")
 
 
 def _write_owned(path, value):
@@ -326,44 +360,136 @@ class SyntheticHTTPSExchangeTests(unittest.TestCase):
 def _child(root):
     global _RUN_ROOT
     preflight()
-    root = Path(root).resolve(strict=True)
-    if root.parent != Path(tempfile.gettempdir()).resolve() or not root.name.startswith("omniforge-e5-https-") or any(root.iterdir()):
-        raise RuntimeError("Owned empty fixture root required")
+    try:
+        root = Path(root).resolve(strict=True)
+        if root.parent != Path(tempfile.gettempdir()).resolve() or not root.name.startswith("omniforge-e5-https-") or any(root.iterdir()):
+            raise ValueError()
+    except Exception:
+        raise FixtureDiagnostic("child_temp_root") from None
     _RUN_ROOT = root
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(SyntheticHTTPSExchangeTests)
     if suite.countTestCases() != EXPECTED_TEST_COUNT:
-        raise RuntimeError("Exact fixture test count required")
-    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
-    clean = not any(root.iterdir()) and not any(thread.name == "synthetic-e5-https" and thread.is_alive() for thread in threading.enumerate())
+        raise FixtureDiagnostic("child_suite_count")
+    try:
+        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    except Exception:
+        raise FixtureDiagnostic("child_suite_execution") from None
+    try:
+        clean = not any(root.iterdir()) and not any(thread.name == "synthetic-e5-https" and thread.is_alive() for thread in threading.enumerate())
+    except Exception:
+        raise FixtureDiagnostic("child_cleanup_check") from None
     summary = {"schema_version": 1, "tests_run": result.testsRun, "skipped": len(result.skipped),
                "failures": len(result.failures), "errors": len(result.errors), "cleanup_complete": clean,
                "failed_tests": [test.id().rsplit(".", 1)[-1] for test, _trace in result.failures + result.errors]}
-    print(json.dumps(summary, sort_keys=True))  # Counts/test names only, never tracebacks/keys/wire.
+    summary = _summary(json.dumps(summary).encode("utf-8"))
+    print(json.dumps(summary, sort_keys=True))  # Counts/allowlisted names only, never tracebacks/keys/wire.
     return 0 if result.wasSuccessful() and result.testsRun == EXPECTED_TEST_COUNT and not result.skipped and clean else 1
+
+
+def _summary(stdout):
+    """Validate every published child field before echoing any of it."""
+    if type(stdout) is not bytes or not stdout:
+        raise FixtureDiagnostic("child_summary_missing")
+    try:
+        if len(stdout) > 4096:
+            raise ValueError()
+        summary = json.loads(stdout.decode("utf-8"), object_pairs_hook=_unique_summary)
+        expected = {"schema_version", "tests_run", "skipped", "failures", "errors", "cleanup_complete", "failed_tests"}
+        if (type(summary) is not dict or set(summary) != expected
+                or type(summary["schema_version"]) is not int or summary["schema_version"] != 1
+                or type(summary["cleanup_complete"]) is not bool
+                or any(type(summary[key]) is not int or not 0 <= summary[key] <= 16
+                       for key in ("tests_run", "skipped", "failures", "errors"))
+                or type(summary["failed_tests"]) is not list or len(summary["failed_tests"]) > 16
+                or any(type(name) is not str or name not in _TEST_NAMES for name in summary["failed_tests"])):
+            raise ValueError()
+        return summary
+    except Exception:
+        raise FixtureDiagnostic("child_summary_invalid") from None
+
+
+def _unique_summary(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError()
+        result[name] = value
+    return result
+
+
+def _child_result(stdout, stderr, returncode):
+    """Never reflect arbitrary stdout/stderr, messages, paths or numeric exit codes."""
+    rejected = False
+    if stderr:
+        _emit("child_stderr_present")
+        rejected = True
+        try:
+            if type(stderr) is not bytes or len(stderr) > 4096:
+                raise ValueError()
+            detail = json.loads(stderr.decode("utf-8"), object_pairs_hook=_unique_summary)
+            if (type(detail) is dict and set(detail) == {"fixture_diagnostic"}
+                    and type(detail["fixture_diagnostic"]) is str and detail["fixture_diagnostic"] in _DIAGNOSTICS):
+                _emit(detail["fixture_diagnostic"], child=True)
+        except Exception:
+            pass  # Only the fixed presence code is safe for unknown stderr.
+    if type(returncode) is not int or returncode != 0:
+        _emit("child_exit_nonzero")
+        rejected = True
+    try:
+        summary = _summary(stdout)
+    except FixtureDiagnostic as error:
+        _emit(error.code)
+        raise FixtureDiagnostic("child_result_rejected") from None
+    print(json.dumps({"fixture_child_summary": summary}, sort_keys=True))
+    if (summary["tests_run"] != EXPECTED_TEST_COUNT or summary["skipped"] != 0 or summary["failures"] != 0
+            or summary["errors"] != 0 or summary["failed_tests"] != []):
+        _emit("child_test_result_rejected")
+        rejected = True
+    if summary["cleanup_complete"] is not True:
+        _emit("child_cleanup_incomplete")
+        rejected = True
+    if rejected:
+        raise FixtureDiagnostic("child_result_rejected")
+    return summary
 
 
 def run():
     """Main's separately released entry point; no install/env/settings mutation."""
     preflight()
-    with tempfile.TemporaryDirectory(prefix="omniforge-e5-https-") as root:
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix="omniforge-e5-https-")
+    except Exception:
+        raise FixtureDiagnostic("parent_temp_create") from None
+    root = temporary.name
+    try:
         command = [sys.executable, "-B", "-m", "tests.integration.core.oidc_https_exchange_fixture", "--child-synthetic-loopback", root]
         options = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-        child = subprocess.Popen(command, cwd=_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
         try:
-            stdout, stderr = child.communicate(timeout=90)
+            child = subprocess.Popen(command, cwd=_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+        except Exception:
+            raise FixtureDiagnostic("child_start") from None
+        try:
+            try:
+                stdout, stderr = child.communicate(timeout=90)
+            except subprocess.TimeoutExpired:
+                raise FixtureDiagnostic("child_timeout") from None
+            except Exception:
+                raise FixtureDiagnostic("child_communication") from None
         finally:
             if child.poll() is None:
-                child.kill()
-                child.communicate(timeout=10)
-        summary = json.loads(stdout.decode("utf-8"))
-        expected = {"schema_version", "tests_run", "skipped", "failures", "errors", "cleanup_complete", "failed_tests"}
-        if (type(summary) is not dict or set(summary) != expected or stderr or child.returncode != 0
-                or summary["schema_version"] != 1 or summary["tests_run"] != EXPECTED_TEST_COUNT
-                or summary["skipped"] != 0 or summary["failures"] != 0 or summary["errors"] != 0
-                or summary["cleanup_complete"] is not True or summary["failed_tests"] != []):
-            raise RuntimeError("Synthetic fixture failed; no accepted result")
-    if Path(root).exists():
-        raise RuntimeError("Owned fixture directory did not settle")
+                try:
+                    child.kill()
+                    child.communicate(timeout=10)
+                except Exception:
+                    raise FixtureDiagnostic("child_termination") from None
+        _child_result(stdout, stderr, child.returncode)
+    finally:
+        try:
+            temporary.cleanup()
+            if Path(root).exists():
+                raise ValueError()
+        except Exception:
+            raise FixtureDiagnostic("parent_cleanup") from None
     print("PASS: 4 real synthetic loopback cases, zero skips; owned child/thread/socket/temp cleanup completed.")
     return 0
 
@@ -374,8 +500,11 @@ if __name__ == "__main__":
             raise SystemExit(run())
         if len(sys.argv) == 3 and sys.argv[1] == "--child-synthetic-loopback":
             raise SystemExit(_child(sys.argv[2]))
-        print("Explicit --run-synthetic-loopback required; no fixture executed.", file=sys.stderr)
+        _emit("explicit_runner_required")
         raise SystemExit(2)
+    except FixtureDiagnostic as error:
+        _emit(error.code)
+        raise SystemExit(1)
     except Exception:
-        print("Synthetic fixture prerequisite, execution or cleanup failed; no accepted result.", file=sys.stderr)
+        _emit("unexpected_exception")
         raise SystemExit(1)

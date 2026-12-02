@@ -1,6 +1,35 @@
 # E5 synthetic HTTPS exchange fixture preparation
 
-Status: **SOURCE PREPARATION / AST ONLY / REAL EXECUTION NOT RELEASED**.
+Current candidate: **SANITIZED DIAGNOSTIC DELTA / SOURCE AND FAKE CHECKS ONLY**.
+The hosted Windows cause remains unobserved. This release does not change any
+production source, optional pin, certificate/TLS behavior, protocol case, timeout,
+skip rule or successful-result requirement. Only diagnostic classification,
+child-summary validation/publication and fixed cleanup-stage error reporting
+change. Parent summary validation additionally refuses duplicate/Boolean/malformed
+fields and unknown failed-test names; this strengthens rather than relaxes checks.
+
+## Preserved original freeze and diagnostic release
+
+Before this diagnostic mutation, source SHA256 was
+`CD2F50FBC9472F5F7D05C50D1B7C4A9F1D49BFB554D55B50747CE1C462F3063E`
+and this proof SHA256 was
+`351098B6983DF454207DA7D96C87D9D4FDD0F7FE27799110A4725DE3E3C76045`.
+The exact original bytes/history are retained by Main's PR169 initial head
+`386a15bbc59680364b24a3246f2539a5d2075d7a`; those baseline files must not be
+overwritten in that frozen review evidence. This entry records the baseline
+before changing the sibling fixture. Historical preparation statements below
+describe that initial delivery, not the later Main execution windows.
+
+Main reports local exact Windows4/4 and hosted Ubuntu4/4 PASS at that head.
+Hosted GitHub Windows job143849135545 exited1 after approximately2.1seconds,
+printing only the original generic prerequisite/execution/cleanup error. The
+same hosted optional pins and existing signed fixtures passed. **No cause was
+observed**. These results are preserved as reported; generic failure timing is
+not evidence for a source/pin/TLS/platform diagnosis. This finite release adds
+closed diagnostic distinctions only; no unchanged CI retry or guessed production
+correction is authorized here.
+
+Initial worker status (historical): **SOURCE PREPARATION / AST ONLY / REAL EXECUTION NOT RELEASED**.
 Prepared four real-protocol synthetic cases joining the existing production
 transaction, exchange, direct HTTPS transport and actual signed-token verifier.
 No fixture import, test, certificate/key generation, listener, network request,
@@ -181,6 +210,99 @@ owner/binding/grant admission, session issuance/revocation/recovery and direct
 backend isolation remain separate accepted adapters/proofs. App/default SSO stays
 disabled and unwired. No configured issuer, real account, production authorization
 or successful local login follows from this fixture.
+
+## Closed diagnostic taxonomy for the candidate
+
+Diagnostics are one-key JSON records with `fixture_diagnostic` and a fixed code.
+When the parent receives a valid single child diagnostic record, it publishes
+only its allowlisted code under `fixture_child_diagnostic`; arbitrary child stderr
+is reduced to `child_stderr_present`, never echoed. Numeric exit values, paths,
+exception messages, actual/expected hashes or version values, raw stdout/stderr,
+headers, wire/token/key/secret bytes and tracebacks are never diagnostic fields.
+
+| Fixed code or finite expansion | Distinction |
+|---|---|
+| preflight_python | Unsupported interpreter family/minor profile |
+| preflight_dependency_NAME_absent | Exact named optional distribution absent |
+| preflight_dependency_NAME_unavailable | Metadata access failed |
+| preflight_dependency_NAME_mismatch | Observed metadata differs from exact pin |
+| preflight_source_NAME_unavailable | Reading exact immutable source failed |
+| preflight_source_NAME_mismatch | Exact source digest differs |
+| parent_temp_create | Parent-owned temporary-root construction failed |
+| child_start | Child process creation failed |
+| child_timeout | Child did not communicate within the unchanged90second window |
+| child_communication | Child communication failed for another reason |
+| child_termination | Owned unfinished child could not be killed/drained within the existing bound |
+| child_temp_root | Child rejected/could not validate its empty owned-root shape |
+| child_suite_count | Declared/discovered count differs from4 |
+| child_suite_execution | Runner itself raised outside normal unittest results |
+| child_cleanup_check | Child could not inspect post-suite cleanup state |
+| child_stderr_present | Any child stderr invalidates acceptance, even if its own code is safe |
+| child_exit_nonzero | Child exit is nonzero/unavailable; no raw exit value is reflected |
+| child_summary_missing | No bytes summary was received |
+| child_summary_invalid | Oversize/invalid/duplicate JSON, wrong fields/types or unknown test name |
+| child_test_result_rejected | Valid summary has wrong count, skips, errors/failures or failed names |
+| child_cleanup_incomplete | Valid summary reports incomplete child cleanup |
+| child_result_rejected | Aggregate parent refusal after the preceding distinctions |
+| parent_cleanup | Owned temporary-root removal/existence check failed |
+| explicit_runner_required | Missing/unsupported explicit runner flag |
+| unexpected_exception | Unclassified error or attempted unknown diagnostic code; no detail reflected |
+
+Dependency NAME expands **only** to joserfc, cryptography, cffi or pycparser.
+Source NAME expands **only** to code_transaction, code_exchange, token_transport
+or id_token. These are closed code labels, not filenames/paths supplied by an
+exception. All candidate exact version and production SHA256 pins remain the
+same as the immutable table and original runner above.
+
+A valid child summary is republished under `fixture_child_summary` only after
+complete closed-schema validation. It contains schema_version=1, bounded integer
+counts, Boolean cleanup_complete, and a list containing only the four exact
+declared method names above. It may show safe failed-case names even when the
+child exits nonzero. Unknown/oversize/duplicate JSON, Boolean counts, unknown
+test-name strings or unexpected keys cannot be reflected. Zero skips,4run,
+zero errors/failures, empty failed list, clean child, empty stderr and exit0
+are all still required; a valid summary alone never promotes failure to pass.
+
+## Actual diagnostic-only verification
+
+No fixture or optional crypto module was imported, preflighted against the real
+environment or executed. Selected diagnostic functions/constants were extracted
+from the source AST into a separate fake namespace; metadata/files/digests,
+temporary roots, child process/timeout and cleanup were fakes. No actual subprocess,
+temp directory, socket, listener, key/certificate or test scenario was started.
+
+The first fake-check attempt (373c13, exit1) stopped because the check's synthetic
+sys object lacked stderr. After the check harness gained captured stderr, thirteen
+child-summary/preflight fake checks completed before the combined attempt
+(a208cd, exit1) stopped in its first parent branch: its synthetic Path had been
+assigned as an instance rather than a constructor. Neither error was a production
+fixture observation, and neither changed production/source acceptance behavior.
+
+One narrowed follow-up corrected that fake Path constructor and exercised only
+the four parent paths. Capture9aa7f5, exit0:
+
+```text
+PASS: AST and4 targeted fake-parent checks (success, startup failure,
+timeout/kill, cleanup failure); no fixture import, process/tempfile/network/
+crypto execution.
+```
+
+The preceding thirteen checks covered valid success summary; valid named failure
+with nonzero child exit; unknown failed-name redaction; arbitrary stdout/stderr
+redaction; recognized child prerequisite code plus absent summary; Boolean and
+duplicate-summary rejection; skip refusal; child-cleanup refusal; matching fake
+preflight; absent joserfc; drifted cryptography; and source-digest mismatch. A
+sentinel private marker was asserted absent from captured output. The parent-only
+follow-up also asserted cleanup in all four paths. Source AST still contains
+exactly4 protocol test methods. These checks establish diagnostics/refusal control
+flow, not actual hosted Windows cause or a passing new real-protocol fixture.
+
+The candidate is for independent review. Main owns any changed exact-head CI or
+controlled runtime release and the weekly guard. Do not retry the unchanged
+failure, speculate that newline/path/TLS/optional metadata caused it, change source
+pins to make it pass, publish raw child output, or infer provider/login acceptance.
+The next changed runner must supply observed closed diagnostic evidence before a
+cause-specific correction can be justified.
 
 ## Observed Windows loopback result on 3 December 2026
 
