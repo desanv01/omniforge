@@ -1,9 +1,9 @@
 name: Rebuild foundation
 on:
   push:
-    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py']
+    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py', 'scripts/rebuild-ci-import-app.py']
   pull_request:
-    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py']
+    paths: ['rebuild/**', '.github/workflows/rebuild.yml', 'scripts/rebuild-ci-config.py', 'scripts/rebuild-ci-journal-config.py', 'scripts/rebuild-ci-import.py', 'scripts/rebuild-ci-import-app.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -543,3 +543,43 @@ jobs:
           OMNIFORGE_IMPORT_PROOF: ${{ matrix.proof }}
           OMNIFORGE_IMPORT_SERVICE_ID: ${{ job.services.postgres.id }}
         run: uv run --locked --no-sync python -B ../scripts/rebuild-ci-import.py
+  postgres-application-import:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres@sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197
+        env:
+          POSTGRES_USER: omniforge_import_app_ci_admin
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: ephemeral-app-import-admin-ci-only
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U omniforge_import_app_ci_admin -d postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: rebuild
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: '0.11.25'
+          python-version: '3.11.15'
+          working-directory: rebuild
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Check normal application activation contracts
+        timeout-minutes: 2
+        run: uv run --locked --no-sync python -B -m unittest -f tests.contracts.evidence.test_import_application -v
+      - name: Verify normal import and recovery in a fresh disposable application
+        env:
+          OMNIFORGE_IMPORT_APP_SERVICE_ID: ${{ job.services.postgres.id }}
+          OMNIFORGE_IMPORT_APP_NETWORK: ${{ job.services.postgres.network }}
+          OMNIFORGE_IMPORT_APP_ADMIN_PASSWORD: ephemeral-app-import-admin-ci-only
+        run: uv run --locked --no-sync python -B ../scripts/rebuild-ci-import-app.py
