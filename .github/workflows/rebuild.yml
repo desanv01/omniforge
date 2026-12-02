@@ -223,6 +223,11 @@ jobs:
               MigrationArchiveObservationCoreProof.artifact_root = None
               engine.dispose()
           PY
+      - name: Verify bounded legacy case archive batch replay with PostgreSQL
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.operations.run_legacy_case_archive_batch
       - name: Verify repeat-safe legacy case archival with PostgreSQL
         timeout-minutes: 3
         env:
