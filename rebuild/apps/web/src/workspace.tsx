@@ -4,6 +4,7 @@ import type { ArtifactAssociation, ArtifactPage, Case, CasePage } from '../../..
 import { workspaceApi, RequestFailure } from './api';
 import { decodeRange, hexRange, validateRange } from './range';
 import { RunTimeline } from './timeline';
+import { CommandPalette } from './command-palette';
 import { SelectedEvidenceSearch, searchEligibility, sameSearchMetadata, validSearchInterval } from './selected-evidence-search';
 import type { SearchBlock } from './selected-evidence-search';
 import type { SearchMatch } from '../../../packages/contracts/generated/types.gen';
@@ -37,6 +38,7 @@ function Connect({ connect }: { connect: (api: Api) => void }) {
 function Workspace({ api, disconnect }: { api: Api; disconnect: () => void }) {
   const [view, setView] = useState<'cases' | 'timeline'>('cases');
   const content = useRef<HTMLElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const title = content.current?.querySelector('h1');
     if (title) { title.tabIndex = -1; title.focus(); }
@@ -79,20 +81,20 @@ function Workspace({ api, disconnect }: { api: Api; disconnect: () => void }) {
       if (!owned.signal.aborted && request === epoch.current) retireCache(failure instanceof RequestFailure && [401, 403].includes(failure.status) ? 'auth' : 'unavailable');
     } finally { if (request === epoch.current) setBusy(false); }
   }
-  return <div className="workspace"><aside className="sidebar">
+  return <div ref={workspace} className="workspace"><aside className="sidebar">
     <a className="brand" href="#cases" onClick={goCases}><span className="mark">O/F</span> OmniForge</a><span className="eyebrow section-label">WORKSPACE</span>
-    <button className={`nav ${view === 'cases' ? 'active' : ''}`} aria-current={view === 'cases' ? 'page' : undefined} onClick={goCases}><span>Cases</span><span>{page.items.length}{page.next_cursor ? '+' : ''}</span></button>
-    <button className={`nav ${view === 'timeline' ? 'active' : ''}`} aria-current={view === 'timeline' ? 'page' : undefined} onClick={() => setView('timeline')}>Run timeline</button>
-    <div className="side-note"><span className="eyebrow">COMING LATER</span><p>Provider connections<br />Automated runs</p></div><div className="session"><span className="session-dot" />Local session<button className="text-button" onClick={disconnect}>Disconnect</button></div>
-  </aside><div className="body"><header className="topbar"><span>Workspace <span className="slash">/</span> {view === 'timeline' ? 'Run timeline' : 'Cases'} {view === 'cases' && selected ? <><span className="slash">/</span> Detail</> : null}</span><span className="prototype-tag">LOCAL PROTOTYPE</span></header>
+    <button data-command="Open cases" className={`nav ${view === 'cases' ? 'active' : ''}`} aria-current={view === 'cases' ? 'page' : undefined} onClick={goCases}><span>Cases</span><span>{page.items.length}{page.next_cursor ? '+' : ''}</span></button>
+    <button data-command="Open run timeline" className={`nav ${view === 'timeline' ? 'active' : ''}`} aria-current={view === 'timeline' ? 'page' : undefined} onClick={() => setView('timeline')}>Run timeline</button>
+    <div className="side-note"><span className="eyebrow">COMING LATER</span><p>Provider connections<br />Automated runs</p></div><div className="session"><span className="session-dot" />Local session<button data-command="Disconnect workspace" className="text-button" onClick={disconnect}>Disconnect</button></div>
+  </aside><div className="body"><header className="topbar"><span>Workspace <span className="slash">/</span> {view === 'timeline' ? 'Run timeline' : 'Cases'} {view === 'cases' && selected ? <><span className="slash">/</span> Detail</> : null}</span><CommandPalette scope={workspace} /><span className="prototype-tag">LOCAL PROTOTYPE</span></header>
     <main ref={content} id="cases" className="content">{view === 'timeline' ? <RunTimeline api={api} reconnect={disconnect} /> : access === 'auth' ? <>
-      <button className="text-button back" onClick={goCases}>&larr; All cases</button><section className="empty" aria-label="Case list access"><h1>Access needs renewal</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Reconnect to reload authorized cases.</p><button onClick={disconnect}>Reconnect to workspace</button></section>
+      <button className="text-button back" onClick={goCases}>&larr; All cases</button><section className="empty" aria-label="Case list access"><h1>Access needs renewal</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Reconnect to reload authorized cases.</p><button data-command="Reconnect to workspace" onClick={disconnect}>Reconnect to workspace</button></section>
     </> : creating ? <CreateCase api={api} cancel={() => setCreating(false)} created={item => {
       if (accessNow.current !== 'ready') return;
       observeCase(item); select(item.id); setCreating(false);
-    }} /> : selected ? <CaseDetail key={selected} api={api} id={selected} reconnect={disconnect} onRetired={retireCache} onAuthorized={observeCase} back={() => select(null)} /> : access === 'unavailable' ? <section className="empty" aria-label="Case list access"><h1>Cases unavailable</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Refresh case access before reopening a case.</p><button disabled={busy} onClick={() => void load(false)}>{busy ? 'Checking case access...' : 'Refresh case access'}</button></section> : <>
-      <div className="page-heading"><div><span className="eyebrow">YOUR INVESTIGATIONS</span><h1>Cases<span className="heading-dot">.</span></h1><p>A place for every question. A source for every finding.</p></div><button className="primary" onClick={() => setCreating(true)}>+ New case</button></div>
-      <div className="section-heading"><h2>Case library</h2><button onClick={() => void load(false)} disabled={busy}>Refresh</button></div>
+    }} /> : selected ? <CaseDetail key={selected} api={api} id={selected} reconnect={disconnect} onRetired={retireCache} onAuthorized={observeCase} back={() => select(null)} /> : access === 'unavailable' ? <section className="empty" aria-label="Case list access"><h1>Cases unavailable</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Refresh case access before reopening a case.</p><button data-command="Refresh case access" disabled={busy} onClick={() => void load(false)}>{busy ? 'Checking case access...' : 'Refresh case access'}</button></section> : <>
+      <div className="page-heading"><div><span className="eyebrow">YOUR INVESTIGATIONS</span><h1>Cases<span className="heading-dot">.</span></h1><p>A place for every question. A source for every finding.</p></div><button data-command="Create a new case" className="primary" onClick={() => setCreating(true)}>+ New case</button></div>
+      <div className="section-heading"><h2>Case library</h2><button data-command="Refresh case library" onClick={() => void load(false)} disabled={busy}>Refresh</button></div>
       {busy && !page.items.length ? <div className="empty" role="status">Loading cases...</div> : !page.items.length ? <div className="empty"><span className="empty-number">01</span><h2>Start with a question</h2><p>Create a case, then import the sources you want to inspect.</p><button onClick={() => setCreating(true)}>Create your first case &rarr;</button></div> : <div className="case-grid">{page.items.map(item => <button className="case-card" key={item.id} onClick={() => { if (accessNow.current === 'ready') select(item.id); }}><span className="card-top"><span className="pill">{item.status ?? 'open'}</span><span aria-hidden="true">&#8599;</span></span><h2>{item.title}</h2><p>{item.objective || 'No objective recorded.'}</p><span className="card-meta">Updated {date(item.updated_at)}<span>Rev {item.revision}</span></span></button>)}</div>}
       {page.next_cursor ? <div className="pagination"><span>Partial list &middot; more cases available</span><button disabled={busy} onClick={() => void load(true)}>{busy ? 'Loading...' : 'Load more cases'}</button></div> : null}
     </>}</main><footer className="workspace-footer">OmniForge <span>Evidence, with context.</span></footer></div></div>;
