@@ -39,6 +39,10 @@ class Ports:
         self.calls.append((kind, 'absent', name))
         profile.need(not (self.container if kind == 'container' else self.volume), 'resource_exists')
 
+    def inspect_optional(self, kind, name):
+        self.calls.append((kind, 'inspect', name))
+        return copy.deepcopy(self.container if kind == 'container' else self.volume)
+
     def port(self):
         return 35432
 
@@ -108,6 +112,161 @@ class InstallProfileTests(unittest.TestCase):
         result = profile.prepare(self.root, self.ports)
         self.assertEqual(result['database'], 'stopped')
         return result
+
+    def partial(self, boundary):
+        original = self.ports.docker_call
+        def interrupted(args):
+            action = tuple(args[:2])
+            if boundary == 'before_volume' and action == ('volume', 'create'):
+                raise RuntimeError('synthetic interruption')
+            if boundary == 'before_container' and action == ('container', 'create'):
+                raise RuntimeError('synthetic interruption')
+            result = original(args)
+            if boundary == 'lost_volume' and action == ('volume', 'create'):
+                raise RuntimeError('synthetic lost result')
+            if boundary == 'lost_container' and action == ('container', 'create'):
+                self.ports.container['State'].update(Pid=0, OOMKilled=False)
+                raise RuntimeError('synthetic lost result')
+            return result
+        with patch.object(self.ports, 'docker_call', side_effect=interrupted):
+            with self.assertRaises(RuntimeError):
+                profile.prepare(self.root, self.ports)
+
+    def test_partial_provenance_order_and_absent_or_lost_results_read_only(self):
+        for boundary, expected in (
+            ('before_volume', ('absent', 'absent', 'absent', 'absent')),
+            ('lost_volume', ('present', 'absent', 'intent_matched', 'absent')),
+            ('before_container', ('present', 'absent', 'recorded', 'absent')),
+            ('lost_container', ('present', 'created', 'recorded', 'intent_matched')),
+        ):
+            with self.subTest(boundary=boundary):
+                self.root = Path(self.temp.name).resolve() / boundary
+                self.ports = Ports()
+                self.partial(boundary)
+                proof = profile.decode((self.root / profile.PROVENANCE).read_bytes())
+                self.assertEqual(proof['absent_before_create'], ['container', 'volume'])
+                self.assertTrue(proof['volume_attempted'])
+                names = [call[:2] for call in self.ports.calls]
+                self.assertLess(names.index(('container', 'absent')), names.index(('volume', 'absent')))
+                self.assertLess(names.index(('volume', 'absent')), names.index(('volume', 'create')) if ('volume', 'create') in names else len(names))
+                files = {p.name: p.read_bytes() for p in self.root.iterdir() if p.is_file()}
+                resources = copy.deepcopy((self.ports.volume, self.ports.container))
+                self.ports.calls.clear()
+                original_read = profile.read
+                def metadata_only(root, name, ports):
+                    self.assertIn(name, ('resource-receipt.json', profile.PROVENANCE, 'operation.lock'))
+                    return original_read(root, name, ports)
+                with patch.object(profile, 'read', side_effect=metadata_only), patch.object(profile, 'configuration', side_effect=AssertionError('No credentials/config')):
+                    result = profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+                self.assertEqual(tuple(result[key] for key in ('volume', 'container', 'volume_identity', 'container_identity')), expected)
+                self.assertIs(result['ready'], False)
+                self.assertEqual(files, {p.name: p.read_bytes() for p in self.root.iterdir() if p.is_file()})
+                self.assertEqual(resources, (self.ports.volume, self.ports.container))
+                self.assertTrue(all(call[1] == 'inspect' for call in self.ports.calls))
+                with self.assertRaises(profile.ProfileError) as denied:
+                    profile.lifecycle('stop', self.root, self.ports)
+                self.assertEqual(denied.exception.code, 'partial_state')
+
+    def test_partial_requires_custody_and_historical_provenance_is_not_inferred(self):
+        self.partial('before_volume')
+        self.ports.calls.clear()
+        for custody in (False, 1, None):
+            with self.assertRaises(profile.ProfileError) as caught:
+                profile.observe_partial(self.root, self.ports, exclusive_custody=custody)
+            self.assertEqual(caught.exception.code, 'exclusive_custody_required')
+        (self.root / profile.PROVENANCE).unlink()  # Owned synthetic historical fixture.
+        with self.assertRaises(profile.ProfileError) as caught:
+            profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+        self.assertEqual(caught.exception.code, 'partial_provenance_missing')
+        self.assertEqual(self.ports.calls, [])
+
+    def test_partial_preexisting_names_never_get_absence_proof(self):
+        for kind in ('volume', 'container'):
+            with self.subTest(kind=kind):
+                self.root = Path(self.temp.name).resolve() / kind
+                self.ports = Ports()
+                setattr(self.ports, kind, {'foreign': 'preserve'})
+                with self.assertRaises(profile.ProfileError):
+                    profile.prepare(self.root, self.ports)
+                self.assertFalse((self.root / profile.PROVENANCE).exists())
+                with self.assertRaises(profile.ProfileError) as caught:
+                    profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+                self.assertEqual(caught.exception.code, 'partial_provenance_missing')
+                self.assertEqual(getattr(self.ports, kind), {'foreign': 'preserve'})
+
+    def test_partial_foreign_running_changed_volume_and_unknown_inspect_refuse(self):
+        self.partial('lost_container')
+        container, volume = copy.deepcopy(self.ports.container), copy.deepcopy(self.ports.volume)
+        mutations = (
+            lambda: self.ports.container['Config']['Labels'].update({'foreign': 'yes'}),
+            lambda: self.ports.container['HostConfig'].update(Privileged=True),
+            lambda: self.ports.container['Mounts'][0].update(Name='foreign'),
+            lambda: self.ports.container['State'].update(Status='running', Running=True),
+            lambda: self.ports.container['State'].update(Pid=12),
+            lambda: self.ports.volume.update(CreatedAt='replaced'),
+        )
+        for mutation in mutations:
+            self.ports.container, self.ports.volume = copy.deepcopy(container), copy.deepcopy(volume)
+            mutation()
+            with self.assertRaises(profile.ProfileError):
+                profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+        self.ports.container, self.ports.volume = container, volume
+        with patch.object(self.ports, 'inspect_optional', side_effect=profile.ProfileError('tool_unavailable')):
+            with self.assertRaises(profile.ProfileError) as caught:
+                profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+        self.assertEqual(caught.exception.code, 'tool_unavailable')
+        self.assertFalse(any(call[:2] in (('container', 'start'), ('container', 'stop')) for call in self.ports.calls))
+
+    def test_partial_stopped_is_not_a_clean_shutdown_or_readiness_promise(self):
+        self.partial('lost_container')
+        for exit_code, oom in ((0, False), (137, True)):
+            self.ports.container['State'] = {'Status': 'exited', 'Running': False, 'Pid': 0, 'ExitCode': exit_code, 'OOMKilled': oom}
+            result = profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+            self.assertEqual(result['container'], 'stopped')
+            self.assertEqual(result['shutdown'], 'clean_exit' if exit_code == 0 else 'unconfirmed')
+            self.assertIs(result['ready'], False)
+
+    def test_partial_pre_create_checkpoint_failure_cannot_create(self):
+        original = profile.write
+        def fail(root, name, raw, ports, **kwargs):
+            if name == profile.PROVENANCE:
+                raise OSError('synthetic checkpoint failure')
+            return original(root, name, raw, ports, **kwargs)
+        with patch.object(profile, 'write', side_effect=fail):
+            with self.assertRaises(OSError):
+                profile.prepare(self.root, self.ports)
+        self.assertFalse(any(call[1] == 'create' for call in self.ports.calls))
+
+    def test_partial_changed_plan_or_root_pin_refused_before_resource_inspection(self):
+        self.partial('before_container')
+        path = self.root / profile.PROVENANCE
+        original = profile.decode(path.read_bytes())
+        for candidate in ({**original, 'plan': {**original['plan'], 'root_inode': original['plan']['root_inode'] + 1}},
+                          {**original, 'absent_before_create': ['volume']},
+                          {**original, 'volume_attempted': 1}):
+            path.write_bytes(profile.encoded(candidate))
+            self.ports.calls.clear()
+            with self.assertRaises(profile.ProfileError):
+                profile.observe_partial(self.root, self.ports, exclusive_custody=True)
+            self.assertEqual(self.ports.calls, [])
+
+    def test_ready_v1_without_companion_keeps_original_lifecycle(self):
+        self.prepared()
+        (self.root / profile.PROVENANCE).unlink()
+        self.assertEqual(profile.lifecycle('status', self.root, self.ports)['shutdown'], 'never_started')
+        self.assertEqual(profile.lifecycle('start', self.root, self.ports)['health'], 'healthy')
+        self.assertEqual(profile.lifecycle('stop', self.root, self.ports)['shutdown'], 'clean_exit')
+
+    def test_partial_cli_is_fixed_metadata_and_explicit_custody(self):
+        self.partial('before_container')
+        for flag, expected in (([], 1), (['--exclusive-operation-custody'], 0)):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = profile.main(['partial-status', str(self.root), *flag], ports=self.ports)
+            self.assertEqual(code, expected)
+            self.assertNotIn(str(self.root), output.getvalue())
+            self.assertNotIn('postgres-password', output.getvalue())
+        self.assertFalse(any(call[:2] in (('container', 'start'), ('container', 'stop')) for call in self.ports.calls))
 
     def test_prepare_start_status_stop_preserve_exact_resources(self):
         prepared = self.prepared()

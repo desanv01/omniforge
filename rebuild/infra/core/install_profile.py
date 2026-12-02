@@ -25,6 +25,7 @@ HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
 OWNER = 'omniforge.windows-core.v1'
 MAX_JSON = 1024 * 1024
 FILES = ('postgres-password', 'auth-token', 'config.json', 'resource-receipt.json', 'operation.lock')
+PROVENANCE = 'prepare-provenance.json'
 
 
 class ProfileError(RuntimeError):
@@ -117,6 +118,15 @@ class WindowsPorts:
     def absent(self, kind, name):
         need(self.run([self.docker, '--host', HOST, kind, 'inspect', name],
                       absent=(name, kind)) is None, 'resource_exists')
+
+    def inspect_optional(self, kind, name):
+        need(kind in ('container', 'volume'), 'invalid_action')
+        raw = self.run([self.docker, '--host', HOST, kind, 'inspect', name], absent=(name, kind))
+        if raw is None:
+            return None
+        value = decode(raw)
+        need(type(value) is list and len(value) == 1 and type(value[0]) is dict)
+        return value[0]
 
     def _sid(self):
         import csv
@@ -258,10 +268,10 @@ def write(root, name, value, ports, *, fresh=False):
     if not fresh:
         node(path)
         ports.private(path)
-    if name == 'resource-receipt.json' and not fresh:
+    if name in ('resource-receipt.json', PROVENANCE) and not fresh:
         # Preserve the last valid ownership pointer until a complete private
         # replacement exists. Failed staging is retained, never globally swept.
-        temporary = root / ('.resource-receipt-' + uuid4().hex + '.tmp')
+        temporary = root / ('.' + name.removesuffix('.json') + '-' + uuid4().hex + '.tmp')
         with temporary.open('xb') as stream:
             ports.private(temporary)
             stream.write(value)
@@ -310,7 +320,7 @@ def _lock_file(root, ports, handle=None):
     handle.seek(0)
 
 
-def checked(root, ports, *, lock_handle=None):
+def _receipt(root, ports):
     canonical(root)
     ports.private(root, protected=True)
     receipt = decode(read(root, 'resource-receipt.json', ports))
@@ -328,6 +338,11 @@ def checked(root, ports, *, lock_handle=None):
     need(type(receipt['root_device']) is int and type(receipt['root_inode']) is int
          and receipt['root_inode'] > 0, 'invalid_state')
     need((info.st_dev, info.st_ino) == (receipt['root_device'], receipt['root_inode']))
+    return receipt
+
+
+def checked(root, ports, *, lock_handle=None):
+    receipt = _receipt(root, ports)
     need(receipt['stage'] == 'ready', 'partial_state')
     need(re.fullmatch(r'[0-9a-f]{64}', receipt['container_id'])
          and re.fullmatch(r'sha256:[0-9a-f]{64}', receipt['image_id']), 'invalid_state')
@@ -367,6 +382,10 @@ def owned(root, receipt, ports):
     volume = one(ports, ['volume', 'inspect', receipt['volume']])
     need(volume_pin(volume, receipt) == receipt['volume_pin'])
     container = one(ports, ['container', 'inspect', receipt['container_id']])
+    return _container_state(root, receipt, container)
+
+
+def _container_state(root, receipt, container):
     config, host = container['Config'], container['HostConfig']
     need(container['Id'] == receipt['container_id'] and container['Name'] == '/' + receipt['container']
          and container['Image'] == receipt['image_id'] and config['Image'] == IMAGE
@@ -397,6 +416,88 @@ def owned(root, receipt, ports):
     return state
 
 
+def _prepare_plan(root, receipt):
+    return {'root': str(root), **{key: receipt[key] for key in (
+        'installation_id', 'root_device', 'root_inode', 'container', 'volume',
+        'image_id', 'port', 'database', 'role')}, 'labels': labels(receipt)}
+
+
+def observe_partial(root, ports, *, exclusive_custody=False):
+    """Read-only current partial state; caller owns exclusive external namespace custody.
+
+    The guarantee covers the original absence checks through this observation,
+    excluding outside create/replacement/start operations throughout. The local
+    lock alone excludes only cooperating profile operations. An unrecorded create
+    result matches intent only under that caller guarantee. No receipt is upgraded
+    and no lifecycle authority is returned.
+    """
+    need(exclusive_custody is True, 'exclusive_custody_required')
+    initial = _receipt(root, ports)
+    need(initial['stage'] == 'preparing', 'partial_state')
+    _lock_file(root, ports)
+    with ports.lock(root) as handle:
+        need(handle is not None, 'ownership_unconfirmed')
+        receipt = _receipt(root, ports)
+        need(receipt == initial and receipt['stage'] == 'preparing', 'partial_state')
+        _lock_file(root, ports, handle)
+        need(receipt['image_id'] == IMAGE, 'ownership_unconfirmed')
+        # Missing historical provenance is never reconstructed from resource labels.
+        need((root / PROVENANCE).exists(), 'partial_provenance_missing')
+        raw = read(root, PROVENANCE, ports)
+        proof = decode(raw)
+        need(type(proof) is dict and set(proof) == {
+            'version', 'plan', 'absent_before_create', 'volume_attempted',
+            'volume_pin', 'container_attempted', 'container_id'}, 'invalid_state')
+        need(type(proof['version']) is int and proof['version'] == 1
+             and encoded(proof['plan']) == encoded(_prepare_plan(root, receipt))
+             and proof['absent_before_create'] == ['container', 'volume'], 'ownership_unconfirmed')
+        need(type(proof['volume_attempted']) is bool and type(proof['container_attempted']) is bool
+             and (not proof['container_attempted'] or proof['volume_attempted']), 'invalid_state')
+        for field in ('volume_pin', 'container_id'):
+            value = proof[field]
+            need(value is None or type(value) is str and re.fullmatch('[0-9a-f]{64}', value), 'invalid_state')
+        need(proof['volume_pin'] is None or proof['volume_attempted'], 'invalid_state')
+        need(not proof['container_attempted'] or proof['volume_pin'] is not None, 'invalid_state')
+        need(proof['container_id'] is None or proof['container_attempted'], 'invalid_state')
+        for field in ('volume_pin', 'container_id'):
+            value = receipt[field]
+            need(value is None or value == proof[field], 'ownership_unconfirmed')
+        image = one(ports, ['image', 'inspect', IMAGE])
+        need(image['Id'] == IMAGE and image['Os'] == 'linux' and image['Architecture'] == 'amd64', 'image_unavailable')
+        volume = ports.inspect_optional('volume', receipt['volume'])
+        container = ports.inspect_optional('container', receipt['container'])
+        volume_status, container_status = 'absent', 'absent'
+        volume_identity = container_identity = 'absent'
+        if volume is not None:
+            need(proof['volume_attempted'], 'ownership_unconfirmed')
+            observed_pin = volume_pin(volume, receipt)
+            need(proof['volume_pin'] is None or observed_pin == proof['volume_pin'])
+            volume_status = 'present'
+            volume_identity = 'recorded' if proof['volume_pin'] is not None else 'intent_matched'
+        if container is not None:
+            need(proof['container_attempted'] and volume is not None, 'ownership_unconfirmed')
+            identifier = container.get('Id')
+            need(type(identifier) is str and re.fullmatch('[0-9a-f]{64}', identifier), 'ownership_unconfirmed')
+            need(proof['container_id'] is None or proof['container_id'] == identifier)
+            state = _container_state(root, {**receipt, 'container_id': identifier}, container)
+            need(not state['Running'], 'partial_running')
+            need(type(state.get('Pid')) is int and state['Pid'] == 0
+                 and type(state.get('ExitCode')) is int and type(state.get('OOMKilled')) is bool, 'partial_state')
+            need(state['Status'] != 'created' or state['ExitCode'] == 0 and not state['OOMKilled'], 'partial_state')
+            container_status = 'created' if state['Status'] == 'created' else 'stopped'
+            container_identity = 'recorded' if proof['container_id'] is not None else 'intent_matched'
+        # Re-observe protected pointers; no file or resource mutation is performed.
+        need(read(root, PROVENANCE, ports) == raw and _receipt(root, ports) == receipt)
+        _lock_file(root, ports, handle)
+        return {'status': 'partial_observed', 'installation_id': receipt['installation_id'],
+                'ready': False, 'volume': volume_status, 'container': container_status,
+                'volume_identity': volume_identity, 'container_identity': container_identity,
+                'volume_attempted': proof['volume_attempted'], 'container_attempted': proof['container_attempted'],
+                'shutdown': ('not_applicable' if container is None else 'never_started' if container_status == 'created'
+                             else 'clean_exit' if state['ExitCode'] == 0 and not state['OOMKilled'] else 'unconfirmed'),
+                'application': 'not_supervised'}
+
+
 def prepare(root, ports):
     canonical(root, new=True)
     image = one(ports, ['image', 'inspect', IMAGE])
@@ -416,6 +517,10 @@ def prepare(root, ports):
     with ports.lock(root):
         ports.absent('container', receipt['container'])
         ports.absent('volume', receipt['volume'])
+        proof = {'version': 1, 'plan': _prepare_plan(root, receipt),
+            'absent_before_create': ['container', 'volume'], 'volume_attempted': False,
+            'volume_pin': None, 'container_attempted': False, 'container_id': None}
+        write(root, PROVENANCE, encoded(proof), ports, fresh=True)
         password = secrets.token_urlsafe(48)
         write(root, 'postgres-password', password.encode('ascii'), ports, fresh=True)
         write(root, 'auth-token', secrets.token_urlsafe(48).encode('ascii'), ports, fresh=True)
@@ -428,9 +533,15 @@ def prepare(root, ports):
         write(root, 'config.json', raw, ports, fresh=True)
         receipt['config_sha256'] = hashlib.sha256(raw).hexdigest()
         arguments = [value for key, value in labels(receipt).items() for value in ('--label', key + '=' + value)]
+        proof['volume_attempted'] = True
+        write(root, PROVENANCE, encoded(proof), ports)
         ports.docker_call(['volume', 'create', '--driver', 'local', *arguments, receipt['volume']])
         receipt['volume_pin'] = volume_pin(one(ports, ['volume', 'inspect', receipt['volume']]), receipt)
+        proof['volume_pin'] = receipt['volume_pin']
+        write(root, PROVENANCE, encoded(proof), ports)
         write(root, 'resource-receipt.json', encoded(receipt), ports)
+        proof['container_attempted'] = True
+        write(root, PROVENANCE, encoded(proof), ports)
         raw_id = ports.docker_call(['container', 'create', '--pull', 'never', '--platform', 'linux/amd64',
             '--name', receipt['container'], *arguments, '--restart', 'no', '--network', 'bridge',
             '--publish', f"127.0.0.1:{receipt['port']}:5432",
@@ -444,6 +555,8 @@ def prepare(root, ports):
         need(re.fullmatch(r'[0-9a-f]{64}', identifier_text), 'partial_state')
         receipt['container_id'] = identifier_text
         state = owned(root, receipt, ports)
+        proof['container_id'] = identifier_text
+        write(root, PROVENANCE, encoded(proof), ports)
         need(state['Status'] == 'created' and state['Running'] is False, 'partial_state')
         receipt['stage'] = 'ready'
         write(root, 'resource-receipt.json', encoded(receipt), ports)
@@ -492,12 +605,17 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None, *, ports=None):
     parser = _Parser(prog='omniforge-local-core', description=__doc__)
-    parser.add_argument('action', choices=('prepare', 'start', 'stop', 'status'))
+    parser.add_argument('action', choices=('prepare', 'start', 'stop', 'status', 'partial-status'))
     parser.add_argument('private_root', type=Path)
+    parser.add_argument('--exclusive-operation-custody', action='store_true')
     try:
         args = parser.parse_args(argv)
+        need(not args.exclusive_operation_custody or args.action == 'partial-status', 'invalid_arguments')
         adapter = ports if ports is not None else WindowsPorts()
-        result = prepare(args.private_root, adapter) if args.action == 'prepare' else lifecycle(args.action, args.private_root, adapter)
+        if args.action == 'partial-status':
+            result = observe_partial(args.private_root, adapter, exclusive_custody=args.exclusive_operation_custody)
+        else:
+            result = prepare(args.private_root, adapter) if args.action == 'prepare' else lifecycle(args.action, args.private_root, adapter)
         print(json.dumps(result, sort_keys=True))
         return 0
     except KeyboardInterrupt:
