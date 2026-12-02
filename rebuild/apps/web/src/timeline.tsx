@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { RunTimelineEntry, RunTimelinePage } from '../../../packages/contracts/generated/types.gen';
 import { RequestFailure, workspaceApi } from './api';
+import { portableRunReport, downloadPortableReport } from './portable-run-report';
 
 type Api = ReturnType<typeof workspaceApi>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,12 +61,21 @@ export function RunTimeline({ api, reconnect }: { api: Api; reconnect: () => voi
   const [retry, setRetry] = useState<{ id: string; after: number; action: 'retry' | 'restart' | 'reconnect' } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null), field = useRef<HTMLInputElement>(null);
   const request = useRef(0), controller = useRef<AbortController | null>(null);
-  function invalidate() { request.current++; controller.current?.abort(); }
+  const [exporting, setExporting] = useState(false);
+  const exportButton = useRef<HTMLButtonElement>(null);
+  function retirePage() { if (document.activeElement === exportButton.current) heading.current?.focus(); setPage(null); }
+  const exportRequest = useRef(0), exportController = useRef<AbortController | null>(null);
+  function cancelExport() { exportRequest.current++; exportController.current?.abort(); setExporting(false); }
+  function invalidate() { request.current++; controller.current?.abort(); cancelExport(); }
   useEffect(() => {
     setPage(null); setRetry(null); setBusy(false); setInput(''); setInvalid(false);
     setStatus('No timeline page loaded.');
     heading.current?.focus();
-    return () => { request.current++; controller.current?.abort(); };
+    const unsubscribe = api.subscribeAuthLoss(() => {
+      invalidate(); retirePage(); setBusy(false); setRetry({ id: '', after: 0, action: 'reconnect' });
+      setStatus('Access needs to be renewed. Disconnect and reconnect before trying again.');
+    });
+    return () => { unsubscribe(); request.current++; controller.current?.abort(); exportRequest.current++; exportController.current?.abort(); };
   }, [api]);
 
   function edit(value: string) {
@@ -95,6 +105,27 @@ export function RunTimeline({ api, reconnect }: { api: Api; reconnect: () => voi
       }
     }
   }
+  async function exportWindow() {
+    if (!page || exporting) return;
+    cancelExport(); const serial = exportRequest.current;
+    const abort = new AbortController(); exportController.current = abort;
+    const visible = page; setExporting(true); setStatus('Preparing JSON for the visible journal window…');
+    try {
+      const reply = await api.portableReport(visible.run_id, visible.after_sequence, abort.signal);
+      if (serial !== exportRequest.current || abort.signal.aborted) return;
+      const json = portableRunReport(reply, visible, checkedPage);
+      downloadPortableReport(json, visible);
+      setStatus(`JSON exported for ${visible.entries.length} visible events after sequence ${visible.after_sequence}. ${visible.partial ? 'Partial window.' : 'Window starts at the beginning.'} ${visible.has_more ? `Next page available; resume after sequence ${visible.next_after}.` : `No further entries in this response. Next boundary is sequence ${visible.next_after}.`} Journal completeness is not attested; no evidence bodies are included.`);
+    } catch (error) {
+      if (serial !== exportRequest.current || abort.signal.aborted) return;
+      const code = error instanceof RequestFailure ? error.status : 0;
+      if ([401, 403, 404, 409].includes(code) || !(error instanceof RequestFailure)) {
+        retirePage();
+        setRetry(code === 404 ? null : { id: visible.run_id, after: visible.after_sequence, action: code === 401 || code === 403 ? 'reconnect' : code === 409 ? 'restart' : 'retry' });
+      }
+      setStatus(code === 401 || code === 403 ? 'Access needs to be renewed. Disconnect and reconnect before trying again.' : code === 404 ? 'Portable report unavailable for this run.' : code === 409 ? 'This report window cannot be resumed. Restart from the first page.' : error instanceof RequestFailure ? 'The portable report could not be exported. Try exporting again.' : 'The portable report response could not be verified. Reload this timeline page.');
+    } finally { if (serial === exportRequest.current && !abort.signal.aborted) setExporting(false); }
+  }
   function submit(event: FormEvent) {
     event.preventDefault(); const id = input.trim().toLowerCase();
     if (!isUuid(id)) { invalidate(); setPage(null); setRetry(null); setBusy(false); setInvalid(true); setStatus('Enter a valid nonempty run UUID.'); field.current?.focus(); return; }
@@ -119,7 +150,8 @@ export function RunTimeline({ api, reconnect }: { api: Api; reconnect: () => voi
         {entry.attempt_id ? <p className="timeline-attempt">Attempt <code>{entry.attempt_id}</code></p> : null}
         {entry.terminal_looking_label || entry.cleanup_label ? <p className="helper">{entry.cleanup_label ? 'Cleanup label; cleanup verification is not established.' : 'Terminal-looking label; current run status is not established.'}</p> : null}</div>
       </li>)}</ol> : <div className="empty"><h2>No journal events</h2><p>No events were returned for this run and cursor.</p></div>}
-      <div className="timeline-actions">{page.after_sequence > 0 ? <button disabled={busy} onClick={event => void load(page.run_id, 0, event.currentTarget)}>Restart from first page</button> : null}{page.has_more ? <button className="primary" disabled={busy} onClick={event => void load(page.run_id, page.next_after, event.currentTarget)}>Next page</button> : null}</div>
+      <p className="helper">Export only this visible window as portable JSON. It contains journal metadata and cursor boundaries, with no evidence bodies or completeness attestation.</p>
+      <div className="timeline-actions"><button ref={exportButton} disabled={exporting} aria-busy={exporting} onClick={() => void exportWindow()}>{exporting ? 'Preparing JSON…' : 'Export visible window (JSON)'}</button>{page.after_sequence > 0 ? <button disabled={busy} onClick={event => void load(page.run_id, 0, event.currentTarget)}>Restart from first page</button> : null}{page.has_more ? <button className="primary" disabled={busy} onClick={event => void load(page.run_id, page.next_after, event.currentTarget)}>Next page</button> : null}</div>
     </div> : null}
   </section>;
 }
