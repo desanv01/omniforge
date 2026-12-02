@@ -4,7 +4,7 @@ import hashlib
 import json
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from adapters.models.contracts import Budget, Location, Measurement, Profile, ReadOnlyContext
 from adapters.models.deepseek import DeepSeekHTTPS, ProviderFailure
@@ -13,6 +13,11 @@ from adapters.secrets.store import CredentialRef, SecretStoreError, SecretValue
 from services.api.providers.answer import answer
 from services.api.providers.answer import MAX_TOOL_ARGUMENT_BYTES
 from services.api.providers.answer import CaseArtifactListing, LIST_ITEM_BYTES, LIST_PAGE_OVERHEAD
+from services.api.providers.answer import CaseEvidenceSearch, SEARCH_PAGE_BYTES
+from services.api.providers.evidence_search import (
+    EvidenceSearchError, SearchCandidates, SelectedEvidence, bind_evidence_search,
+)
+from packages.contracts.investigation.exact_search import Snapshot, SuppliedEvidence, search
 from services.api.contracts import ArtifactAssociation, ArtifactPage
 from services.api.providers.artifact_list import ArtifactListContext, list_case_artifacts
 
@@ -399,6 +404,176 @@ class ProviderContractTests(unittest.TestCase):
                                  artifact_listing=capability, budget=self.listing_budget())
         self.assertEqual((result.error, len(self.list_reads), result.usage.calls), ("budget", 1, 2))
         self.assertEqual(result.usage.tool_bytes, LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES)
+
+
+    def search_fixture(self, *, authorize=lambda: True, on_search=lambda: None):
+        self.search_reads = []
+        raw = b"banana banana"
+        digest = hashlib.sha256(raw).hexdigest()
+        self.search_snapshot = Snapshot(str(self.ctx.case_id), (SuppliedEvidence(
+            str(self.ctx.case_id), str(self.loc.association_id), 1, digest, len(raw), raw),))
+        page = search(self.search_snapshot, "ana", limit=1)
+        self.candidate_page = SearchCandidates(**vars(page))
+        match = page.matches[0]
+        self.candidate_loc = self.loc.model_copy(update={"id": UUID(match.location_id),
+            "sha256": match.sha256, "start_byte": match.start, "end_byte": match.end})
+        def port(query, *, limit, cursor):
+            self.search_reads.append((query, limit, cursor))
+            on_search()
+            return search(self.search_snapshot, query, limit=limit, cursor=cursor)
+        execute = bind_evidence_search(self.ctx.case_id,
+            (SelectedEvidence(self.loc.association_id, 1, digest, len(raw)),),
+            authorize=authorize, search_selected=port)
+        return CaseEvidenceSearch(self.ctx.case_id, execute)
+
+    def search_round(self, arguments=None):
+        result = tool_round(self.loc)
+        function = result["choices"][0]["message"]["tool_calls"][0]["function"]
+        function["name"] = "search_case"
+        function["arguments"] = json.dumps({"query": "ana", "limit": 1} if arguments is None else arguments)
+        return result
+
+    def search_budget(self, pages=1, extra=0, calls=3):
+        return self.budget.model_copy(update={"tool_bytes": pages * SEARCH_PAGE_BYTES + extra,
+                                             "calls": calls, "output_tokens": 512 * calls})
+
+    def test_search_opt_in_and_exact_case_capability_before_secret(self):
+        capability = self.search_fixture()
+        result = self.run_answer([self.search_round()])
+        self.assertEqual((result.error, result.usage.tool_bytes), ("unsupported", 0))
+        for invalid in (object(), replace(capability, case_id=uuid4()),
+                        replace(capability, case_id=str(self.ctx.case_id)),
+                        replace(capability, execute=None)):
+            result = self.run_answer(evidence_search=invalid)
+            self.assertEqual((result.error, result.usage.calls, self.store.reads), ("forbidden", 0, 0))
+        self.assertEqual(self.search_reads, [])
+
+    def test_search_metadata_tool_roundtrip_and_full_charge(self):
+        capability = self.search_fixture()
+        payloads, contents = [], []
+        original = ScriptedMock.complete
+        def capture(transport, profile, secret, payload, timeout):
+            payloads.append([tool["function"]["name"] for tool in payload["tools"]])
+            contents.extend(m["content"] for m in payload["messages"] if m["role"] == "tool")
+            return original(transport, profile, secret, payload, timeout)
+        with patch.object(ScriptedMock, "complete", capture):
+            result = self.run_answer([self.search_round(), self.insufficient_round()],
+                evidence_search=capability, budget=self.search_budget())
+        self.assertIsNone(result.error)
+        self.assertEqual(payloads[0], ["read_evidence_range", "search_case"])
+        self.assertEqual(self.search_reads, [("ana", 1, None)])
+        metadata = json.loads(contents[0])
+        self.assertTrue(metadata["candidate_only"])
+        self.assertEqual(metadata["coverage"], "supplied_snapshot_only")
+        self.assertEqual(metadata["matches"][0]["location_id"], str(self.candidate_loc.id))
+        self.assertNotIn("banana", contents[0])
+        self.assertNotIn("bytes", metadata["matches"][0])
+        self.assertEqual((result.usage.calls, result.usage.tool_bytes), (2, SEARCH_PAGE_BYTES))
+        self.assertEqual((result.usage.input_tokens.value, result.usage.output_tokens.value), (70, 45))
+        self.assertEqual(result.usage.cost.state, "unknown")
+        self.assertEqual(self.reads, [])
+        for value in self.store.values:
+            with self.assertRaises(SecretStoreError):
+                value.reveal()
+
+    def test_search_listing_and_admitted_range_share_budget_and_preserve_citation(self):
+        search_capability, listing = self.search_fixture(), self.listing_fixture()
+        extra = LIST_PAGE_OVERHEAD + LIST_ITEM_BYTES + 4
+        result = self.run_answer([self.listing_round(), self.search_round(), tool_round(self.loc), final_round(self.loc)],
+            artifact_listing=listing, evidence_search=search_capability,
+            budget=self.search_budget(extra=extra, calls=4))
+        self.assertIsNone(result.error)
+        self.assertEqual(result.usage.tool_bytes, SEARCH_PAGE_BYTES + extra)
+        self.assertEqual((len(self.list_reads), len(self.search_reads), len(self.reads)), (1, 1, 1))
+
+    def test_search_candidates_never_admit_actual_result_range_or_citation(self):
+        capability = self.search_fixture()
+        for second in (tool_round(self.candidate_loc), final_round(self.candidate_loc), final_round(self.loc)):
+            result = self.run_answer([self.search_round(), second], evidence_search=capability,
+                                     budget=self.search_budget(extra=4))
+            self.assertEqual(result.error, "forbidden")
+            self.assertIsNone(result.answer)
+            self.assertEqual(self.reads, [])
+        result = self.run_answer([self.search_round(), tool_round(self.candidate_loc)],
+            ctx=replace(self.ctx, locations=()), evidence_search=capability, budget=self.search_budget(extra=4))
+        self.assertEqual(result.error, "forbidden")
+        self.assertEqual(self.reads, [])
+
+    def test_search_closed_wire_rejects_before_callback_and_charge(self):
+        capability = self.search_fixture()
+        wires = ['{"query":"ana","query":"ana"}', '{"query":"ana","case_id":"private"}',
+            '{"query":"ana","selection":[]}', '{"query":"ana","limit":true}',
+            '{"query":" "}', '{"query":"ana","x":NaN}', '[]', 'null',
+            ' ' * (MAX_TOOL_ARGUMENT_BYTES + 1), json.dumps({"query": "é" * 129})]
+        for wire in wires:
+            with self.subTest(wire=wire):
+                response = self.search_round()
+                response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = wire
+                result = self.run_answer([response], evidence_search=capability, budget=self.search_budget())
+                self.assertEqual((result.error, result.usage.tool_bytes), ("invalid_schema", 0))
+                self.assertEqual(self.search_reads, [])
+
+    def test_search_shared_budget_admits_before_callback_and_never_refunds(self):
+        capability = self.search_fixture()
+        result = self.run_answer([self.search_round()], evidence_search=capability,
+            budget=self.search_budget().model_copy(update={"tool_bytes": SEARCH_PAGE_BYTES - 1}))
+        self.assertEqual((result.error, result.usage.tool_bytes), ("budget", 0))
+        self.assertEqual(self.search_reads, [])
+        result = self.run_answer([self.search_round(), self.search_round()],
+            evidence_search=capability, budget=self.search_budget())
+        self.assertEqual((result.error, result.usage.calls, len(self.search_reads)), ("budget", 2, 1))
+        self.assertEqual(result.usage.tool_bytes, SEARCH_PAGE_BYTES)
+        result = self.run_answer([tool_round(self.loc), self.search_round()],
+            evidence_search=capability, budget=self.search_budget())
+        self.assertEqual((result.error, result.usage.tool_bytes), ("budget", 4))
+
+    def test_search_current_authority_cancel_and_deadline_after_callback(self):
+        decision = iter([True, False])
+        capability = self.search_fixture(authorize=lambda: next(decision))
+        result = self.run_answer([self.search_round()], evidence_search=capability, budget=self.search_budget())
+        self.assertEqual(result.error, "forbidden")
+        self.assertEqual((result.usage.calls, result.usage.tool_bytes), (1, SEARCH_PAGE_BYTES))
+        for kind, expected in (("profile", "forbidden"), ("cancel", "canceled"), ("clock", "provider_timeout")):
+            changed = [False]
+            capability = self.search_fixture(on_search=lambda: changed.__setitem__(0, True))
+            context = replace(self.ctx, authorize_profile=lambda p: not changed[0] if kind == "profile" else True,
+                              canceled=lambda: changed[0] if kind == "cancel" else False)
+            result = self.run_answer([self.search_round()], evidence_search=capability, budget=self.search_budget(),
+                ctx=context, clock=lambda: 6 if kind == "clock" and changed[0] else 0)
+            self.assertEqual((result.error, result.usage.calls), (expected, 1))
+            self.assertEqual(result.usage.input_tokens.value, 30)
+            self.assertEqual(result.usage.tool_bytes, SEARCH_PAGE_BYTES)
+
+    def test_search_fixed_port_errors_and_output_revalidation(self):
+        self.search_fixture()
+        def fail(args):
+            raise RuntimeError("private-provider-data")
+        def forbidden(args):
+            raise EvidenceSearchError("forbidden")
+        result = self.run_answer([self.search_round()], budget=self.search_budget(),
+            evidence_search=CaseEvidenceSearch(self.ctx.case_id, forbidden))
+        self.assertEqual(result.error, "forbidden")
+        invalids = [object(), replace(self.candidate_page, case_id=str(uuid4())),
+            replace(self.candidate_page, candidate_only=False), replace(self.candidate_page, coverage="whole_case"),
+            replace(self.candidate_page, total_matches=True), replace(self.candidate_page, query_fingerprint="a" * 64),
+            replace(self.candidate_page, matches=(replace(self.candidate_page.matches[0], end=999),)),
+            replace(self.candidate_page, next_cursor="private-cursor")]
+        for execute in [fail] + [lambda args, page=page: page for page in invalids]:
+            result = self.run_answer([self.search_round()], budget=self.search_budget(),
+                evidence_search=CaseEvidenceSearch(self.ctx.case_id, execute))
+            self.assertEqual(result.error, "tool_failure")
+            self.assertEqual(result.usage.tool_bytes, SEARCH_PAGE_BYTES)
+            self.assertEqual(result.usage.calls, 1)
+            self.assertNotIn("private-", repr(result))
+
+    def test_search_cursor_is_passed_unchanged_to_bound_port(self):
+        capability = self.search_fixture()
+        cursor = self.candidate_page.next_cursor
+        result = self.run_answer([self.search_round(), self.search_round({"query": "ana", "limit": 1, "cursor": cursor}),
+                                 self.insufficient_round()], evidence_search=capability, budget=self.search_budget(pages=2))
+        self.assertIsNone(result.error)
+        self.assertEqual(self.search_reads, [("ana", 1, None), ("ana", 1, cursor)])
+        self.assertEqual(result.usage.tool_bytes, 2 * SEARCH_PAGE_BYTES)
 
 
 if __name__ == "__main__":
