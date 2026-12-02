@@ -7,7 +7,7 @@ from uuid import UUID
 
 from services.api.runs import report_capability
 from services.api.runs.timeline_storage import (
-    AUTHORITY_SQL, PAGE_SQL, bind_run_portable_report_storage, bind_run_timeline_storage,
+    AUTHORITY_SQL, PAGE_SQL, RunTimelineStorageError, bind_run_portable_report_storage, bind_run_timeline_storage,
 )
 from services.api.runs.report_capability import AuthorizedEvidenceSelection, RunReportCapabilityError
 from services.api.streams import PrincipalContext
@@ -120,7 +120,27 @@ class PortableStorageProof(unittest.TestCase):
     def test_empty_ahead_and_invalid_reference_coverage(self):
         report = json.loads(self.bind(self.connection([empty()]))())
         self.assertEqual(report["windows"][0]["timeline"]["entries"], [])
-        self.refuse("reader_failed", lambda: self.bind(self.connection([empty()]))(after_sequence=1))
+        ahead = self.connection([empty()])
+        with self.assertRaises(RunTimelineStorageError) as caught:
+            self.bind(ahead)(after_sequence=1)
+        self.assertEqual(caught.exception.code, "cursor_ahead")
+        self.assertIsNone(caught.exception.__context__)
+        self.assertEqual([query for query, _ in ahead.calls].count(PAGE_SQL), 1)
+        revoked = self.connection([empty()])
+        revoked.authorities = iter((PRINCIPAL, PRINCIPAL, None))
+        self.refuse("forbidden", lambda: self.bind(revoked)(after_sequence=1))
+        failed = self.connection()
+        failed.page_failure = True
+        self.refuse("reader_failed", self.bind(failed))
+        dead = self.connection([empty()])
+        dead.on_close = lambda result: setattr(dead, "invalidated", True) if result.is_page else None
+        self.refuse("forbidden", lambda: self.bind(dead)(after_sequence=1))
+        dead_at_authority_close = self.connection([empty()])
+        def invalidate_final_authority(result):
+            if (not result.is_page and sum(not item.is_page for item in dead_at_authority_close.results) == 3):
+                dead_at_authority_close.invalidated = True
+        dead_at_authority_close.on_close = invalidate_final_authority
+        self.refuse("forbidden", lambda: self.bind(dead_at_authority_close)(after_sequence=1))
         def invalid(context, run, refs):
             return AuthorizedEvidenceSelection(run, refs, (), coverage="whole_case")
         self.refuse("invalid_evidence", lambda: self.bind(self.connection(), read_evidence=invalid)())

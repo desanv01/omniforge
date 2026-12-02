@@ -160,3 +160,47 @@ class RunTimelinePage(ContractModel):
                 raise ValueError("Invalid timeline order")
             previous = entry.sequence
         return self
+
+
+class RunPortableReportWindow(ContractModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    timeline: RunTimelinePage
+    location_ids: tuple[str, ...] = Field(max_length=0)
+    reference_relationship: Literal["caller_supplied_not_attested"]
+
+
+class RunPortableReportPage(ContractModel):
+    """HTTP profile has one run window and no configured evidence resolver."""
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    windows: tuple[RunPortableReportWindow, ...] = Field(min_length=1, max_length=1)
+    evidence: tuple[None, ...] = Field(max_length=0)
+    partial_windows: bool
+    unresolved_evidence: Literal[False]
+    schema_version: Literal[1]
+    authority: Literal["supplied_metadata_only"]
+    journal_completeness: Literal["not_attested_caller_boundaries_only"]
+    terminal_state: Literal["not_inferred_from_labels"]
+    cleanup: Literal["not_inferred_from_labels_or_absence"]
+    claim_verification: Literal["not_performed"]
+    association_relationships: Literal["not_attested"]
+    inaccessible_data: Literal["not_acquired"]
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def exact_report_version(cls, value):
+        if type(value) is not int or value != 1:
+            raise ValueError("Invalid report schema")
+        return value
+
+    @field_validator("unresolved_evidence", mode="before")
+    @classmethod
+    def exact_unresolved_flag(cls, value):
+        if value is not False:
+            raise ValueError("Unsupported report evidence")
+        return value
+
+    @model_validator(mode="after")
+    def report_window(self):
+        if self.partial_windows != self.windows[0].timeline.partial:
+            raise ValueError("Invalid report partiality")
+        return self

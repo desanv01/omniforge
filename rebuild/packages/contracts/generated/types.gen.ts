@@ -838,6 +838,79 @@ export type RunEventPage = {
 };
 
 /**
+ * RunPortableReportPage
+ *
+ * HTTP profile has one run window and no configured evidence resolver.
+ */
+export type RunPortableReportPage = {
+    /**
+     * Association Relationships
+     */
+    association_relationships: 'not_attested';
+    /**
+     * Authority
+     */
+    authority: 'supplied_metadata_only';
+    /**
+     * Claim Verification
+     */
+    claim_verification: 'not_performed';
+    /**
+     * Cleanup
+     */
+    cleanup: 'not_inferred_from_labels_or_absence';
+    /**
+     * Evidence
+     */
+    evidence: Array<null>;
+    /**
+     * Inaccessible Data
+     */
+    inaccessible_data: 'not_acquired';
+    /**
+     * Journal Completeness
+     */
+    journal_completeness: 'not_attested_caller_boundaries_only';
+    /**
+     * Partial Windows
+     */
+    partial_windows: boolean;
+    /**
+     * Schema Version
+     */
+    schema_version: 1;
+    /**
+     * Terminal State
+     */
+    terminal_state: 'not_inferred_from_labels';
+    /**
+     * Unresolved Evidence
+     */
+    unresolved_evidence: false;
+    /**
+     * Windows
+     */
+    windows: [
+        RunPortableReportWindow
+    ];
+};
+
+/**
+ * RunPortableReportWindow
+ */
+export type RunPortableReportWindow = {
+    /**
+     * Location Ids
+     */
+    location_ids: Array<string>;
+    /**
+     * Reference Relationship
+     */
+    reference_relationship: 'caller_supplied_not_attested';
+    timeline: RunTimelinePage;
+};
+
+/**
  * RunTimelineEntry
  */
 export type RunTimelineEntry = {
@@ -2596,6 +2669,95 @@ export type ListRunEventsResponses = {
 };
 
 export type ListRunEventsResponse = ListRunEventsResponses[keyof ListRunEventsResponses];
+
+export type GetRunPortableReportData = {
+    body?: never;
+    headers?: {
+        /**
+         * Last-Event-Id
+         */
+        'Last-Event-ID'?: string | null;
+    };
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: {
+        /**
+         * After
+         */
+        after?: string | null;
+        /**
+         * Limit
+         */
+        limit?: string;
+    };
+    url: '/api/v1/runs/{run_id}/report';
+};
+
+export type GetRunPortableReportErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: unknown;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Run unavailable to the current caller
+     */
+    404: unknown;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Conflicting or ahead event cursor
+     */
+    409: unknown;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Portable run report unavailable
+     */
+    503: unknown;
+};
+
+export type GetRunPortableReportError = GetRunPortableReportErrors[keyof GetRunPortableReportErrors];
+
+export type GetRunPortableReportResponses = {
+    /**
+     * Successful Response
+     */
+    200: RunPortableReportPage;
+};
+
+export type GetRunPortableReportResponse = GetRunPortableReportResponses[keyof GetRunPortableReportResponses];
 
 export type GetRunTimelineData = {
     body?: never;
