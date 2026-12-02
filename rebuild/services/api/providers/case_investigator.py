@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from adapters.models.contracts import Measurement, ReadOnlyContext, ProviderResult, Usage
-from services.api.investigator_artifacts import AUTHORITY_SQL, bind_artifact_list
+from services.api.investigator_artifacts import AUTHORITY_SQL, bind_artifact_list, bind_artifact_list_engine
 from services.api.investigator_search import bind_exact_evidence_search
 from services.api.providers.answer import CaseArtifactListing, CaseEvidenceSearch, answer
 from services.api.providers.evidence_search import SelectedEvidence, bind_evidence_search
@@ -21,10 +21,12 @@ def _denied():
 
 def case_answer(context, profile, budget, *, store, transport, include_artifacts=False,
                 principal=None, connection=None, clock=time.monotonic,
-                include_search=False, search_selection=None, search_engine=None, evidence_root=None):
+                include_search=False, search_selection=None, search_engine=None, evidence_root=None,
+                listing_engine=None):
     """Opt-in capabilities bound to one case and server-owned current principal.
 
-    Listing retains the caller's non-concurrent READ COMMITTED connection. Search
+    Listing retains an explicit borrowed connection, or listing_engine owns short
+    non-concurrent observations released before result/dispatch. Search
     requires a caller-owned engine and absolute evidence root, and a trusted tuple
     of exact SelectedEvidence metadata, never request/model-selected scope. Search
     owns short observation connections through the shipped binder/current grant
@@ -45,19 +47,32 @@ def case_answer(context, profile, budget, *, store, transport, include_artifacts
         fixed_case = UUID(int=context_case)
         fixed_principal = PrincipalContext(UUID(int=principal_id.int), values["token_digest"])
         options = {}
+        short_listing = None
         if include_artifacts:
-            if (connection is None or connection.closed is not False or connection.invalidated is not False
+            if listing_engine is not None:
+                if connection is not None:
+                    return _denied()
+                short_listing = bind_artifact_list_engine(listing_engine, fixed_principal, fixed_case)
+                options["artifact_listing"] = CaseArtifactListing(fixed_case, short_listing.execute)
+            elif (connection is None or connection.closed is not False or connection.invalidated is not False
                     or not callable(connection.execute)
                     or connection.get_isolation_level() != "READ COMMITTED"):
                 return _denied()
-            options["artifact_listing"] = CaseArtifactListing(
-                fixed_case, bind_artifact_list(connection, fixed_principal, fixed_case))
+            else:
+                options["artifact_listing"] = CaseArtifactListing(
+                    fixed_case, bind_artifact_list(connection, fixed_principal, fixed_case))
         bound_context = replace(context, case_id=fixed_case)
+        if short_listing is not None:
+            supplied_authority = bound_context.authorize_profile
+            def listing_authority(candidate):
+                return supplied_authority(candidate) is True and short_listing.authorize() is True
+            bound_context = replace(bound_context, authorize_profile=listing_authority)
         if include_search:
             if (type(search_selection) is not tuple or len(search_selection) > 32
                     or not isinstance(evidence_root, Path) or not evidence_root.is_absolute()
                     or not callable(search_engine.connect)
-                    or (include_artifacts and connection.engine is not search_engine)):
+                    or (include_artifacts and ((listing_engine is not None and listing_engine is not search_engine)
+                        or (listing_engine is None and connection.engine is not search_engine)))):
                 return _denied()
             selected = []
             for item in search_selection:
@@ -90,7 +105,7 @@ def case_answer(context, profile, budget, *, store, transport, include_artifacts
             search = bind_evidence_search(fixed_case, selection,
                                          authorize=current_authority, search_selected=exact)
             options["evidence_search"] = CaseEvidenceSearch(fixed_case, search)
-            original_authority = context.authorize_profile
+            original_authority = bound_context.authorize_profile
             def profile_authority(candidate):
                 return original_authority(candidate) is True and current_authority() is True
             bound_context = replace(bound_context, authorize_profile=profile_authority)
