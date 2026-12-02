@@ -1,5 +1,6 @@
 """Caller-owned core connection -> current-authority published metadata callable."""
 import base64
+from dataclasses import dataclass, field
 import re
 from uuid import UUID
 
@@ -149,3 +150,108 @@ def bind_artifact_list(connection, principal, case_id):
             raise
 
     return execute
+
+
+@dataclass(frozen=True)
+class ShortArtifactListing:
+    case_id: UUID
+    execute: object = field(repr=False)
+    authorize: object = field(repr=False)
+
+
+def bind_artifact_list_engine(engine, principal, case_id):
+    """Owner-supplied engine/current scope; each callback releases its checkout.
+
+    Reuses the borrowed binder's current grant, publication and cursor checks.
+    No engine disposal, transaction commit, policy expansion or default discovery.
+    """
+    invalid = False
+    try:
+        if type(principal) is not PrincipalContext:
+            raise ValueError()
+        values = vars(principal)
+        if (type(values) is not dict or len(values) != 2 or any(type(key) is not str for key in values)
+                or set(values) != {"principal_id", "token_digest"}):
+            raise ValueError()
+        principal_id, fixed_case = _uuid(values["principal_id"]), _uuid(case_id)
+        digest = values["token_digest"]
+        if (not principal_id.int or not fixed_case.int or type(digest) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", digest) or not callable(engine.connect)):
+            raise ValueError()
+        fixed_principal = PrincipalContext(principal_id, digest)
+    except Exception:
+        invalid = True
+    if invalid:
+        raise ArtifactListError("forbidden")
+    scope = {"principal": principal_id, "token": digest, "case": fixed_case}
+
+    class Observation:
+        def __init__(self, connection):
+            self.connection, self.results = connection, []
+        @property
+        def closed(self):
+            return self.connection.closed
+        @property
+        def invalidated(self):
+            return self.connection.invalidated
+        def get_isolation_level(self):
+            return self.connection.get_isolation_level()
+        def live(self):
+            return self.closed is False and self.invalidated is False
+        def execute(self, statement, *args, **kwargs):
+            if not self.live():
+                raise ArtifactListError("forbidden")
+            result = self.connection.execute(statement, *args, **kwargs)
+            self.results.append(result)
+            return result
+        def settle(self):
+            failed = False
+            for result in reversed(self.results):
+                try:
+                    result.close()
+                except Exception:
+                    failed = True
+            if failed:
+                raise ArtifactListError("reader_failed")
+
+    def qualify(connection):
+        if (connection.closed is not False or connection.invalidated is not False
+                or connection.engine is not engine or connection.get_isolation_level() != "READ COMMITTED"
+                or connection.closed is not False or connection.invalidated is not False):
+            raise ArtifactListError("forbidden")
+        return Observation(connection)
+
+    def authorize():
+        allowed = False
+        try:
+            with engine.connect() as connection:
+                observation = qualify(connection)
+                try:
+                    result = observation.execute(text(AUTHORITY_SQL), dict(scope))
+                    allowed = result.scalar_one_or_none() == principal_id and observation.live()
+                finally:
+                    observation.settle()
+        except Exception:
+            allowed = False
+        return allowed
+
+    def execute(arguments):
+        code = None
+        try:
+            with engine.connect() as connection:
+                observation = qualify(connection)
+                try:
+                    page = bind_artifact_list(observation, fixed_principal, fixed_case)(arguments)
+                    if not observation.live():
+                        raise ArtifactListError("forbidden")
+                finally:
+                    observation.settle()
+        except ArtifactListError as error:
+            code = error.code
+        except Exception:
+            code = "reader_failed"
+        if code is not None:
+            raise ArtifactListError(code)
+        return page
+
+    return ShortArtifactListing(fixed_case, execute, authorize)
