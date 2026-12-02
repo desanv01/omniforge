@@ -13,8 +13,12 @@ dependencies = [
   "python-multipart==0.0.32",
 ]
 
+[project.optional-dependencies]
+e5-oidc = ["joserfc==1.8.0", "cryptography==51.0.0"]
+
 [dependency-groups]
 dev = ["httpx2==2.16.0"]
 
 [tool.uv]
 package = false
+constraint-dependencies = ["cffi==2.1.1", "pycparser==3.12"]

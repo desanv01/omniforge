@@ -297,6 +297,31 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/openapi.json packages/contracts/generated packages/contracts/openapi-investigator.json packages/contracts/generated-investigator)"
       - name: Check generated TypeScript
         run: node infra/core/client-tooling/node_modules/typescript/bin/tsc -p infra/core/client-tooling/tsconfig.json
+  oidc-signed-fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rebuild
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: '0.11.25'
+          python-version: '3.11.15'
+          working-directory: rebuild
+          enable-cache: false
+      - name: Install locked optional JOSE wheels
+        run: uv sync --locked --no-dev --no-build --extra e5-oidc
+      - name: Check bundled OpenSSL
+        shell: bash
+        run: uv run --locked --no-sync python -B -c 'from cryptography.hazmat.backends.openssl.backend import backend; version = backend.openssl_version_text(); assert version.startswith("OpenSSL 4.1.1 "), version; print(version)'
+      - name: Verify eight genuine synthetic RS256 ID-token cases
+        run: uv run --locked --no-sync python -B -m tests.contracts.identity.test_oidc_id_token --require-signed
   cases-ui:
     runs-on: ubuntu-24.04
     container:
