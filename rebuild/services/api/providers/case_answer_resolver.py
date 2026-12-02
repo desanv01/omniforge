@@ -32,6 +32,13 @@ class InvestigatorProfilePin:
     budget: Budget
 
 
+@dataclass(frozen=True, slots=True)
+class InvestigatorApplicationSources:
+    """Backend owner identities only; not a public response or credential DTO."""
+    engine: object = field(repr=False)
+    evidence_root: Path = field(repr=False)
+
+
 @dataclass(repr=False)
 class _RequestState:
     bearer: str | None = field(repr=False)
@@ -82,6 +89,22 @@ class InvestigatorResolver:
             self._engine, self._store, self._transport = engine, store, transport
         except Exception:
             raise ValueError("Explicit trusted investigator dependencies required") from None
+
+    def application_sources(self):
+        """No I/O; enabled sources are borrowed by an explicitly mounted app."""
+        if self._enabled is False:
+            return None
+        invalid = False
+        try:
+            if (self._enabled is not True or not isinstance(self._root, Path) or not self._root.is_absolute()
+                    or not callable(self._engine.begin) or not callable(self._engine.connect)):
+                raise ValueError()
+            sources = InvestigatorApplicationSources(self._engine, Path(str(self._root)))
+        except Exception:
+            invalid = True
+        if invalid:
+            raise ValueError("Explicit trusted investigator application sources required")
+        return sources
 
     def _observe(self, principal, case_id, identifiers, bearer):
         # Every observation releases its transaction/locks/checkout before return.

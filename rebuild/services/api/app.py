@@ -12,6 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
@@ -29,11 +31,45 @@ from services.api.evidence_access import bind_read_range
 from services.api.runs.routes import RunBindings, build_router
 from services.api.profiles.routes import ProfileBindings, build_router as profile_router
 from services.api.streams import PrincipalContext, StreamService
+from services.api.providers.case_answer_resolver import InvestigatorApplicationSources, InvestigatorResolver
 
 bearer = HTTPBearer(auto_error=False)
 
 
-def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None):
+def _investigator_sources(settings, resolver):
+    if resolver is None:
+        return None
+    invalid = False
+    try:
+        if type(resolver) is not InvestigatorResolver:
+            raise ValueError()
+        sources = resolver.application_sources()
+        if sources is None:
+            return None
+        if type(sources) is not InvestigatorApplicationSources or type(settings) is not Settings:
+            raise ValueError()
+        engine = sources.engine
+        expected = make_url(settings.database_url)
+        if (type(engine) is not Engine or engine.url != expected
+                or expected.drivername != "postgresql+psycopg" or expected.host != "127.0.0.1"
+                or type(expected.port) is not int or not 1 <= expected.port <= 65535 or expected.query
+                or engine.dialect.name != "postgresql" or engine.dialect.driver != "psycopg"
+                or engine.hide_parameters is not True or engine.echo is not None and engine.echo is not False
+                or type(engine.pool) is not QueuePool or engine.pool.size() != 5
+                or engine.pool._max_overflow != 3 or engine.pool._pre_ping is not True
+                or not sources.evidence_root.is_absolute() or sources.evidence_root != settings.artifact_root):
+            raise ValueError()
+    except Exception:
+        invalid = True
+    if invalid:
+        # Never format URLs, credentials, source objects or driver exceptions.
+        raise ValueError("Investigator application sources must match explicit core settings")
+    return sources
+
+
+def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None):
+    sources = _investigator_sources(settings, investigator_resolver)
+    owns_engine = sources is None
     @asynccontextmanager
     async def lifespan(app):
         await app.state.imports.activate(import_fixture_manifest)
@@ -42,12 +78,12 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             await app.state.imports.close()
         finally:
             await app.state.event_streams.aclose()
-        if app.state.engine:
+        if owns_engine and app.state.engine:
             app.state.engine.dispose()
 
     app = FastAPI(title="OmniForge API", version="0.2.0", responses=ERROR_RESPONSES,
                   servers=[{"url": "/"}], lifespan=lifespan)
-    app.state.engine = engine_for(settings) if settings else None
+    app.state.engine = sources.engine if sources is not None else (engine_for(settings) if settings else None)
     app.state.settings = settings
 
     @app.middleware("http")
@@ -289,6 +325,12 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     app.include_router(import_router(app.state.imports, event_principal))
     app.include_router(search_router(SearchBindings(engine, event_principal,
                                                    settings.artifact_root if settings else None)))
+    if investigator_resolver is not None:
+        # Provisional reviewed request-adapter dependency; no default policy,
+        # bearer cache, store construction or remote transport is supplied here.
+        from services.api.providers.case_answer_request_adapter import build_request_bindings
+        from services.api.providers.case_answer_route import build_router as investigator_router
+        app.include_router(investigator_router(build_request_bindings(investigator_resolver, principal=event_principal)))
     return app
 
 
