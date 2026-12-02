@@ -1,7 +1,7 @@
 """Real profile/repository/enrollment logic over fake SQL; no external IO."""
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, fields, replace
 from datetime import datetime, timezone
 import unittest
 from pathlib import Path
@@ -282,3 +282,22 @@ class CaseAnswerResolverTests(unittest.TestCase):
         self.resolver = InvestigatorResolver(enabled=True, engine=self.engine, evidence_root=self.root,
             profile_pin=excessive, store=self.store, transport=self.transport)
         self.denied(self.enter, 422)
+
+    def test_application_sources_are_immutable_detached_backend_identities_only(self):
+        sources = self.resolver.application_sources()
+        self.assertIs(sources.engine, self.engine)
+        self.assertEqual(sources.evidence_root, self.root)
+        self.assertIsNot(sources.evidence_root, self.resolver._root)
+        self.assertEqual({field.name for field in fields(sources)}, {"engine", "evidence_root"})
+        with self.assertRaises(FrozenInstanceError):
+            sources.engine = object()
+        self.assertNotIn(str(self.root), repr(sources))
+        self.assertEqual(self.engine.calls, [])
+        self.assertEqual(self.store.values, [])
+        self.assertIsNone(InvestigatorResolver().application_sources())
+
+    def test_application_sources_rejects_corrupt_enablement_without_discovery(self):
+        self.resolver._enabled = 1
+        with self.assertRaises(ValueError):
+            self.resolver.application_sources()
+        self.assertEqual(self.engine.calls, [])
