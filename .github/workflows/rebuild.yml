@@ -238,6 +238,11 @@ jobs:
         env:
           OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
         run: uv run --locked --no-sync python -B -m tests.integration.operations.run_core_upgrade
+      - name: Compare representative synthetic evidence retrieval in PostgreSQL
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.operations.run_representative_retrieval
   generated-client:
     runs-on: ubuntu-latest
     timeout-minutes: 10
