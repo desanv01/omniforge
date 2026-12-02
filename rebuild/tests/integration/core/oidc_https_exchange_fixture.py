@@ -5,6 +5,7 @@ Main must release --run-synthetic-loopback after independent source review.
 """
 
 import base64
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 from importlib import metadata
@@ -36,6 +37,10 @@ _ROOT = Path(__file__).resolve().parents[3]
 _RUN_ROOT = None
 _TEST_NAMES = frozenset({"test_signed_success_and_one_use", "test_wrong_ca_refused_before_http",
                          "test_wrong_hostname_refused_before_http", "test_signed_mismatched_nonce_refused"})
+_ASSERTION_STAGES = frozenset({"preparation", "exchange_outcome", "limited_facts", "server_completion",
+    "server_failure", "connection_count", "http_count", "client_certificate_refusal", "peer_handshake_outcome",
+    "client_context_restored", "replay_rejected", "credential_count", "replay_connection_count", "cleanup",
+    "complete", "unexpected_stage"})
 _DIAGNOSTICS = frozenset({
     "preflight_python", "child_temp_root", "child_suite_count", "child_suite_execution", "child_cleanup_check",
     "parent_temp_create", "child_start", "child_timeout", "child_communication", "child_termination",
@@ -132,6 +137,48 @@ def _certificates(folder, wrong_ca):
     return context, trusted.public_bytes(serialization.Encoding.PEM).decode("ascii")
 
 
+class _ClientCertificateObservation:
+    """Scoped real SSLSocket subclass: observe then rethrow, never replace TLS."""
+    def __init__(self, context, address, hostname):
+        self.context, self.address, self.hostname = context, address, hostname
+        self.events = []
+        self.invalid_binding = False
+        self.previous = None
+
+    def __enter__(self):
+        if (type(self.context) is not ssl.SSLContext or self.context.verify_mode != ssl.CERT_REQUIRED
+                or self.context.check_hostname is not True or self.context.sslsocket_class is not ssl.SSLSocket):
+            raise RuntimeError("Real verified client context observation unavailable")
+        self.previous = self.context.sslsocket_class
+        observer = self
+
+        class ObservedSocket(ssl.SSLSocket):
+            def do_handshake(current, *arguments, **options):
+                # Snapshot the exact connection while it is still owned/open.
+                local, remote = current.getsockname(), current.getpeername()
+                matched = (current.context is observer.context and current.server_hostname == observer.hostname
+                           and remote == observer.address and local[0] == "127.0.0.1")
+                try:
+                    return super().do_handshake(*arguments, **options)
+                except ssl.SSLCertVerificationError as error:
+                    if not matched or type(error.verify_code) is not int:
+                        observer.invalid_binding = True
+                    else:
+                        observer.events.append((local, remote, error.verify_code))
+                    raise  # The real error reaches unchanged production refusal/cleanup.
+
+        self.context.sslsocket_class = ObservedSocket
+        return self
+
+    def __exit__(self, *_exception):
+        self.context.sslsocket_class = self.previous
+
+    def matches(self, server_peer, *, hostname):
+        codes = {62} if hostname else {2, 19, 20, 21}
+        return (not self.invalid_binding and len(self.events) == 1 and self.events[0][0] == server_peer
+                and self.events[0][1] == self.address and self.events[0][2] in codes)
+
+
 class _OneConnectionServer:
     """One owned non-daemon thread/connection, no general-purpose HTTP server."""
     def __init__(self, context):
@@ -143,6 +190,8 @@ class _OneConnectionServer:
         self.connections = 0
         self.http_requests = 0
         self.tls_refused = False
+        self.handshake_outcome = "not_started"
+        self.peer = None
         self.failed = False
         self.handler = None
 
@@ -190,13 +239,26 @@ class _OneConnectionServer:
             if peer[0] != "127.0.0.1":
                 raise RuntimeError("Unexpected fixture peer")
             self.connections += 1
+            self.peer = peer
             owner.settimeout(2)
             owner = self.context.wrap_socket(owner, server_side=True, do_handshake_on_connect=False)
             try:
                 owner.do_handshake()
-            except ssl.SSLError:
-                self.tls_refused = True
+            except (ssl.SSLEOFError, ssl.SSLZeroReturnError):
+                self.handshake_outcome = "eof"
                 return
+            except ConnectionResetError:
+                self.handshake_outcome = "reset"
+                return
+            except ssl.SSLError as error:
+                if error.reason not in {"TLSV1_ALERT_UNKNOWN_CA", "SSLV3_ALERT_BAD_CERTIFICATE",
+                                        "TLSV1_ALERT_BAD_CERTIFICATE", "SSLV3_ALERT_CERTIFICATE_UNKNOWN",
+                                        "TLSV1_ALERT_CERTIFICATE_UNKNOWN"}:
+                    raise
+                self.tls_refused = True
+                self.handshake_outcome = "tls_alert"
+                return
+            self.handshake_outcome = "completed"
 
             def receive(size):
                 left = deadline - time.monotonic()
@@ -251,6 +313,7 @@ class _OneConnectionServer:
 
 class SyntheticHTTPSExchangeTests(unittest.TestCase):
     def scenario(self, *, wrong_ca=False, wrong_hostname=False, wrong_nonce=False):
+        self._assertion_stage = "preparation"
         if _RUN_ROOT is None:
             raise RuntimeError("Explicit reviewed fixture runner required")
         from joserfc import jwk, jwt
@@ -322,27 +385,52 @@ class SyntheticHTTPSExchangeTests(unittest.TestCase):
                 exchange = CodeExchange(CodeExchangePolicy(issuer, client, redirect, endpoint, enabled=True),
                     transactions=transactions, issuer_context=ContextSource(), credentials=credentials, transport=transport)
                 expected_error = "transport_failed" if wrong_ca or wrong_hostname else "verification_rejected" if wrong_nonce else None
-                if expected_error:
-                    with self.assertRaises(CodeExchangeError) as caught:
-                        exchange.exchange(callback, browser_binding=browser)
-                    self.assertEqual(caught.exception.code, expected_error)
-                else:
-                    facts = exchange.exchange(callback, browser_binding=browser)
-                    self.assertTrue(type(facts) is VerifiedIDTokenFacts)
-                    self.assertTrue(facts.issuer == issuer and facts.subject == "synthetic-owner-subject" and facts.audience == client)
-                    self.assertEqual(repr(facts), "VerifiedIDTokenFacts(<redacted>)")
-                    self.assertFalse(any(hasattr(facts, name) for name in ("principal", "session", "grant", "authenticated")))
+                observation = (_ClientCertificateObservation(transport._context, ("127.0.0.1", server.port), host)
+                               if wrong_ca or wrong_hostname else None)
+                self._assertion_stage = "exchange_outcome"
+                with observation if observation is not None else nullcontext():
+                    if expected_error:
+                        with self.assertRaises(CodeExchangeError) as caught:
+                            exchange.exchange(callback, browser_binding=browser)
+                        self.assertEqual(caught.exception.code, expected_error)
+                    else:
+                        facts = exchange.exchange(callback, browser_binding=browser)
+                        self._assertion_stage = "limited_facts"
+                        self.assertTrue(type(facts) is VerifiedIDTokenFacts)
+                        self.assertTrue(facts.issuer == issuer and facts.subject == "synthetic-owner-subject" and facts.audience == client)
+                        self.assertEqual(repr(facts), "VerifiedIDTokenFacts(<redacted>)")
+                        self.assertFalse(any(hasattr(facts, name) for name in ("principal", "session", "grant", "authenticated")))
+                if observation is not None:
+                    self._assertion_stage = "client_context_restored"
+                    self.assertIs(transport._context.sslsocket_class, observation.previous)
+                self._assertion_stage = "server_completion"
                 self.assertTrue(server.done.wait(timeout=3), "Owned server did not complete")
+                self._assertion_stage = "server_failure"
                 self.assertFalse(server.failed, "Synthetic server protocol failure")
+                self._assertion_stage = "connection_count"
                 self.assertEqual(server.connections, 1)
+                self._assertion_stage = "http_count"
                 self.assertEqual(server.http_requests, 0 if wrong_ca or wrong_hostname else 1)
-                self.assertEqual(server.tls_refused, wrong_ca or wrong_hostname)
+                if observation is not None:
+                    self._assertion_stage = "client_certificate_refusal"
+                    self.assertTrue(observation.matches(server.peer, hostname=wrong_hostname), "Exact real client certificate refusal required")
+                    self._assertion_stage = "peer_handshake_outcome"
+                    self.assertIn(server.handshake_outcome, {"tls_alert", "eof", "reset"})
+                else:
+                    self._assertion_stage = "peer_handshake_outcome"
+                    self.assertEqual(server.handshake_outcome, "completed")
+                    self.assertFalse(server.tls_refused)
+                self._assertion_stage = "replay_rejected"
                 with self.assertRaises(CodeExchangeError) as replay:
                     exchange.exchange(callback, browser_binding=browser)
                 self.assertEqual(replay.exception.code, "transaction_rejected")
+                self._assertion_stage = "credential_count"
                 self.assertEqual(credentials.calls, 1)
+                self._assertion_stage = "replay_connection_count"
                 self.assertEqual(server.connections, 1)
                 transactions.invalidate_all()
+                self._assertion_stage = "cleanup"
+        self._assertion_stage = "complete"
 
     def test_signed_success_and_one_use(self):
         self.scenario()
@@ -380,7 +468,9 @@ def _child(root):
         raise FixtureDiagnostic("child_cleanup_check") from None
     summary = {"schema_version": 1, "tests_run": result.testsRun, "skipped": len(result.skipped),
                "failures": len(result.failures), "errors": len(result.errors), "cleanup_complete": clean,
-               "failed_tests": [test.id().rsplit(".", 1)[-1] for test, _trace in result.failures + result.errors]}
+               "failed_tests": [test.id().rsplit(".", 1)[-1] for test, _trace in result.failures + result.errors],
+               "assertion_stages": {test.id().rsplit(".", 1)[-1]: getattr(test, "_assertion_stage", "unexpected_stage")
+                                    for test, _trace in result.failures + result.errors}}
     summary = _summary(json.dumps(summary).encode("utf-8"))
     print(json.dumps(summary, sort_keys=True))  # Counts/allowlisted names only, never tracebacks/keys/wire.
     return 0 if result.wasSuccessful() and result.testsRun == EXPECTED_TEST_COUNT and not result.skipped and clean else 1
@@ -394,14 +484,17 @@ def _summary(stdout):
         if len(stdout) > 4096:
             raise ValueError()
         summary = json.loads(stdout.decode("utf-8"), object_pairs_hook=_unique_summary)
-        expected = {"schema_version", "tests_run", "skipped", "failures", "errors", "cleanup_complete", "failed_tests"}
+        expected = {"schema_version", "tests_run", "skipped", "failures", "errors", "cleanup_complete", "failed_tests", "assertion_stages"}
         if (type(summary) is not dict or set(summary) != expected
                 or type(summary["schema_version"]) is not int or summary["schema_version"] != 1
                 or type(summary["cleanup_complete"]) is not bool
                 or any(type(summary[key]) is not int or not 0 <= summary[key] <= 16
                        for key in ("tests_run", "skipped", "failures", "errors"))
                 or type(summary["failed_tests"]) is not list or len(summary["failed_tests"]) > 16
-                or any(type(name) is not str or name not in _TEST_NAMES for name in summary["failed_tests"])):
+                or any(type(name) is not str or name not in _TEST_NAMES for name in summary["failed_tests"])
+                or type(summary["assertion_stages"]) is not dict
+                or set(summary["assertion_stages"]) != set(summary["failed_tests"])
+                or any(type(stage) is not str or stage not in _ASSERTION_STAGES for stage in summary["assertion_stages"].values())):
             raise ValueError()
         return summary
     except Exception:
