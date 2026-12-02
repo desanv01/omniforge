@@ -8,5 +8,8 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["../../../packages/contracts/generated/**/*.ts"]
+  "include": [
+    "../../../packages/contracts/generated/**/*.ts",
+    "../../../packages/contracts/generated-investigator/**/*.ts"
+  ]
 }

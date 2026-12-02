@@ -289,10 +289,12 @@ jobs:
         run: npm ci --prefix infra/core/client-tooling --ignore-scripts --no-audit --no-fund
       - name: Regenerate API schema and typed client
         run: uv run --locked --no-sync python -m infra.core.generate_client
+      - name: Regenerate opt-in investigator schema and typed client
+        run: uv run --locked --no-sync python -m infra.core.generate_client --investigator
       - name: Check generated snapshot drift
         run: |
-          git diff --exit-code -- packages/contracts/openapi.json packages/contracts/generated
-          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/generated)"
+          git diff --exit-code -- packages/contracts/openapi.json packages/contracts/generated packages/contracts/openapi-investigator.json packages/contracts/generated-investigator
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/openapi.json packages/contracts/generated packages/contracts/openapi-investigator.json packages/contracts/generated-investigator)"
       - name: Check generated TypeScript
         run: node infra/core/client-tooling/node_modules/typescript/bin/tsc -p infra/core/client-tooling/tsconfig.json
   cases-ui:
