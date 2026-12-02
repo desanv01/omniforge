@@ -1,5 +1,7 @@
+import { answerReadonlyCaseInvestigation } from '../../../packages/contracts/generated-investigator/sdk.gen';
+import { createClient as createInvestigatorClient } from '../../../packages/contracts/generated-investigator/client';
 import { createClient } from '../../../packages/contracts/generated/client';
-import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline, getRunPortableReport, getArtifactAssociation, searchSelectedCaseEvidence } from '../../../packages/contracts/generated/sdk.gen';
+import { createCase, getCase, listCases, listCaseArtifacts, uploadArtifact, readArtifactRange, getRunTimeline, getRunPortableReport, getCapabilities, getArtifactAssociation, searchSelectedCaseEvidence } from '../../../packages/contracts/generated/sdk.gen';
 import type { CaseCreate, ErrorEnvelope } from '../../../packages/contracts/generated/types.gen';
 
 export class RequestFailure extends Error {
@@ -11,6 +13,7 @@ export class RequestFailure extends Error {
 // This client lives only as long as the in-memory authenticated workspace.
 export function workspaceApi(token: string) {
   const client = createClient({ baseUrl: '', auth: () => token, redirect: 'error', cache: 'no-store' });
+  const investigatorClient = createInvestigatorClient({ baseUrl: '', auth: () => token, redirect: 'error', cache: 'no-store' });
   const authLoss = new Set<() => void>();
   async function result<T>(request: Promise<{ data?: T; error?: unknown; response?: Response }>): Promise<T> {
     try {
@@ -29,6 +32,8 @@ export function workspaceApi(token: string) {
     }
   }
   return {
+    capabilities: (signal?: AbortSignal) => result(getCapabilities({ client, signal })),
+    investigatorAnswer: (id: string, revision: number, ids: string[], signal?: AbortSignal) => result(answerReadonlyCaseInvestigation({ client: investigatorClient, path: { case_id: id }, body: { expected_case_revision: revision, association_ids: ids, include_search: false, include_artifacts: false }, signal })),
     subscribeAuthLoss: (listener: () => void) => { authLoss.add(listener); return () => { authLoss.delete(listener); }; },
     search: (id: string, query: string, associationIds: string[], cursor: string | null, signal?: AbortSignal) => result(searchSelectedCaseEvidence({ client, path: { case_id: id }, body: { query, association_ids: associationIds, cursor, limit: 25 }, signal })),
     artifact: (id: string, signal?: AbortSignal) => result(getArtifactAssociation({ client, path: { association_id: id }, signal })),

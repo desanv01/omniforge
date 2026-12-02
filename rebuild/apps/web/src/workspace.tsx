@@ -5,6 +5,7 @@ import { workspaceApi, RequestFailure } from './api';
 import { decodeRange, hexRange, validateRange } from './range';
 import { RunTimeline } from './timeline';
 import { CommandPalette } from './command-palette';
+import { InvestigatorAnswer } from './investigator-answer';
 import { isEvidenceLayout, readEvidenceLayout, saveEvidenceLayout } from './layout-preference';
 import type { EvidenceLayout } from './layout-preference';
 import { SelectedEvidenceSearch, searchEligibility, sameSearchMetadata, validSearchInterval } from './selected-evidence-search';
@@ -182,6 +183,7 @@ function CaseDetail({ layout, layoutStored, changeLayout, api, id, back, reconne
       <div className="page-heading"><div><span className="eyebrow">CASE / {item.id.slice(0, 8)}</span><h1>{item.title}</h1><p>{item.objective || 'No objective recorded.'}</p></div><button className="primary" disabled={busy || uploadBusy} onClick={() => setImporting(v => !v)}>{importing ? 'Close import' : '+ Import artifact'}</button></div>
       <div className="case-facts"><span><span className="pill">{item.status ?? 'open'}</span></span><span>Revision <strong>{item.revision}</strong></span><span>Updated {date(item.updated_at)}</span><span>Policy <code>{item.policy_profile_ref}</code></span></div>
       {importing ? <ImportArtifact api={api} item={item} onBusy={setUploadBusy} onAuthLoss={() => refuseSearch('auth')} done={() => { setImporting(false); void refresh(); }} /> : null}
+      {(item.status ?? 'open') === 'open' ? <InvestigatorAnswer api={api} caseId={id} revision={item.revision} selection={chosen} reset={searchReset} disabled={busy || uploadBusy || !!searchBlocked} onUnavailable={() => retireCase('unavailable')} onStale={() => refuseSearch('refresh')} /> : null}
       <SelectedEvidenceSearch api={api} caseId={id} selected={chosen} reset={searchReset} disabled={busy || uploadBusy} blocked={searchBlocked} onBlock={refuseSearch} onUnavailable={() => retireCase('unavailable')} onDispatch={clearInspector} onEdit={clearInspector} onRefresh={() => void refresh()} reconnect={reconnect} onInspect={inspectMatch} />
       <div className="evidence-layout-control"><label htmlFor="evidence-layout-choice">Evidence layout</label><select id="evidence-layout-choice" value={layout} aria-describedby="evidence-layout-help" onChange={event => { if (isEvidenceLayout(event.target.value)) changeLayout(event.target.value); }}><option value="split">Split panes</option><option value="stacked">Stacked panes</option></select><p id="evidence-layout-help" className="helper">Narrow screens stack automatically. Your choice applies when space allows.</p>{!layoutStored ? <p className="helper" role="status">Browser storage is unavailable. This layout applies for this session.</p> : null}</div>
       <div className="evidence-layout" data-layout={layout}><section className="artifact-section"><div className="section-heading"><h2>Source artifacts <span className="count">{page.items.length}{page.next_cursor ? '+' : ''}</span></h2><button disabled={busy || uploadBusy} onClick={() => void refresh()}>Refresh</button></div><p className="section-caption">Original bytes and their recorded origins.</p>

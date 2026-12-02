@@ -184,13 +184,19 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     def capabilities(principal_id=Depends(principal)):
         state = health()
         available = state.database.ready and state.artifacts.ready
-        return Capabilities(features={
+        features = {
             "cases": Capability(status="available" if state.database.ready else "unverified", reason="Local authenticated PostgreSQL case API"),
             "artifacts": Capability(status="available" if available else "unverified", reason="Bounded local multipart and byte ranges"),
             "provider": Capability(status="unverified", reason="Provider proof pending"),
             "scheduler": Capability(status="unverified", reason="Scheduler recovery proof pending"),
             "executor": Capability(status="unsupported", reason="No isolated executor configured"),
-        })
+        }
+        if sources is not None:
+            features["investigator_answer"] = Capability(
+                status="available" if available else "unverified",
+                reason="Explicit investigator answer endpoint supported; profile and case authorization are checked per request",
+            )
+        return Capabilities(features=features)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
     def create_case(body: CaseCreate, principal_id=Depends(principal),
