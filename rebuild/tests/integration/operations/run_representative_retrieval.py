@@ -1,5 +1,6 @@
 """Prepared read-only postgres-core paired retrieval; no import-time runtime I/O."""
 from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import logging
@@ -81,26 +82,78 @@ class ProofError(RuntimeError):
     pass
 
 
+STAGES = ("preflight", "socket_cluster", "fixture_pins", "socket_identity", "engine_create", "engine_guard",
+    "connection", "driver_binding", "transaction", "privacy", "identity", "migration", "profile", "catalog",
+    "state_snapshot", "limits", "comparison", "state_preservation", "rollback", "connection_close", "disposal",
+    "logger_restoration", "standalone_restoration", "complete")
+_TRACE = ContextVar("representative_retrieval_trace", default=None)
+
+
+class StageTrace:
+    def __init__(self):
+        self.visited, self.failures = [], []
+    def enter(self, stage):
+        if type(stage) is not str or stage not in STAGES or len(self.visited) >= 64:
+            raise ProofError("closed_diagnostic")
+        self.visited.append(stage)
+    def fail(self, *, propagated=False):
+        if self.visited and (not propagated or not self.failures):
+            stage = self.visited[-1]
+            if stage not in self.failures:
+                self.failures.append(stage)
+    def metadata(self):
+        return {"stage": self.failures[0] if self.failures else self.visited[-1] if self.visited else "preflight",
+                "breadcrumbs": list(self.visited), "failed_stages": list(self.failures)}
+
+
+def stage(value):
+    trace = _TRACE.get()
+    if trace is not None:
+        trace.enter(value)
+
+
+def _failure(*, propagated=False):
+    trace = _TRACE.get()
+    if trace is not None:
+        trace.fail(propagated=propagated)
+
+
 def require(value):
     if not value:
+        _failure()
         raise ProofError("qualification_or_settlement")
+
+
+class StageLifecycleLog(_OwnedLifecycleLog):
+    def warning(self, *_args, **_kwargs):
+        _failure()
+        super().warning()
+    warn = error = exception = critical = warning
+    def log(self, level, *_args, **_kwargs):
+        if level >= logging.WARNING:
+            _failure()
+        super().log(level)
 
 
 @contextmanager
 def owned_engine(settings):
     """Protect the engine and its ORIGINAL pool through all cleanup/restore."""
+    stage("engine_create")
     engine = engine_for(settings)
     original_pool = engine.pool
-    sink = _OwnedLifecycleLog()
+    sink = StageLifecycleLog()
     failed = cancelled = False
     try:
+        stage("engine_guard")
         sink.install(engine)
         require(sink.active and not sink.failed and len(sink.originals) == 2
                 and engine.logger is sink and original_pool.logger is sink)
         yield engine
     except KeyboardInterrupt:
+        _failure(propagated=True)
         cancelled = True
     except Exception:
+        _failure(propagated=True)
         failed = True
     finally:
         try:
@@ -112,11 +165,14 @@ def owned_engine(settings):
         # A partial installation never releases a checkout, but still has to
         # protect both original owners before any disposal attempt.
         if engine.logger is sink and original_pool.logger is sink:
+            stage("disposal")
             try:
                 engine.dispose()
             except KeyboardInterrupt:
+                _failure()
                 cancelled = True
             except Exception:
+                _failure()
                 failed = True
         else:
             failed = True
@@ -126,11 +182,14 @@ def owned_engine(settings):
             cancelled = True
         except Exception:
             failed = True
+        stage("logger_restoration")
         try:
             sink.restore()
         except KeyboardInterrupt:
+            _failure()
             cancelled = True
         except Exception:
+            _failure()
             failed = True
         # Verify restoration structurally. If interruption cut restore short,
         # settle each remaining owned binding once without formatting errors.
@@ -148,32 +207,46 @@ def owned_engine(settings):
                 cancelled = True
             except Exception:
                 failed = True
+        if sink.failed:
+            # Swallowed pool cleanup warnings belong to disposal/close, not
+            # restored logger bindings; preserve an earlier concrete failure.
+            trace = _TRACE.get()
+            if trace is not None and not trace.failures:
+                trace.failures.append("disposal")
         failed = failed or sink.failed or sink.active
     if cancelled:
         raise KeyboardInterrupt()
-    require(not failed)
+    if failed:
+        raise ProofError("qualification_or_settlement")
 
 
 @contextmanager
 def owned_connection(engine):
+    stage("connection")
     conn = engine.connect()
     failed = cancelled = False
     try:
         yield conn
     except KeyboardInterrupt:
+        _failure(propagated=True)
         cancelled = True
     except Exception:
+        _failure(propagated=True)
         failed = True
     finally:
+        stage("connection_close")
         try:
             conn.close()
         except KeyboardInterrupt:
+            _failure()
             cancelled = True
         except Exception:
+            _failure()
             failed = True
     if cancelled:
         raise KeyboardInterrupt()
-    require(not failed)
+    if failed:
+        raise ProofError("qualification_or_settlement")
 
 
 def bounded_rows(conn, sql, params=None, bound=64):
@@ -229,10 +302,12 @@ def identity(conn, driver, expected):
 
 @contextmanager
 def read_only(conn):
+    stage("transaction")
     require(conn.closed is False and conn.invalidated is False and conn.get_isolation_level() == "READ COMMITTED")
     transaction = conn.begin()
     failed = cancelled = False
     try:
+        stage("privacy")
         for statement in LOCAL_POLICY:
             result = conn.execute(text(statement))
             result.close()
@@ -242,15 +317,20 @@ def read_only(conn):
         yield
         require(one(conn, "SELECT pg_catalog.current_setting('transaction_read_only') AS value")["value"] == "on")
     except KeyboardInterrupt:
+        _failure(propagated=True)
         cancelled = True
     except Exception:
+        _failure(propagated=True)
         failed = True
     finally:
+        stage("rollback")
         try:
             transaction.rollback()
         except KeyboardInterrupt:
+            _failure()
             cancelled = True
         except Exception:
+            _failure()
             failed = True
         try:
             require(not conn.in_transaction())
@@ -260,7 +340,8 @@ def read_only(conn):
             failed = True
     if cancelled:
         raise KeyboardInterrupt()
-    require(not failed)
+    if failed:
+        raise ProofError("qualification_or_settlement")
 
 
 def limits(conn, supplied):
@@ -302,37 +383,58 @@ def report_receipt(report, supplied):
                                      or query.postgres.status in {"unresolved", "truncated"} for query in report.queries)}
 
 
+def engine_privacy(engine):
+    # SQLAlchemy's shipped default is None (disabled); False is also disabled.
+    # Do not treat truthy echo/debug or enabled external loggers as safe.
+    require((engine.echo is False or engine.echo is None) and engine.hide_parameters is True
+            and not logging.getLogger("sqlalchemy.engine.Engine").isEnabledFor(logging.INFO)
+            and not logging.getLogger("psycopg").isEnabledFor(logging.DEBUG))
+
+
 def prove(driver, settings, container, cluster):
+    stage("fixture_pins")
     supplied = pinned_fixture()  # Before any corpus parameters enter SQL.
+    stage("socket_identity")
     expected = driver.socket_identity(container, driver.DATABASE, cluster)
     with owned_engine(settings) as engine:
-        require(engine.echo is False and engine.hide_parameters is True
-                and not logging.getLogger("sqlalchemy.engine.Engine").isEnabledFor(logging.INFO)
-                and not logging.getLogger("psycopg").isEnabledFor(logging.DEBUG))
+        engine_privacy(engine)
         require(engine.pool.checkedout() == 0)
         with owned_connection(engine) as conn:
+            stage("driver_binding")
             import psycopg
             require(type(conn.connection.driver_connection) is psycopg.Connection
                     and conn.connection.driver_connection.cursor_factory is psycopg.Cursor)
             with read_only(conn):
+                stage("identity")
                 identity(conn, driver, expected)
+                stage("migration")
                 require(migration_at(conn) == MIGRATION)
+                stage("profile")
                 qualified = profile(one(conn, PROFILE_SQL))
+                stage("catalog")
                 parser = bounded_rows(conn, PARSER_SQL)
                 require(bool(parser) and all(row == PARSER_EXPECTED for row in parser))
                 require(bounded_rows(conn, "SELECT extname FROM pg_catalog.pg_extension ORDER BY extname") == ({"extname": "plpgsql"},))
+                stage("state_snapshot")
                 before, schema = snapshot(conn), schema_projection(conn)
+                stage("limits")
                 parser_limits = limits(conn, supplied)  # First synthetic evidence parameters.
+                stage("comparison")
                 report = comparison.compare_document_retrieval(conn, supplied.corpus, supplied.queries, supplied.gold)
                 receipt = report_receipt(report, supplied)
+                stage("state_preservation")
                 require(snapshot(conn) == before and schema_projection(conn) == schema)
+                stage("identity")
                 identity(conn, driver, expected)
             # Fresh read-only observation after rollback proves local transaction
             # settlement plus unchanged selected core outside the retrieval TX.
             with read_only(conn):
+                stage("identity")
                 identity(conn, driver, expected)
+                stage("state_preservation")
                 require(snapshot(conn) == before and schema_projection(conn) == schema)
         require(engine.pool.checkedout() == 0)
+        stage("socket_identity")
         require(driver.socket_identity(container, driver.DATABASE, cluster) == expected)
     return {"schema_version": 1, "status": "observed", "fixture": supplied.metadata(), "postgres": qualified,
             "parser_limits": parser_limits, **receipt, "read_only": True, "selected_core_preserved": True,
@@ -341,9 +443,11 @@ def prove(driver, settings, container, cluster):
 
 def main():
     try:
+        stage("preflight")
         # Reuses delivered Main-owned driver; missing driver is a real gate.
         from tests.integration.operations import run_backup_restore as driver
         _, settings, _, container = driver.ci_environment()
+        stage("socket_cluster")
         # No helper-owned unprotected engine: socket cluster plus prove's
         # guarded SQL endpoint correlation preserves the same OID/role/cluster checks.
         cluster = driver.sql(container, driver.DATABASE,
@@ -351,12 +455,11 @@ def main():
         require(re.fullmatch(r"[1-9][0-9]{0,19}", cluster) is not None)
         result = prove(driver, settings, container, cluster)
     except Exception:
-        print('{"schema_version":1,"status":"refused","stage":"qualification_or_settlement"}')
-        return 1
-    print(json.dumps(result, sort_keys=True, ensure_ascii=True, separators=(",", ":")))
+        _failure(propagated=True)
+        return 1, {"schema_version": 1, "status": "refused"}
     # Unknown/capped observations remain in metadata but cannot pass a genuine
     # completed proof. Expected unsupported/no-term cases remain unscored.
-    return 1 if result["unknown_or_capped"] else 0
+    return (1 if result["unknown_or_capped"] else 0), result
 
 
 def _standalone():
@@ -364,31 +467,44 @@ def _standalone():
     original = []
     failed = cancelled = False
     code = 1
+    trace = StageTrace()
+    token = _TRACE.set(trace)
+    result = {"schema_version": 1, "status": "refused"}
     try:
         for name in ("psycopg", "sqlalchemy.dialects.postgresql"):
             logger = logging.getLogger(name)
             original.append((logger, logger.disabled))
             logger.disabled = True
-        code = main()
+        code, result = main()
     except KeyboardInterrupt:
+        _failure(propagated=True)
         cancelled = True
     except Exception:
+        _failure(propagated=True)
         failed = True
     finally:
+        stage("standalone_restoration")
         for logger, disabled in reversed(original):
             try:
                 logger.disabled = disabled
                 require(logger.disabled is disabled)
             except KeyboardInterrupt:
+                _failure()
                 cancelled = True
             except Exception:
+                _failure()
                 failed = True
+        _TRACE.reset(token)
     if cancelled:
-        print('{"schema_version":1,"status":"cancelled","stage":"redacted_cancellation"}')
-        return 130
-    if failed:
-        print('{"schema_version":1,"status":"refused","stage":"qualification_or_settlement"}')
-        return 1
+        result, code = {"schema_version": 1, "status": "cancelled"}, 130
+    elif failed:
+        result, code = {"schema_version": 1, "status": "refused"}, 1
+    if code == 0:
+        trace.enter("complete")
+    # Only here, after owned cleanup and verified standalone logger restoration,
+    # may diagnostics leave the process. Every stage value is a source constant.
+    result = {**result, **trace.metadata()}
+    print(json.dumps(result, sort_keys=True, ensure_ascii=True, separators=(",", ":")))
     return code
 
 
@@ -521,7 +637,11 @@ class InertTests(unittest.TestCase):
                 with patch.object(module, "engine_for", return_value=engine), patch.object(module, "main", side_effect=run), \
                         patch.object(module, "one", side_effect=setting), redirect_stdout(output), redirect_stderr(errors):
                     self.assertEqual(_standalone(), 130)
-                self.assertEqual(json.loads(output.getvalue()), {"schema_version": 1, "status": "cancelled", "stage": "redacted_cancellation"})
+                receipt = json.loads(output.getvalue())
+                self.assertEqual(receipt["status"], "cancelled")
+                self.assertIn(receipt["stage"], STAGES)
+                self.assertTrue(all(value in STAGES for value in receipt["breadcrumbs"] + receipt["failed_stages"]))
+                self.assertEqual(receipt["breadcrumbs"][-1], "standalone_restoration")
                 self.assertEqual(errors.getvalue(), "")
                 self.assertNotIn("PRIVATE_CANCEL_SENTINEL", output.getvalue())
                 conn.begin.return_value.rollback.assert_called_once()
@@ -531,6 +651,50 @@ class InertTests(unittest.TestCase):
                 self.assertIs(pool.logger, previous[1])
                 for logger, disabled in saved:
                     self.assertIs(logger.disabled, disabled)
+
+    def test_shipped_lazy_engine_default_echo_none_is_disabled_without_connection(self):
+        from types import SimpleNamespace
+        settings = SimpleNamespace(database_url="postgresql+psycopg://fixture:synthetic@127.0.0.1:5432/omniforge_rebuild")
+        # Real shipped factory, lazy only: never call connect/raw_connection.
+        with owned_engine(settings) as engine:
+            self.assertIsNone(engine.echo)
+            engine_privacy(engine)
+            self.assertEqual(engine.pool.checkedout(), 0)
+        for value in (True, "debug", 0):
+            with self.assertRaises(ProofError):
+                engine_privacy(SimpleNamespace(echo=value, hide_parameters=True))
+
+    def test_closed_stage_refusal_emits_only_after_standalone_restoration(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        module = sys.modules[__name__]
+        saved = [(logging.getLogger(name), logging.getLogger(name).disabled)
+                 for name in ("psycopg", "sqlalchemy.dialects.postgresql")]
+        test = self
+        class RestoredOutput(StringIO):
+            def write(self, value):
+                for logger, disabled in saved:
+                    test.assertIs(logger.disabled, disabled)
+                return super().write(value)
+        def reject():
+            stage("profile")
+            raise RuntimeError("PRIVATE_STAGE_SENTINEL")
+        output = RestoredOutput()
+        with patch.object(module, "main", side_effect=reject), redirect_stdout(output):
+            self.assertEqual(_standalone(), 1)
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["stage"], "profile")
+        self.assertEqual(receipt["failed_stages"], ["profile"])
+        self.assertEqual(receipt["breadcrumbs"], ["profile", "standalone_restoration"])
+        self.assertNotIn("PRIVATE_STAGE_SENTINEL", output.getvalue())
+        trace = StageTrace()
+        class Forged:
+            def __str__(self):
+                raise AssertionError("No diagnostic formatting")
+        for invalid in (Forged(), "caller-stage", None):
+            with self.assertRaises(ProofError):
+                trace.enter(invalid)
+        self.assertEqual(trace.visited, [])
 
 
 if __name__ == "__main__":
