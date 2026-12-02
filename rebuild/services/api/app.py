@@ -5,6 +5,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
+from threading import Lock
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -334,4 +335,16 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     return app
 
 
-app = create_app(Settings.from_env())
+_legacy_app_lock = Lock()
+
+
+def __getattr__(name):
+    """Keep :app compatible while factory-only imports acquire no settings."""
+    if name != "app":
+        raise AttributeError("Module attribute unavailable")
+    with _legacy_app_lock:
+        legacy = globals().get("app")
+        if legacy is None:
+            legacy = create_app(Settings.from_env())
+            globals()["app"] = legacy
+        return legacy
