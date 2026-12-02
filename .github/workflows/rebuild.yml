@@ -52,6 +52,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/secrets -v
       - name: Check standalone install doctor contracts without live access
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/operations -p test_core_doctor.py -v
+      - name: Check install-profile recovery with synthetic ports
+        run: uv run --locked --no-sync python -B -m unittest tests.contracts.operations.test_install_profile -v
       - name: Check offline detection metrics and comparison contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/detection -v
       - name: Check bounded text JSON CSV import core
