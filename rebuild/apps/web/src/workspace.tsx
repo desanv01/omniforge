@@ -5,6 +5,8 @@ import { workspaceApi, RequestFailure } from './api';
 import { decodeRange, hexRange, validateRange } from './range';
 import { RunTimeline } from './timeline';
 import { CommandPalette } from './command-palette';
+import { isEvidenceLayout, readEvidenceLayout, saveEvidenceLayout } from './layout-preference';
+import type { EvidenceLayout } from './layout-preference';
 import { SelectedEvidenceSearch, searchEligibility, sameSearchMetadata, validSearchInterval } from './selected-evidence-search';
 import type { SearchBlock } from './selected-evidence-search';
 import type { SearchMatch } from '../../../packages/contracts/generated/types.gen';
@@ -37,6 +39,9 @@ function Connect({ connect }: { connect: (api: Api) => void }) {
 
 function Workspace({ api, disconnect }: { api: Api; disconnect: () => void }) {
   const [view, setView] = useState<'cases' | 'timeline'>('cases');
+  const [layout, setLayout] = useState<EvidenceLayout>(readEvidenceLayout);
+  const [layoutStored, setLayoutStored] = useState(true);
+  function changeLayout(value: EvidenceLayout) { setLayout(value); setLayoutStored(saveEvidenceLayout(value)); }
   const content = useRef<HTMLElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -92,7 +97,7 @@ function Workspace({ api, disconnect }: { api: Api; disconnect: () => void }) {
     </> : creating ? <CreateCase api={api} cancel={() => setCreating(false)} created={item => {
       if (accessNow.current !== 'ready') return;
       observeCase(item); select(item.id); setCreating(false);
-    }} /> : selected ? <CaseDetail key={selected} api={api} id={selected} reconnect={disconnect} onRetired={retireCache} onAuthorized={observeCase} back={() => select(null)} /> : access === 'unavailable' ? <section className="empty" aria-label="Case list access"><h1>Cases unavailable</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Refresh case access before reopening a case.</p><button data-command="Refresh case access" disabled={busy} onClick={() => void load(false)}>{busy ? 'Checking case access...' : 'Refresh case access'}</button></section> : <>
+    }} /> : selected ? <CaseDetail key={selected} layout={layout} layoutStored={layoutStored} changeLayout={changeLayout} api={api} id={selected} reconnect={disconnect} onRetired={retireCache} onAuthorized={observeCase} back={() => select(null)} /> : access === 'unavailable' ? <section className="empty" aria-label="Case list access"><h1>Cases unavailable</h1><p role="status" aria-live="polite" aria-atomic="true">Cached cases were cleared. Refresh case access before reopening a case.</p><button data-command="Refresh case access" disabled={busy} onClick={() => void load(false)}>{busy ? 'Checking case access...' : 'Refresh case access'}</button></section> : <>
       <div className="page-heading"><div><span className="eyebrow">YOUR INVESTIGATIONS</span><h1>Cases<span className="heading-dot">.</span></h1><p>A place for every question. A source for every finding.</p></div><button data-command="Create a new case" className="primary" onClick={() => setCreating(true)}>+ New case</button></div>
       <div className="section-heading"><h2>Case library</h2><button data-command="Refresh case library" onClick={() => void load(false)} disabled={busy}>Refresh</button></div>
       {busy && !page.items.length ? <div className="empty" role="status">Loading cases...</div> : !page.items.length ? <div className="empty"><span className="empty-number">01</span><h2>Start with a question</h2><p>Create a case, then import the sources you want to inspect.</p><button onClick={() => setCreating(true)}>Create your first case &rarr;</button></div> : <div className="case-grid">{page.items.map(item => <button className="case-card" key={item.id} onClick={() => { if (accessNow.current === 'ready') select(item.id); }}><span className="card-top"><span className="pill">{item.status ?? 'open'}</span><span aria-hidden="true">&#8599;</span></span><h2>{item.title}</h2><p>{item.objective || 'No objective recorded.'}</p><span className="card-meta">Updated {date(item.updated_at)}<span>Rev {item.revision}</span></span></button>)}</div>}
@@ -116,7 +121,7 @@ function CreateCase({ api, cancel, created }: { api: Api; cancel: () => void; cr
   return <><button className="text-button back" onClick={cancel}>← All cases</button><div className="page-heading"><div><span className="eyebrow">A NEW LINE OF INQUIRY</span><h1>Create a case</h1><p>Give your work a clear name and a useful objective.</p></div></div><form className="editor-form" onSubmit={submit}><label htmlFor="title">Case title</label><input id="title" value={title} onChange={e => setTitle(e.target.value)} required maxLength={200} disabled={busy} /><label htmlFor="objective">Objective <span className="optional">optional</span></label><textarea id="objective" value={objective} onChange={e => setObjective(e.target.value)} maxLength={4000} rows={5} disabled={busy} /><p className="helper">Policy profile: local-read-only-v1. Creating a case does not start a provider or run.</p>{error ? <Failure error={error} /> : null}<div className="form-actions"><button type="button" onClick={cancel} disabled={busy}>Cancel</button><button className="primary" disabled={busy || !title.trim()}>{busy ? 'Saving…' : error instanceof RequestFailure && error.status === 0 ? 'Retry same operation' : 'Create case'}</button></div></form></>;
 }
 
-function CaseDetail({ api, id, back, reconnect, onRetired, onAuthorized }: { api: Api; id: string; back: () => void; reconnect: () => void; onRetired: (reason: 'auth' | 'unavailable') => void; onAuthorized: (item: Case) => void }) {
+function CaseDetail({ layout, layoutStored, changeLayout, api, id, back, reconnect, onRetired, onAuthorized }: { layout: EvidenceLayout; layoutStored: boolean; changeLayout: (value: EvidenceLayout) => void; api: Api; id: string; back: () => void; reconnect: () => void; onRetired: (reason: 'auth' | 'unavailable') => void; onAuthorized: (item: Case) => void }) {
   const [item, setItem] = useState<Case | null>(null), [page, setPage] = useState<ArtifactPage>({ items: [], next_cursor: null });
   const [error, setError] = useState<unknown>(null), [busy, setBusy] = useState(true), [artifact, select] = useState<ArtifactAssociation | null>(null), [importing, setImporting] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
@@ -178,7 +183,8 @@ function CaseDetail({ api, id, back, reconnect, onRetired, onAuthorized }: { api
       <div className="case-facts"><span><span className="pill">{item.status ?? 'open'}</span></span><span>Revision <strong>{item.revision}</strong></span><span>Updated {date(item.updated_at)}</span><span>Policy <code>{item.policy_profile_ref}</code></span></div>
       {importing ? <ImportArtifact api={api} item={item} onBusy={setUploadBusy} onAuthLoss={() => refuseSearch('auth')} done={() => { setImporting(false); void refresh(); }} /> : null}
       <SelectedEvidenceSearch api={api} caseId={id} selected={chosen} reset={searchReset} disabled={busy || uploadBusy} blocked={searchBlocked} onBlock={refuseSearch} onUnavailable={() => retireCase('unavailable')} onDispatch={clearInspector} onEdit={clearInspector} onRefresh={() => void refresh()} reconnect={reconnect} onInspect={inspectMatch} />
-      <div className="evidence-layout"><section className="artifact-section"><div className="section-heading"><h2>Source artifacts <span className="count">{page.items.length}{page.next_cursor ? '+' : ''}</span></h2><button disabled={busy || uploadBusy} onClick={() => void refresh()}>Refresh</button></div><p className="section-caption">Original bytes and their recorded origins.</p>
+      <div className="evidence-layout-control"><label htmlFor="evidence-layout-choice">Evidence layout</label><select id="evidence-layout-choice" value={layout} aria-describedby="evidence-layout-help" onChange={event => { if (isEvidenceLayout(event.target.value)) changeLayout(event.target.value); }}><option value="split">Split panes</option><option value="stacked">Stacked panes</option></select><p id="evidence-layout-help" className="helper">Narrow screens stack automatically. Your choice applies when space allows.</p>{!layoutStored ? <p className="helper" role="status">Browser storage is unavailable. This layout applies for this session.</p> : null}</div>
+      <div className="evidence-layout" data-layout={layout}><section className="artifact-section"><div className="section-heading"><h2>Source artifacts <span className="count">{page.items.length}{page.next_cursor ? '+' : ''}</span></h2><button disabled={busy || uploadBusy} onClick={() => void refresh()}>Refresh</button></div><p className="section-caption">Original bytes and their recorded origins.</p>
         {busy && !page.items.length ? <div className="empty" role="status">Loading artifacts...</div> : !page.items.length ? <div className="empty"><span className="empty-number">&empty;</span><h2>No artifacts yet</h2><p>Import a source to inspect its bytes and provenance.</p></div> : <div className="artifact-list">{page.items.map(entry => {
           const checked = chosen.some(row => row.id === entry.id); const reason = searchEligibility(entry, id);
           const capped = !checked && (chosen.length >= 32 || selectedBytes + entry.bytes > 1024 * 1024);
