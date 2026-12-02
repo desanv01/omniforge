@@ -33,3 +33,15 @@
 .artifact-inspect .artifact-row { border-bottom: 0; }
 .search-eligibility { display: block; font-size: 10px; line-height: 1.6; color: var(--muted); padding: 0 10px 12px; }
 @media(max-width:700px) { .search-input-row { grid-template-columns: minmax(0,1fr); } .search-results li { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; } .search-results li button { width: 100%; } .artifact-choice { min-width: 44px; } }
+/* Commands keep the workspace's restrained palette and native modal focus. */
+.workspace .topbar { flex-wrap: wrap; gap: 12px; }
+.command-trigger { margin-left: auto; min-height: 44px; }
+.command-trigger kbd { font-size: 10px; margin-left: 10px; color: var(--muted); }
+.command-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; overflow: auto; padding: 24px; border: 1px solid var(--line); background: var(--paper, #fff); color: var(--ink); }
+.command-dialog::backdrop { background: #14251980; }
+.command-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.command-heading h2 { margin: 0; font-size: 22px; }
+.command-dialog [role=listbox] { list-style: none; padding: 0; margin: 16px 0 0; }
+.command-dialog [role=option] { padding: 14px 12px; min-height: 44px; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.command-dialog [aria-selected=true] { background: var(--green); color: #fff; outline: 2px solid var(--green); outline-offset: 1px; }
+@media(max-width:400px) { .command-dialog { padding: 18px; } .command-heading h2 { font-size: 19px; } }
