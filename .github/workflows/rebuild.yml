@@ -176,6 +176,7 @@ jobs:
           from services.api.settings import Settings
           from tests.integration.core.investigator_artifacts import ArtifactListCoreProof
           from tests.integration.core.investigator_search import InvestigatorSearchCoreProof
+          from tests.integration.core.investigator_app_http import InvestigatorAppHttpCoreProof
           from tests.integration.core.migration_archive_observation import MigrationArchiveObservationCoreProof
           from tests.integration.core.run_timeline_storage import RunTimelineStorageCoreProof
           from tests.integration.core.run_portable_report import PortableRunReportCoreProof
@@ -203,6 +204,7 @@ jobs:
                   and not url.query)
           engine = engine_for(settings)
           InvestigatorSearchCoreProof.artifact_root = root
+          InvestigatorAppHttpCoreProof.artifact_root = root
           CaseEvidenceSearchCoreProof.artifact_root = root
           MigrationArchiveObservationCoreProof.artifact_root = root
           checks = (
@@ -211,6 +213,7 @@ jobs:
               (PortableRunReportCoreProof, 3, "Authorized portable run report storage"),
               (PortableRunReportHttpCoreProof, 3, "Authorized portable run report HTTP"),
               (InvestigatorSearchCoreProof, 5, "Authorized exact evidence search"),
+              (InvestigatorAppHttpCoreProof, 4, "Authorized mounted investigator HTTP"),
               (CaseArtifactListingCoreProof, 3, "Investigator listing composition"),
               (CaseEvidenceSearchCoreProof, 3, "Investigator evidence search composition"),
               (MigrationArchiveObservationCoreProof, 3, "Selected published legacy archive"),
@@ -229,6 +232,7 @@ jobs:
               for fixture, _, _ in checks:
                   fixture.engine = None
               InvestigatorSearchCoreProof.artifact_root = None
+              InvestigatorAppHttpCoreProof.artifact_root = None
               CaseEvidenceSearchCoreProof.artifact_root = None
               MigrationArchiveObservationCoreProof.artifact_root = None
               engine.dispose()
