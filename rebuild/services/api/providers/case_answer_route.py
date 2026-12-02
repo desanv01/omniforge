@@ -67,9 +67,20 @@ class CaseAnswerAdmission:
 @dataclass(frozen=True)
 class CaseAnswerBindings:
     principal: Callable = field(repr=False)
-    resolve: Callable = field(repr=False)
+    resolve: Callable | None = field(default=None, repr=False)
     # resolve(principal, case_id, AnswerRequest) -> context manager yielding exact
     # CaseAnswerAdmission. No default resolver/persisted profile purpose exists.
+
+
+@dataclass(frozen=True)
+class CaseAnswerRequestScope:
+    """Exact request-local authenticated identity and hidden resolver capability.
+
+    Authentication dependency owns this scope's lifetime. Generic static injected
+    principal/resolver bindings remain supported for existing trusted callers.
+    """
+    principal: PrincipalContext
+    resolve: Callable = field(repr=False)
 
 
 class PublicMeasurement(BaseModel):
@@ -290,12 +301,19 @@ def build_router(bindings: CaseAnswerBindings | None = None):
         responses={status: {"model": ErrorEnvelope} for status in (401, 404, 409, 413, 415, 422, 503)},
         openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": AnswerRequest.model_json_schema()}}}})
     async def investigate(case_id: UUID, request: Request, principal=Depends(authenticate)):
+        request_bindings = bindings
+        if type(principal) is CaseAnswerRequestScope:
+            scope = vars(principal).copy()
+            principal = scope["principal"]
+            if not callable(scope["resolve"]):
+                raise _RouteError("authentication_required")
+            request_bindings = CaseAnswerBindings(authenticate, scope["resolve"])
         if type(principal) is not PrincipalContext or principal.principal_id.int == 0:
             raise _RouteError("authentication_required")
         if case_id.int == 0:
             raise _RouteError("invalid_request")
         fixed_principal = PrincipalContext(UUID(int=principal.principal_id.int), principal.token_digest)
         body = await _body(request)
-        return await run_in_threadpool(_execute, bindings, fixed_principal, case_id, body)
+        return await run_in_threadpool(_execute, request_bindings, fixed_principal, case_id, body)
 
     return router
