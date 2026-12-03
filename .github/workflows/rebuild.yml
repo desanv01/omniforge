@@ -324,6 +324,8 @@ jobs:
         run: uv run --locked --no-sync python -B -c 'from cryptography.hazmat.backends.openssl.backend import backend; version = backend.openssl_version_text(); assert version.startswith("OpenSSL 4.1.1 "), version; print(version)'
       - name: Verify eight genuine synthetic RS256 ID-token cases
         run: uv run --locked --no-sync python -B -m tests.contracts.identity.test_oidc_id_token --require-signed
+      - name: Verify twenty offline owner-session cases including genuine signed callbacks
+        run: uv run --locked --no-sync python -B -m tests.contracts.identity.test_oidc_owner_sessions --require-signed
       - name: Verify four synthetic OIDC exchanges over real loopback TLS
         run: uv run --locked --no-sync python -B -m tests.integration.core.oidc_https_exchange_fixture --run-synthetic-loopback
   cases-ui:
