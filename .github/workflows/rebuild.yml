@@ -62,6 +62,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -v
       - name: Check supplied source snapshot contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/source -v
+      - name: Check offline IDE lease admission contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/ide -v
       - name: Check passive finding identity contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check passive native inventory contracts
@@ -126,6 +128,8 @@ jobs:
         run: uv run --locked --no-sync python -B -m tests.contracts.evidence.check
       - name: Check supplied source snapshot contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/source -v
+      - name: Check offline IDE lease admission contracts
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/ide -v
       - name: Check passive finding identity contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check passive native inventory contracts
