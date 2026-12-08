@@ -139,7 +139,7 @@ jobs:
       - name: Check passive finding identity contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check offline provider routing
-        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p test_routing_gateway.py -v
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p 'test_routing_*.py' -v
       - name: Check fixed loopback transport with injected sockets
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p test_ollama_loopback_transport.py -v
       - name: Check passive native inventory contracts
