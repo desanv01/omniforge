@@ -347,8 +347,9 @@ class ContextualMemoryStore:
                 and type(payload) is bytes and 0 < len(payload) <= MAX_PAYLOAD_BYTES and _sha(payload_sha) == _hash(payload))
         return rows[0]
 
-    def _operation(self, scope, operation, operation_id, expected_generation, entries, *, pin, observe_access, now_ms):
+    def _operation(self, scope, operation, operation_id, expected_generation, entries, *, pin, observe_access, now_ms, require_same_source=False):
         def perform():
+            _require(type(require_same_source) is bool and (not require_same_source or operation == 'update'))
             fixed = _scope(scope); op = _id(operation_id); expected = _integer(expected_generation, 0, MAX_GENERATION)
             _require(type(pin) is AuthorityPin)
             grant, access, deadline = pin.grant_sha256, pin.access_revision, pin.deadline_ms
@@ -356,8 +357,11 @@ class ContextualMemoryStore:
             _require(callable(observe_access) and callable(now_ms) and type(entries) is tuple and len(entries) <= MAX_BATCH)
             clean = tuple(sorted((_entry(value) for value in entries), key=lambda value: value.entry_id))
             _require(len({value.entry_id for value in clean}) == len(clean) and all(value.source.case_id == fixed.case_id for value in clean))
-            request = _hash(_json([self._namespace, _scope_id(fixed), operation, op, expected,
-                [[value.entry_id, value.source.identity, _hash(value.payload)] for value in clean]]))
+            request_fields = [self._namespace, _scope_id(fixed), operation, op, expected,
+                [[value.entry_id, value.source.identity, _hash(value.payload)] for value in clean]]
+            if require_same_source:
+                request_fields.append('same-source-update-v1')
+            request = _hash(_json(request_fields))
             last = started = _integer(_safe(now_ms)); _require(started < deadline <= started+MAX_OPERATION_MS)
             expiry = None
             def authorize(source=None):
@@ -423,6 +427,8 @@ class ContextualMemoryStore:
                             (generation, stamp, identity, _scope_id(fixed))) == 1)
                 for value in clean:
                     old = self._load(fixed, value.entry_id)
+                    if require_same_source and old is not None:
+                        _require(old[0] == 'live' and old[3] == value.source.identity)
                     if operation == 'delete':
                         _require(old is not None and old[0] == 'live' and old[3] == value.source.identity)
                         _require(self._sql("UPDATE entries SET state='deleted',revision=?,source=NULL,source_sha=NULL,payload=NULL,payload_sha=NULL,observed_ms=? WHERE id=? AND scope=? AND state='live'",
@@ -454,6 +460,15 @@ class ContextualMemoryStore:
 
     def update(self, scope, entry, *, operation_id, expected_generation, pin, observe_access, now_ms):
         return self._operation(scope, 'update', operation_id, expected_generation, (entry,), pin=pin, observe_access=observe_access, now_ms=now_ms)
+
+    def update_same_source(self, scope, entry, *, operation_id, expected_generation, pin, observe_access, now_ms):
+        """Manual update: existing live source must match inside the transaction.
+
+        A distinct replay tag prevents treating a general revision update as a
+        previously committed same-source operation. New entries remain admitted.
+        """
+        return self._operation(scope, 'update', operation_id, expected_generation, (entry,),
+            pin=pin, observe_access=observe_access, now_ms=now_ms, require_same_source=True)
 
     def read(self, scope, entry_id, source, *, expected_generation, pin, observe_access, now_ms):
         return self._operation(scope, 'read', entry_id, expected_generation, (DerivedEntry(entry_id, source, b'read-request'),), pin=pin, observe_access=observe_access, now_ms=now_ms)

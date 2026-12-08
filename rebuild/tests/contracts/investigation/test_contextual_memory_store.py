@@ -192,6 +192,23 @@ class MemoryTests(unittest.TestCase):
         self.refused(lambda:self.read(generation=2))
         self.assertEqual(self.read(generation=2, source=fresh).payload, b'updated source context')
 
+    def test_same_source_update_replay_domain_and_general_revision_compatibility(self):
+        def manual(entry, generation, operation):
+            return self.store.update_same_source(self.scope, entry, operation_id=operation,
+                expected_generation=generation, **self.ports())
+        self.update()
+        self.refused(lambda:manual(self.entry, 0, self.operation))
+        operation = str(uuid4())
+        self.assertEqual(manual(self.entry, 1, operation).generation, 2)
+        self.assertEqual(manual(self.entry, 1, operation).status, 'known_repeat')
+        self.refused(lambda:self.update(generation=1, operation=operation))
+        fresh = self.make_source(revision=2, provenance_revision='r2')
+        changed = replace(self.entry, source=fresh, payload=b'fresh revision')
+        self.refused(lambda:manual(changed, 2, str(uuid4())))
+        self.assertEqual(self.read(generation=2).payload, self.entry.payload)
+        self.assertEqual(self.update(changed, generation=2, operation=str(uuid4())).generation, 3)
+        self.assertEqual(self.read(generation=3, source=fresh).payload, changed.payload)
+
     def test_revocation_after_staging_rolls_back_whole_operation(self):
         self.calls = 0
         def revoked(check, source):

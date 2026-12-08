@@ -295,6 +295,7 @@ class RuntimeSeams(unittest.TestCase):
     def test_migration_is_literal_nine_on_supplied_connection_without_env_hooks(self):
         engine=MagicMock();conn=engine.begin.return_value.__enter__.return_value
         script=MagicMock();script.get_heads.return_value=[h.MIGRATION]
+        script.get_revision.return_value=SimpleNamespace(revision=h.MIGRATION,dependencies=None)
         environment=MagicMock();environment.__enter__.return_value=environment
         def construct(config,selected,**options):
             self.assertIs(selected,script);self.assertEqual(options["destination_rev"],"0009_provider_diagnostics")

@@ -21,6 +21,7 @@ ROLE = "omniforge_b3c_receiver_v1"
 DATABASE = "omniforge_rebuild"
 HOST = "of-core-db"
 MIGRATION = "0009_provider_diagnostics"
+SOURCE_HEAD = "0010_owner_oidc_binding"  # Source graph only; runtime stays authority9.
 OWNER_PASSWORD = "ephemeral-worker-owner-ci-only"  # PUBLIC synthetic CI data.
 RECEIVER_PASSWORD = "ephemeral-worker-receiver-ci-only"
 APPLICATION = "omniforge-worker-authority-ci-v1"
@@ -36,6 +37,22 @@ JOURNAL_LIMIT = 2097152
 
 def require(value):
     if not value: raise RuntimeError("Disposable worker CI prerequisite unavailable")
+
+
+def require_migration_graph(script):
+    """Only historic 0009 or its one reviewed direct successor may be the head.
+
+    This gate never selects the install target: this runner still installs and
+    checks MIGRATION0009 explicitly, including when the source contains0010.
+    """
+    heads = script.get_heads()
+    require(heads in ([MIGRATION], [SOURCE_HEAD]))
+    node = script.get_revision(heads[0])
+    require(node is not None and node.revision == heads[0] and not node.dependencies)
+    if heads == [SOURCE_HEAD]:
+        require(type(node.down_revision) is str and node.down_revision == MIGRATION)
+        parent = script.get_revision(MIGRATION)
+        require(parent is not None and parent.revision == MIGRATION)
 
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
@@ -191,7 +208,7 @@ class Runtime:
         from alembic.script import ScriptDirectory
         from alembic.runtime.environment import EnvironmentContext
         config=Config();config.set_main_option("script_location",str(source/"migrations"))
-        script=ScriptDirectory.from_config(config);require(script.get_heads()==[MIGRATION])
+        script=ScriptDirectory.from_config(config);require_migration_graph(script)
         # Same pinned Alembic upgrade-step producer as command.upgrade, explicitly
         # connected here; never run env.py, accept target input, stamp or reset.
         with engine.begin() as conn:

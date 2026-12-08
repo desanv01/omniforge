@@ -27,7 +27,7 @@ from tests.integration.operations import run_backup_restore as shipped
 
 SOURCE = Path(__file__).resolve().parents[3]
 PINS = {
-    'infra/core/migrate.py': '6866065f27c0b05df1399fd1c46382c208f4853561ebf49c4548e82b83cd0d18',
+    'infra/core/migrate.py': 'd9abf6797f01fc5a3eb6ac1c9bdeb1f44accd87f9041e1daa85c87df897be332',
     'migrations/env.py': '3a694123eb1ff515ef629040867ece239d1c94cd48562277cfb5e5f0469f1eb6',
     'migrations/versions/0001_core.py': '9761dd45ef0a5a1618e3e44eb4f49936219a391eb514283467afc64fc3dd792c',
     'migrations/versions/0002_capture.py': 'a6e0817dd72b23636db53e719775c6dbde444bb7ea112f94cf9021f965e56ec1',
@@ -38,6 +38,7 @@ PINS = {
     'migrations/versions/0007_run_delivery.py': '4aee8f64726bed412ec9a8ff74ffe5fb4ca2193d81c7c04a91a0baf2c657f15d',
     'migrations/versions/0008_run_cancellation.py': 'ecfb5749195ff356cf90a639a7ba501b05f1e108e2a3a9c7af78b01b9bdd4515',
     'migrations/versions/0009_provider_diagnostics.py': '4c9804bc97a39f182596a11dcedac2dafd58a20754a13214fc60e0b51e5562bd',
+    'migrations/versions/0010_owner_oidc_binding.py': 'cde652f7dca7ade4b19d89765095bb42e4e4fb69281c036f9874ed37a7930ea1',
     'services/api/db.py': 'e87bc94278c09f344ca55af0618bfe08ba8a87fd4a49628890777b8005567bcb',
     'services/api/settings.py': '5747a5e558671fe699a3daec3bea8718d8991c27ffb34456fec97010f0883a78',
     'tests/integration/operations/backup_restore_fixture.py': '1a16b41351722487594af5c292a570041810c188d782b2611edf8c6b57a46380',
