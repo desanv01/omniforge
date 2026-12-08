@@ -23,6 +23,10 @@ RetryCode = Literal["provider_unavailable", "provider_rate_limit", "provider_tim
 MAX_BYTES = 65536
 
 
+class CheckpointRefused(RuntimeError):
+    """No retry: persistence acknowledgement is absent or ambiguous."""
+
+
 class RolePlan(DTO):
     role: Role
     profiles: tuple[UUID, ...] = Field(min_length=1, max_length=16)
@@ -190,7 +194,8 @@ class RoutingGateway:
         _require(all(edge.source in self.destinations and edge.target in self.destinations for edge in self.policy.fallbacks))
         self.clock, self.running, self.last_result = clock, False, None
 
-    def complete(self, role: Role, context: ReadOnlyContext, payload: dict, budget: Budget, *, store: SecretStore):
+    def complete(self, role: Role, context: ReadOnlyContext, payload: dict, budget: Budget, *, store: SecretStore,
+                 checkpoint=None):
         _require(not self.running, "forbidden")
         self.running = True
         attempts, response, selected = [], None, None
@@ -198,6 +203,14 @@ class RoutingGateway:
         last_time = None
         def publish():
             self.last_result = GatewayResult(tuple(attempts), _aggregate(attempts), "in_progress", None)
+        def acknowledge():
+            if checkpoint is not None:
+                try:
+                    accepted = checkpoint(self.last_result)
+                except Exception:
+                    raise CheckpointRefused() from None
+                if accepted is not True:
+                    raise CheckpointRefused()
         publish()
         def now():
             nonlocal last_time
@@ -212,7 +225,7 @@ class RoutingGateway:
             except Exception:
                 raise ProviderFailure("forbidden") from None
             _require(allowed is True, "forbidden")
-        def checkpoint(deadline, destination=None):
+        def check_limits(deadline, destination=None):
             try:
                 stopped = context.canceled()
                 local = destination.canceled() if destination is not None else False
@@ -222,6 +235,7 @@ class RoutingGateway:
             _require(now() < deadline, "provider_timeout")
         try:
             _require(type(context) is ReadOnlyContext and type(budget) is Budget)
+            _require(checkpoint is None or callable(checkpoint), "forbidden")
             _require(type(role) is str and role in ("planner", "investigator", "reviewer"), "forbidden")
             budget = Budget.model_validate(budget.model_dump())
             policy, destinations = self.policy, dict(self.destinations)
@@ -244,10 +258,12 @@ class RoutingGateway:
                 destination = destinations[identifier]
                 profile = destination.profile
                 dispatched, reserve, cap, returned = False, 0, 0, None
+                deadline = None
                 attempt_index = None
+                checkpoint_refused = False
                 attempt_error, blocked_reason, secret = None, None, None
                 try:
-                    checkpoint(global_deadline)
+                    check_limits(global_deadline)
                     deadline = min(global_deadline, now() + policy.attempt_seconds)
                     if previous is not None:
                         edge = next((edge for edge in policy.fallbacks
@@ -258,10 +274,10 @@ class RoutingGateway:
                         if destination.privacy_domain != previous.privacy_domain or profile.endpoint != previous.profile.endpoint:
                             blocked_reason = "privacy_denied"
                             raise ProviderFailure("forbidden")
-                    checkpoint(deadline, destination)
+                    check_limits(deadline, destination)
                     validate_profile(profile)
                     authority(profile)
-                    checkpoint(deadline, destination)
+                    check_limits(deadline, destination)
                     cap = min(maximum, budget.output_tokens - totals.charged_output)
                     current_request = _snapshot({**request, "model": profile.model, "stream": False, "max_tokens": cap})
                     reserve = len(json.dumps(current_request).encode("utf-8")) + 1024
@@ -269,7 +285,7 @@ class RoutingGateway:
                     secret = store.get(profile.credential_ref)
                     _require(type(secret) is SecretValue, "credential_unavailable")
                     authority(profile)
-                    checkpoint(deadline, destination)
+                    check_limits(deadline, destination)
                     timeout = deadline - now()
                     _require(timeout > 0, "provider_timeout")
                     dispatched = True  # record possible spending BEFORE the single trusted port call
@@ -277,7 +293,20 @@ class RoutingGateway:
                     attempts.append(Attempt(attempt_index + 1, role, identifier, profile.revision, True, None,
                                             _usage(True, reserve, cap), "pending"))
                     publish()
+                    checkpoint_refused = checkpoint is not None
+                    acknowledge()
+                    checkpoint_refused = False
+                    # Persistence may block or revoke authority; do not spend
+                    # using the timeout computed before that boundary.
+                    if checkpoint is not None:
+                        authority(profile)
+                        check_limits(deadline, destination)
+                        timeout = deadline - now()
+                        _require(timeout > 0, "provider_timeout")
                     returned = destination.transport.complete(profile, secret, current_request, timeout)
+                except CheckpointRefused:
+                    checkpoint_refused = True
+                    attempt_error = "provider_unavailable"
                 except Exception as failure:
                     attempt_error = _failure(failure, "provider_unavailable")
                 except BaseException as failure:
@@ -285,14 +314,17 @@ class RoutingGateway:
                 finally:
                     if type(secret) is SecretValue:
                         secret.clear()
+                if checkpoint_refused:
+                    error, reason = "provider_unavailable", "interrupted" if control is not None else "checkpoint_unknown"
+                    break  # retain the prepublished pending row, never finalize/retry it
                 usage = _usage(dispatched, reserve if dispatched else 0, cap if dispatched else 0, returned)
                 terminal_error = attempt_error is not None and attempt_error not in (
                     "provider_unavailable", "provider_timeout", "provider_rate_limit")
                 if dispatched and control is None and not terminal_error:
                     try:
-                        checkpoint(deadline, destination)
+                        check_limits(deadline, destination)
                         authority(profile)
-                        checkpoint(deadline, destination)
+                        check_limits(deadline, destination)
                         _require(totals.charged_input + usage.charged_input <= budget.input_tokens
                                  and totals.charged_output + usage.charged_output <= budget.output_tokens, "budget")
                         if attempt_error is None:
@@ -302,7 +334,7 @@ class RoutingGateway:
                             _require(type(choice) is dict and type(choice.get("message")) is dict
                                      and choice["message"].get("role") == "assistant"
                                      and choice.get("finish_reason") in ("stop", "tool_calls"))
-                            checkpoint(deadline, destination)
+                            check_limits(deadline, destination)
                     except Exception as failure:
                         attempt_error = _failure(failure, "invalid_schema")
                     except BaseException as failure:
@@ -313,9 +345,19 @@ class RoutingGateway:
                     attempts[attempt_index] = Attempt(attempt_index + 1, role, identifier, profile.revision,
                                                       dispatched, attempt_error, usage)
                 publish()
+                timed_out_before_ack = (dispatched and checkpoint is not None and deadline is not None
+                                        and attempt_error == "provider_timeout" and last_time is not None
+                                        and last_time >= deadline)
+                acknowledge()  # final row must commit before publication or fallback
                 if control is not None:
                     error, reason = "provider_unavailable", "interrupted"
                     break
+                if checkpoint is not None and dispatched and (attempt_error is None or attempt_error in
+                        ("provider_unavailable", "provider_timeout", "provider_rate_limit")):
+                    # Final persistence is another blocking authority boundary.
+                    # Refusal leaves the exact acknowledged spend finalized.
+                    authority(profile)
+                    check_limits(global_deadline if timed_out_before_ack else deadline, destination)
                 if attempt_error is None:
                     response, selected, reason, error = returned, identifier, "succeeded", None
                     break
@@ -327,6 +369,8 @@ class RoutingGateway:
                     reason = "authority_denied" if attempt_error == "forbidden" else attempt_error
                     break
                 previous, previous_error = destination, attempt_error
+        except CheckpointRefused:
+            error, reason = "provider_unavailable", "checkpoint_unknown"
         except Exception as failure:
             error = _failure(failure, "invalid_schema")
             reason = error
