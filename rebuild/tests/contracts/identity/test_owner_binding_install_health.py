@@ -1,5 +1,6 @@
 """Source/fake only; exact lazy engine and supplied fake driver, never connects."""
 from contextlib import contextmanager, ExitStack, nullcontext
+from asyncio import CancelledError
 from pathlib import Path
 import runpy
 import tempfile
@@ -230,8 +231,8 @@ class InstallHealthContract(unittest.TestCase):
             async with app.router.lifespan_context(app):
                 pass
         with patch.object(app.state.imports, 'activate', new_callable=AsyncMock), \
-             patch.object(app.state.imports, 'close', new_callable=AsyncMock) as imports_close, \
-             patch.object(app.state.event_streams, 'aclose', new_callable=AsyncMock) as streams_close, \
+             patch.object(app.state.imports, 'close', new_callable=AsyncMock, return_value=None) as imports_close, \
+             patch.object(app.state.event_streams, 'aclose', new_callable=AsyncMock, return_value=True) as streams_close, \
              patch.object(self.ports.engine, 'dispose') as dispose:
             coroutine = lifecycle()
             try:
@@ -244,6 +245,104 @@ class InstallHealthContract(unittest.TestCase):
         imports_close.assert_awaited_once()
         streams_close.assert_awaited_once()
         dispose.assert_not_called()
+
+    def lifespan_case(self, *, borrowed=False, startup=None, body=None,
+                      import_error=None, stream_error=None, dispose_error=None,
+                      import_result=None, stream_result=True):
+        events = []
+        if borrowed:
+            app = create_app(self.settings, runtime_engine=self.ports.engine)
+        else:
+            with patch('services.api.app.engine_for', return_value=self.ports.engine):
+                app = create_app(self.settings)
+        async def activate(manifest):
+            events.append('activate')
+            if startup is not None:
+                raise startup
+        async def close_imports():
+            events.append('imports_close')
+            if import_error is not None:
+                raise import_error
+            return import_result
+        async def close_streams():
+            events.append('streams_close')
+            if stream_error is not None:
+                raise stream_error
+            return stream_result
+        app.state.imports = SimpleNamespace(activate=activate, close=close_imports)
+        app.state.event_streams = SimpleNamespace(aclose=close_streams)
+        def dispose():
+            events.append('dispose')
+            if dispose_error is not None:
+                raise dispose_error
+        async def lifecycle():
+            async with app.router.lifespan_context(app):
+                events.append('body')
+                if body is not None:
+                    raise body
+        caught = None
+        with patch.object(self.ports.engine, 'dispose', side_effect=dispose):
+            coroutine = lifecycle()
+            try:
+                coroutine.send(None)
+            except StopIteration:
+                pass
+            except BaseException as error:
+                caught = error
+            else:
+                coroutine.close()
+                self.fail('Unexpected suspension in immediate fake lifespan')
+        return events, caught
+
+    def test_lifespan_normal_order_and_body_error_or_control_keep_original(self):
+        for borrowed in (False, True):
+            for original in (None, RuntimeError(), CancelledError(), KeyboardInterrupt(), SystemExit(1)):
+                with self.subTest(borrowed=borrowed, kind=type(original).__name__):
+                    events, caught = self.lifespan_case(borrowed=borrowed, body=original)
+                    self.assertIs(caught, original)
+                    self.assertEqual(events, ['activate', 'body', 'imports_close', 'streams_close']
+                                     + ([] if borrowed else ['dispose']))
+
+    def test_lifespan_partial_activate_failure_still_closes_both_and_retains_original(self):
+        for borrowed in (False, True):
+            for original in (RuntimeError(), CancelledError()):
+                for fail_closes in (False, True):
+                    with self.subTest(borrowed=borrowed, kind=type(original).__name__, close_fail=fail_closes):
+                        events, caught = self.lifespan_case(borrowed=borrowed, startup=original,
+                            import_error=RuntimeError() if fail_closes else None,
+                            stream_error=KeyboardInterrupt() if fail_closes else None)
+                        self.assertIs(caught, original)
+                        self.assertEqual(events, ['activate', 'imports_close', 'streams_close']
+                            + ([] if borrowed or fail_closes else ['dispose']))
+
+    def test_lifespan_cleanup_failure_never_skips_other_port_or_disposes_owned_engine(self):
+        for first, second in ((RuntimeError(), RuntimeError()), (None, CancelledError()),
+                              (KeyboardInterrupt(), None), (SystemExit(1), RuntimeError())):
+            with self.subTest(first=type(first).__name__, second=type(second).__name__):
+                events, caught = self.lifespan_case(import_error=first, stream_error=second)
+                self.assertIs(caught, first if first is not None else second)
+                self.assertEqual(events, ['activate', 'body', 'imports_close', 'streams_close'])
+        original = RuntimeError()
+        events, caught = self.lifespan_case(body=original, import_error=CancelledError(), stream_error=RuntimeError())
+        self.assertIs(caught, original)
+        self.assertNotIn('dispose', events)
+
+    def test_lifespan_nonpositive_settlement_refuses_without_disposal(self):
+        for imports, streams in ((False, True), (True, True), (None, False), (None, None), (None, 1)):
+            with self.subTest(import_type=type(imports).__name__, stream_type=type(streams).__name__):
+                events, caught = self.lifespan_case(import_result=imports, stream_result=streams)
+                self.assertIs(type(caught), RuntimeError)
+                self.assertEqual(events, ['activate', 'body', 'imports_close', 'streams_close'])
+
+    def test_lifespan_dispose_failure_is_propagated_only_after_both_positive_closes(self):
+        failure = RuntimeError()
+        events, caught = self.lifespan_case(dispose_error=failure)
+        self.assertIs(caught, failure)
+        self.assertEqual(events, ['activate', 'body', 'imports_close', 'streams_close', 'dispose'])
+        original = CancelledError()
+        events, caught = self.lifespan_case(body=original, dispose_error=failure)
+        self.assertIs(caught, original)
+        self.assertEqual(events[-1], 'dispose')
 
     def test_opt_in_integration_is_inert_single_method(self):
         from tests.integration.core import owner_binding_install_health as fixture

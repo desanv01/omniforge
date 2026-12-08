@@ -81,14 +81,41 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     owns_engine = sources is None and runtime_engine is None
     @asynccontextmanager
     async def lifespan(app):
-        await app.state.imports.activate(import_fixture_manifest)
-        yield
+        original = cleanup = None
+        imports_settled = streams_settled = False
         try:
-            await app.state.imports.close()
+            await app.state.imports.activate(import_fixture_manifest)
+            yield
+        except BaseException as error:
+            original = error
         finally:
-            await app.state.event_streams.aclose()
-        if owns_engine and app.state.engine:
-            app.state.engine.dispose()
+            # Both ports support close after partial activation. An interruption
+            # of one close must not skip the independent other close attempt.
+            try:
+                if await app.state.imports.close() is not None:
+                    raise RuntimeError("Application import settlement unconfirmed")
+                imports_settled = True
+            except BaseException as error:
+                cleanup = error
+            try:
+                if await app.state.event_streams.aclose() is not True:
+                    raise RuntimeError("Application stream settlement unconfirmed")
+                streams_settled = True
+            except BaseException as error:
+                if cleanup is None:
+                    cleanup = error
+            # Disposal cannot race retained import/stream physical work. The
+            # external owner always retains a borrowed engine, even on failure.
+            if owns_engine and app.state.engine is not None and imports_settled and streams_settled:
+                try:
+                    app.state.engine.dispose()
+                except BaseException as error:
+                    if cleanup is None:
+                        cleanup = error
+        if original is not None:
+            raise original
+        if cleanup is not None:
+            raise cleanup
 
     app = FastAPI(title="OmniForge API", version="0.2.0", responses=ERROR_RESPONSES,
                   servers=[{"url": "/"}], lifespan=lifespan)
