@@ -1,0 +1,63 @@
+# Scoped contextual memory lifecycle
+
+This is a default-off local derived-context store for an explicitly supplied, isolated SQLite file connection. It implements persistence and lifecycle operations; it is not E3.2 acceptance, an evidence repository, graph truth, an authorization grant or an application mount.
+
+## Contract and trust boundary
+
+`admit_memory_source` reuses public `project_evidence_relations` with an independently expected case and selection digest. It preserves the original selection digest/revision and a canonical public manifest subset containing exactly one artifact, one association and one to eight exact locations. Association source identity and capture/source revision provenance remain bound to the source digest. Admission checks portable metadata; it does not read original evidence bytes or prove publication, current access or provenance truth.
+
+There is no existing compatible public port combining workspace authorization, mutable contextual entries and current exact source status. The deliberately unmounted trusted adapter is `observe_access(check, detached_source_or_None)`. A production implementation must independently resolve the authenticated caller, current workspace/case and operation permission, pinned grant/access revision, and exact current selected source/provenance/publication/revocation state. A scope-only observation never authorizes payload release. The supplied timestamp clock and observation expiry must share a trusted monotonic millisecond domain; timestamps are not represented as UTC capture times.
+
+Each operation captures exact bounded inputs and checks authority inside its transaction before use, after staging, and again after commit before returning. Every source used by rebuild, including an omitted live source to be tombstoned, requires fresh admission. Check identity, source identity, scope, grant/revision, deadline and stable expiry must agree. Revocation, stale source, foreign scope and malformed observations produce the same fixed refusal, with detached exception cause/context. Callback reentry is refused. These sequential observations do not create an atomic transaction with an external authority service: revocation immediately after the final observation remains a production synchronization gap.
+
+## Persistence and lifecycle
+
+The caller supplies an exact native `sqlite3.Connection` with autocommit transaction ownership, default row/text factories, a file-backed main database only, and an explicit namespace UUID. The caller owns an isolated root/file and exclusive connection custody, including trusted native SQLite and absence of hostile SQL callbacks or concurrent configuration changes. No path, connection, credential or default DSN is discovered. The store borrows the connection; `close()` closes the store handle, while the caller must close the connection and settle its files.
+
+The implementation reuses the settled-checkpoint store's transaction/marker/schema/latch pattern rather than its incompatible checkpoint schema or private helpers. Fixed parameterized operations use `BEGIN IMMEDIATE`, exact schema/application/version/namespace checks and scope-head generation CAS. The workspace/case scope, globally stable entry UUID, exact source metadata and derived payload hash are stored separately. The returned value is explicitly labelled `derived_context_not_evidence_or_graph_truth`; payload bytes are omitted from dataclass representations, not classified as authoritative evidence.
+
+Update/read/delete and whole-scope rebuild require the expected scope generation. An exact repeat of the last committed operation verifies its request and stored effect before acknowledging `known_repeat`, without advancing the generation or duplicating rows. An older repeat after another mutation is refused. The final supported generation remains readable and cannot wrap or mutate.
+
+Delete clears source metadata and payload columns and retains a terminal tombstone. Rebuild deterministically sorts fresh supplied entries, updates admitted live entries and tombstones omitted admitted live entries in one transaction. Deleted IDs cannot be resurrected by update or rebuild; a new independent derived entry needs a new UUID. Tombstones consume the bounded entry allowance. Authoritative evidence is never modified. Rebuild reproduces supplied derived state; it does not run an encoder, summarize evidence or independently derive payload correctness.
+
+A precommit failure rolls back the owned transaction. Any attempted failed/uncertain commit or postcommit observation failure latches the handle and returns no payload or success receipt. A separately requalified handle and fresh authority are necessary to reconcile the durable head; exact known-repeat reconciliation is supported. A preexisting caller transaction is refused without rollback. No automatic retry, background process or external side effect is introduced.
+
+## Bounds and privacy limits
+
+The store allows eight scopes, 32 entries including tombstones, eight entries per rebuild, 4,096 payload bytes per entry, 128 KiB total live payload and 16,384 canonical source-envelope bytes per entry. Public source subset JSON is capped at 8,192 bytes. A scope generation is capped at 1,000,000; an operation's trusted deadline is at most 10,000 milliseconds ahead. Native SQLite limits bound SQL length, values and parameter count. These deadlines are cooperative checks, not an asynchronous interruption guarantee for a blocked trusted callback or filesystem operation.
+
+The qualified mode is DELETE journal, 4,096-byte pages, synchronous FULL, zero busy timeout, memory temporary storage, disabled trusted schema and enabled check constraints. The main database has a 512-page/2 MiB ceiling. This does **not** establish a hard total directory, rollback-journal, memory or allocator limit. The caller must qualify available storage/OS quotas and journal/temp custody. Trace callbacks are cleared on the exclusively borrowed connection. No secure erase, encryption, hostile-file authentication, crash/power-loss recovery or deletion of forensic SQLite remnants is claimed. Markers and hashes detect supported structural/integrity mismatches; an owner rewriting a file and its hashes, or rolling back an entire file snapshot, is outside this boundary.
+
+Restoring an older SQLite file could restore live entries whose newer tombstones existed elsewhere. Production restore therefore requires independent current deletion/revocation/generation reconciliation. This source does not provide a durable external anti-rollback ledger or claim restore acceptance.
+
+## Focused observed evidence
+
+Portable invocation, using the existing project Python environment:
+
+```text
+PYTHONPATH=<rebuild checkout>
+# Optional: OMNIFORGE_MEMORY_TEST_ROOT=<explicit authorized isolated fixture root>
+python -B -m unittest tests.contracts.investigation.test_contextual_memory_store -q
+```
+
+When supplied, the root must already exist and be an absolute resolved directory; an invalid or empty explicit value does not fall back. The explicit root is never removed. When the environment key is absent, each fixture provisions a stdlib `TemporaryDirectory` as its owned root, then creates its unique child directory and new SQLite files there. Teardown asserts transaction settlement, closes every owned connection, verifies native connection closure and removes only owned temporary directories, then asserts absence. Registered unittest cleanups also close connections before removing their child and owned root if setup fails.
+
+On 8 December 2026 the initial 13 focused file-backed tests passed in 1.564 seconds. Two additional regressions tightened known-repeat stored-effect verification and readability at the terminal generation. The final observed focused invocation passed **15 tests in 1.462 seconds**, with no failures, errors or skips. An intervening verbose invocation's result was unavailable after tool-output truncation; it is not counted as separate proof. The compact final invocation supplied the observable changed-module result.
+
+Coverage includes actual file roundtrip/reopen and source provenance binding; repeat/update/stale CAS; corruption refusal on repeat/read; revoked or hidden source; cross-case/workspace read and mutation refusal; separately authorized workspace entry-ID collision; explicit fresh source revisions; revocation after staging and full rollback; actual SQLite COMMIT denial through an injected native authorizer; actual successful commit followed by lost observation acknowledgement and fresh-handle reconciliation; two distinct native connections with lock contention and stale CAS; NULL-column terminal tombstones/no resurrection after reopen; deterministic supported rebuild and hidden omitted-source rollback; reentry, deadline, forged metadata, payload and configuration guards; wrong namespace, default-off and borrowed-transaction preservation.
+
+Authority/revocation/clock observations in these tests are synthetic adapters. Commit denial is a controlled native SQLite refusal; the postcommit callback exception proves a durable-change/no-ack path. Neither simulates every disk failure, process interruption or power loss. No production database, application, provider, model, network, graph/vector index or credential operation was exercised.
+
+The subsequent automatic-discovery correction changed only the test fixture and this proof. On 8 December 2026, one focused invocation with `OMNIFORGE_MEMORY_TEST_ROOT` absent passed **15 tests in 1.153 seconds**, with no failures, errors or skips, on Windows using the existing project interpreter. It exercised the owned-root branch and all existing real SQLite assertions. Linux portability is prepared through stdlib temporary directories; no Linux execution is claimed here. The explicit-root checks and ownership behavior are preserved in source, with the earlier explicit-root run recorded above; they were not rerun in this correction.
+
+## Smallest prospective app-owned composition
+
+Source inspection identifies `services/api/app.py:create_app` and its authenticated `event_principal` dependency as the existing explicit application boundary. `_investigator_sources` qualifies the borrowed engine/evidence-root identities supplied by `InvestigatorResolver.application_sources`; it does not provide memory storage or workspace authority. `services/api/investigator_search.py:bind_exact_evidence_search` demonstrates the neighboring service-layer pattern: a trusted fixed principal/case, explicit engine, short READ COMMITTED observations and no engine ownership transfer.
+
+The smallest next source slice is a separate, default-off manual-memory service binder beside that search binder. Its caller would explicitly supply the isolated SQLite store/namespace, server-owned principal and workspace/case scope, current-authority/source adapter and clock; each manual update/read/delete/rebuild would take the expected generation and independently expected source selection/provenance identity. It can compose the existing store and public metadata admission without a provider, profile, model tool or automatic agent action. A future authenticated route may inject that binder explicitly; nothing is mounted or added to the default app by this change.
+
+The existing search observation binds current principal token, case grant, committed association revision and artifact digest/size. It does not publicly expose an observation port for workspace membership, full location/provenance selection identity, memory operation permissions or the pinned memory grant/access revision. `InvestigatorResolver._observe` is private and additionally enforces an investigator execution profile, so it is not a compatible public manual-memory authority port. A narrowly reviewed app-owned adapter must supply those missing observations; case membership alone cannot be promoted to workspace/source authority. The existing resolver's provider secret store is also distinct from contextual memory. This identifies a finite next composition entry and concrete admission gap, not production integration evidence.
+
+## Remaining acceptance
+
+Independent source review and Main delivery remain required. Production E5 authorization and session/logout/revocation integration, evidence publication/currentness adapter qualification, durable deletion/restore reconciliation, interruption/crash qualification, contextual-memory application usage and representative benchmark, and graph/vector versioning/resync/delete/rebuild/restore integration remain open. This finite local persistence slice does not narrow those approved requirements or complete E3.2.

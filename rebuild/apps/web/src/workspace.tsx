@@ -6,6 +6,7 @@ import { decodeRange, hexRange, validateRange } from './range';
 import { RunTimeline } from './timeline';
 import { CommandPalette } from './command-palette';
 import { InvestigatorAnswer } from './investigator-answer';
+import { SourceRevisionEditor } from './source-revision-editor';
 import { isEvidenceLayout, readEvidenceLayout, saveEvidenceLayout } from './layout-preference';
 import type { EvidenceLayout } from './layout-preference';
 import { SelectedEvidenceSearch, searchEligibility, sameSearchMetadata, validSearchInterval } from './selected-evidence-search';
@@ -197,6 +198,7 @@ function CaseDetail({ layout, layoutStored, changeLayout, api, id, back, reconne
         })}</div>}
         {page.next_cursor ? <div className="pagination"><span>Partial list</span><button disabled={busy || uploadBusy} onClick={() => void refresh(true)}>Load more artifacts</button></div> : null}
       </section><section className="inspector" aria-label="Artifact inspector">{artifact ? <Inspector key={`${artifact.id}:${inspection}`} api={api} artifact={artifact} initialRange={prefill} onDenied={refuseSearch} /> : <div className="inspector-placeholder"><span className="eyebrow">EVIDENCE INSPECTOR</span><h2>Every byte has context.</h2><p>Select an artifact to inspect an exact range, its original source, and recorded metadata.</p><span className="range-illustration" aria-hidden="true">[ start ----- end )</span></div>}</section></div>
+      <SourceRevisionEditor key={`${artifact?.id ?? 'none'}:${inspection}`} api={api} artifact={artifact} caseId={id} caseRevision={item.revision} disabled={busy || uploadBusy || !!searchBlocked} onUnavailable={() => retireCase('unavailable')} onRefresh={() => void refresh()} />
     </>}
   </>;
 }
