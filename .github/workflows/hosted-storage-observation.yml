@@ -1,0 +1,81 @@
+name: Hosted storage observation (manual qualification only)
+on:
+  workflow_dispatch:
+    inputs:
+      source_head:
+        description: Fixed PR72 application source (not workflow revision)
+        type: choice
+        required: true
+        default: ddafc8b9a4842bfa7f3d499096b78c07032247cf
+        options:
+          - ddafc8b9a4842bfa7f3d499096b78c07032247cf
+      purpose:
+        description: Read-only storage observation; no application proof
+        type: choice
+        required: true
+        default: OF-P02-HOSTED-STORAGE-OBSERVATION-A
+        options:
+          - OF-P02-HOSTED-STORAGE-OBSERVATION-A
+permissions:
+  contents: read
+concurrency:
+  group: p02-hosted-storage-observation-pr72
+  cancel-in-progress: false
+jobs:
+  hosted-storage-observation:
+    name: Read-only storage eligibility (not app proof)
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'desanv01/omniforge' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.run_attempt == '1' &&
+      inputs.source_head == 'ddafc8b9a4842bfa7f3d499096b78c07032247cf' &&
+      inputs.purpose == 'OF-P02-HOSTED-STORAGE-OBSERVATION-A'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout observer at the genuine workflow revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # existing v4 pin
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow-source
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+          sparse-checkout: scripts/rebuild-storage-observation.py
+          sparse-checkout-cone-mode: false
+      - name: Checkout exact PR72 profile separately
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # existing v4 pin
+        with:
+          ref: ddafc8b9a4842bfa7f3d499096b78c07032247cf
+          path: pr72-source
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+          sparse-checkout: rebuild/services/api/import_activation.py
+          sparse-checkout-cone-mode: false
+      - name: Set up existing pinned Python tool convention
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # existing v10.3.2 pin
+        with:
+          version: '0.11.25'
+          python-version: '3.11.15'
+          working-directory: pr72-source
+          enable-cache: false
+      - name: Prepare pinned interpreter only (no project dependencies)
+        working-directory: pr72-source
+        run: uv --no-config python install 3.11.15
+      - name: Observe once under whole-process 10s plus 2s kill reserve
+        working-directory: pr72-source
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          timeout --signal=TERM --kill-after=2s 10s bash --noprofile --norc -euo pipefail <<'OBSERVE'
+          printf '%s\n' \
+            'e38125ee2188f596cfa75f5332b9a57e531255219aa3cfe5e782f9ccbdbfec76  ../workflow-source/scripts/rebuild-storage-observation.py' \
+            'c9fe699b475f6775984e9345f79171eddbe2b05160089408223375e05cb48a91  rebuild/services/api/import_activation.py' \
+            | sha256sum --check --status
+          python_executable="$(uv --no-config --offline python find --managed-python 3.11.15)"
+          exec "$python_executable" -I -B ../workflow-source/scripts/rebuild-storage-observation.py --observe-pr72-storage
+          OBSERVE
