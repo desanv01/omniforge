@@ -43,7 +43,7 @@ PINS = {
     'services/api/settings.py': '5747a5e558671fe699a3daec3bea8718d8991c27ffb34456fec97010f0883a78',
     'tests/integration/operations/backup_restore_fixture.py': '1a16b41351722487594af5c292a570041810c188d782b2611edf8c6b57a46380',
     'tests/integration/operations/core_upgrade_fixture.py': '280ae0957369da78af090753686b7cce57060be84a1db1fe9fca830c72d2f200',
-    'tests/integration/operations/run_backup_restore.py': 'fa4dabeed8c8e3851ae4ddba0ad9ac27cb6779f6eabb9edfcbd61123da66dce1',
+    'tests/integration/operations/run_backup_restore.py': 'ac73aef838d6045be59ce8a62498ea02a18fb2e8c5a303e3eb1496e96cf2147e',
 }
 
 
