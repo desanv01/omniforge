@@ -69,9 +69,9 @@ jobs:
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
       - name: Check fixed worker integrity exchange
-        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p test_remote_integrity_worker.py -v
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p 'test_remote_integrity_*.py' -v
       - name: Check benign static fixture lifecycle
-        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -p test_static_fixture_lab.py -v
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -v
       - name: Check restricted Kubernetes integrity profile
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/execution -p test_kubernetes_integrity_profile.py -v
       - name: Check offline owner identity binding contracts
@@ -140,12 +140,14 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check offline provider routing
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p test_routing_gateway.py -v
+      - name: Check fixed loopback transport with injected sockets
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p test_ollama_loopback_transport.py -v
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
       - name: Check fixed worker integrity exchange
-        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p test_remote_integrity_worker.py -v
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p 'test_remote_integrity_*.py' -v
       - name: Check benign static fixture lifecycle
-        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -p test_static_fixture_lab.py -v
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -v
       - name: Check restricted Kubernetes integrity profile
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/execution -p test_kubernetes_integrity_profile.py -v
       - name: Check offline owner identity binding contracts
