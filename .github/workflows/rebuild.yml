@@ -68,6 +68,12 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
+      - name: Check fixed worker integrity exchange
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p test_remote_integrity_worker.py -v
+      - name: Check benign static fixture lifecycle
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -p test_static_fixture_lab.py -v
+      - name: Check restricted Kubernetes integrity profile
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/execution -p test_kubernetes_integrity_profile.py -v
       - name: Check offline owner identity binding contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/identity -v
       - name: Check provider journal contracts without database or migration execution
@@ -132,8 +138,16 @@ jobs:
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/ide -v
       - name: Check passive finding identity contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/findings -v
+      - name: Check offline provider routing
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/providers -p test_routing_gateway.py -v
       - name: Check passive native inventory contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/native -v
+      - name: Check fixed worker integrity exchange
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/scheduler -p test_remote_integrity_worker.py -v
+      - name: Check benign static fixture lifecycle
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/lab -p test_static_fixture_lab.py -v
+      - name: Check restricted Kubernetes integrity profile
+        run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/execution -p test_kubernetes_integrity_profile.py -v
       - name: Check offline owner identity binding contracts
         run: uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/identity -v
       - name: Apply isolated database migration
