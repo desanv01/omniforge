@@ -1,4 +1,6 @@
 """Run the synthetic paired database and artifact restore proof in postgres-core CI."""
+from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 import json
@@ -25,6 +27,8 @@ USER = DATABASE = "omniforge_rebuild"
 PORT = 5432
 DATABASE_MEMBER = "database"
 DOCKER = ("docker", "--host=unix:///var/run/docker.sock")
+OBSERVATION_FLAG = "--observe-preservation"
+MAX_OBSERVATION_OUTPUT = 640
 
 
 class ProofError(RuntimeError):
@@ -48,8 +52,10 @@ def run_command(args, stage, *, stdin=None, stdout=subprocess.PIPE, env=None):
     return result.stdout
 
 
-def ci_environment():
-    require(sys.platform == "linux" and len(sys.argv) == 1
+def ci_environment(*, observe_preservation=False):
+    require(type(observe_preservation) is bool and bool(sys.argv)
+            and sys.argv[1:] == ([OBSERVATION_FLAG] if observe_preservation else [])
+            and sys.platform == "linux"
             and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_JOB") == "postgres-core", "environment")
     require(not any(key.startswith("PG") for key in os.environ)
@@ -175,7 +181,14 @@ def bounded_file(path):
     return result
 
 
-def replay_bundle(fixture, resources, dump, run):
+@dataclass(frozen=True)
+class _VerifiedReplay:
+    members: dict[str, bytes]
+    declaration: manifest.BackupManifest
+    wire: bytes
+
+
+def replay_bundle(fixture, resources, dump, run, *, retain_verified=False):
     provenance = Provenance(source_system="omniforge", source_entity="synthetic-backup-drill",
                             source_id=run, source_schema_version=MIGRATION,
                             migration_version="quiescent-ci-v1")
@@ -214,12 +227,83 @@ def replay_bundle(fixture, resources, dump, run):
         replayed[member.member_id] = data
         offset += member.bytes
     require(offset == len(wire), "bundle_eof")
+    if retain_verified:
+        return _VerifiedReplay(replayed, declaration, wire)
     return replayed
 
 
-def prove(root, url, container, cluster_id):
+@contextmanager
+def _complete_checks(checks):
+    def complete(primary=None):
+        first = primary
+        for check, note in checks:
+            try:
+                check()
+            except BaseException as failure:
+                if first is None:
+                    first = failure
+                else:
+                    BaseException.add_note(first, note)
+        if primary is None and first is not None:
+            raise first
+
+    try:
+        yield
+    except BaseException as primary:
+        complete(primary)
+        raise
+    else:
+        complete()
+
+
+@contextmanager
+def _settle_pair(container, names, *, observe_preservation):
+    if observe_preservation:
+        checks = tuple(
+            (lambda name=name: require_quiescent(container, name),
+             "Synthetic backup/restore final quiescence could not be verified")
+            for name in names
+        )
+        with _complete_checks(checks):
+            yield
+    else:
+        yield
+        for name in names:
+            require_quiescent(container, name)
+
+
+@contextmanager
+def _dispose_engine(engine, *, observe_preservation):
+    if observe_preservation:
+        with _complete_checks(((engine.dispose, "Synthetic backup/restore engine disposal failed"),)):
+            yield
+    else:
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+
+@contextmanager
+def _workspace(root, *, observe_preservation):
+    owner = TemporaryDirectory(prefix="restore-proof-", dir=root)
+    if observe_preservation:
+        with _complete_checks(((owner.cleanup, "Synthetic backup/restore workspace cleanup failed"),)):
+            yield owner.name
+    else:
+        with owner as private:
+            yield private
+
+
+def prove(root, url, container, cluster_id, *, observe_preservation=False):
+    """Run the existing owner proof, with opt-in paired preservation evidence."""
     import resource
     from tests.integration.operations import backup_restore_fixture as fixture
+
+    require(type(observe_preservation) is bool, "observation_mode")
+    if observe_preservation:
+        from infra.backup import restore_preservation as preservation
+        from tests.integration.core import restore_preservation_observation as observation
 
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
     budget = manifest.MAX_MEMBER_BYTES + 1
@@ -233,7 +317,10 @@ def prove(root, url, container, cluster_id):
         sql(container, DATABASE, f'CREATE DATABASE "{name}" TEMPLATE template0', "allocate_database")
     source_identity, target_identity = (socket_identity(container, name, cluster_id) for name in names)
     require(source_identity["database_oid"] != target_identity["database_oid"], "database_separation")
-    with TemporaryDirectory(prefix="restore-proof-", dir=root) as private:
+    with (
+        _workspace(root, observe_preservation=observe_preservation) as private,
+        _settle_pair(container, names, observe_preservation=observe_preservation),
+    ):
         workspace = Path(private)
         source_settings, target_settings = (
             Settings(url.set(database=name).render_as_string(hide_password=False),
@@ -241,9 +328,9 @@ def prove(root, url, container, cluster_id):
             for name, side in zip(names, ("source", "target"))
         )
         source_engine = engine_for(source_settings)
-        try:
+        with _dispose_engine(source_engine, observe_preservation=observe_preservation):
             target_engine = engine_for(target_settings)
-            try:
+            with _dispose_engine(target_engine, observe_preservation=observe_preservation):
                 source = pinned_resource(fixture, source_engine, source_settings, source_identity)
                 target = pinned_resource(fixture, target_engine, target_settings, target_identity)
                 migrate_source(source_settings, workspace)
@@ -252,6 +339,12 @@ def prove(root, url, container, cluster_id):
                 with target_engine.connect() as conn:
                     empty = conn.execute(text("SELECT count(*) FROM pg_tables WHERE schemaname='public'")).scalar_one()
                 require(empty == 0, "target_not_empty")
+                if observe_preservation:
+                    source_pin, target_pin = observation._identity(source), observation._identity(target)
+                    before = observation.capture_source_observation(
+                        source, target, fixture_id=fixture_id, snapshot_id=run,
+                    )
+                    before_sha = preservation.observation_sha256(before)
                 dump_path = workspace / "archive.dump"
                 require(socket_identity(container, names[0], cluster_id) == source_identity, "source_changed")
                 source_engine.dispose()
@@ -268,7 +361,16 @@ def prove(root, url, container, cluster_id):
                     data = bounded_file(source.root.path / "blobs" / digest)
                     require(data == expected, "source_blob")
                     artifacts.append((member_id, "artifact", str(source_id), data))
-                recovered = replay_bundle(fixture, tuple(artifacts), dump, run)
+                if observe_preservation:
+                    replay = replay_bundle(fixture, tuple(artifacts), dump, run, retain_verified=True)
+                    recovered = replay.members
+                    authorization = preservation.AuthorizedBackup(
+                        1, source_pin, target_pin, replay.declaration.backup_id, run,
+                        replay.declaration.manifest_sha256, hashlib.sha256(replay.wire).hexdigest(),
+                        before_sha,
+                    )
+                else:
+                    recovered = replay_bundle(fixture, tuple(artifacts), dump, run)
                 restored_dump = workspace / "received.dump"
                 with restored_dump.open("xb") as output:
                     output.write(recovered[DATABASE_MEMBER])
@@ -288,35 +390,89 @@ def prove(root, url, container, cluster_id):
                 comparison = fixture.compare_observations(plan, baseline, restored)
                 fixture.negative_reader_checks(target, plan)
                 fixture.compare_observations(plan, baseline, fixture.observe(source, plan))
+                if observe_preservation:
+                    with BytesIO(replay.wire) as bundle_stream:
+                        preservation_receipt = observation.prove_restored_observation(
+                            source, target, fixture_id=fixture_id, before=before,
+                            authorization=authorization, declaration=replay.declaration,
+                            bundle_stream=bundle_stream,
+                        )
                 require(source_engine.pool.checkedout() == target_engine.pool.checkedout() == 0,
                         "connection_settlement")
-            finally:
-                target_engine.dispose()
-        finally:
-            source_engine.dispose()
-        for name in names:
-            require_quiescent(container, name)
+    if observe_preservation:
+        return {"fixture": comparison, "preservation": preservation_receipt}
     return comparison
 
 
 def main():
+    observe_preservation = sys.argv[1:] == [OBSERVATION_FLAG]
+    observation_line = None
     try:
-        root, settings, url, container = ci_environment()
+        if observe_preservation:
+            root, settings, url, container = ci_environment(observe_preservation=True)
+        else:
+            root, settings, url, container = ci_environment()
         cluster_id = prove_same_cluster(settings, container)
         from tests.integration.operations.backup_restore_fixture import FixtureError
         try:
-            prove(root, url, container, cluster_id)
+            if observe_preservation:
+                result = prove(root, url, container, cluster_id, observe_preservation=True)
+                observation_line = _preservation_output(result)
+            else:
+                prove(root, url, container, cluster_id)
         except FixtureError as error:
             stage = error.stage if re.fullmatch(r"[a-z_]{1,40}", error.stage) else "unknown"
             raise ProofError("fixture_" + stage) from None
     except ProofError as error:
-        print(f"Synthetic backup/restore proof refused at {error.args[0]}", file=sys.stderr)
+        if observe_preservation:
+            print("Synthetic backup/restore preservation proof refused", file=sys.stderr)
+        else:
+            print(f"Synthetic backup/restore proof refused at {error.args[0]}", file=sys.stderr)
         return 1
     except Exception:
         print("Synthetic backup/restore proof failed", file=sys.stderr)
         return 1
     print("Synthetic backup/restore proof passed: 1 database, 2 exact artifacts, corrupt bundle refused")
+    if observation_line is not None:
+        print(observation_line)
     return 0
+
+
+def _preservation_output(result):
+    from infra.backup.restore_preservation import PreservationReceipt
+    from tests.integration.operations.backup_restore_fixture import COUNTS
+
+    require(type(result) is dict and result.keys() == {"fixture", "preservation"},
+            "preservation_output")
+    receipt = result["preservation"]
+    require(type(receipt) is PreservationReceipt
+            and type(receipt.schema_version) is int and receipt.schema_version == 1
+            and type(receipt.verified_associations) is int and receipt.verified_associations == 2,
+            "preservation_output")
+    expected_counts = tuple(sorted(COUNTS))
+    counts = receipt.counts
+    require(type(counts) is tuple and len(counts) == len(expected_counts)
+            and all(type(pair) is tuple and len(pair) == 2
+                    and type(pair[0]) is str and type(pair[1]) is int and pair == expected
+                    for pair, expected in zip(counts, expected_counts)), "preservation_output")
+    hashes = {
+        "manifest_sha256": receipt.manifest_sha256,
+        "bundle_sha256": receipt.bundle_sha256,
+        "source_observation_sha256": receipt.source_observation_sha256,
+        "destination_observation_sha256": receipt.destination_observation_sha256,
+    }
+    require(all(type(value) is str and len(value) == 64 and manifest.DIGEST.fullmatch(value)
+                for value in hashes.values()), "preservation_output")
+    line = json.dumps({
+        "proof": "synthetic_restore_preservation",
+        "schema_version": 1,
+        "owner_settlement": "verified",
+        "counts": dict(expected_counts),
+        "verified_associations": 2,
+        **hashes,
+    }, sort_keys=True, separators=(",", ":"))
+    require(len(line) + 1 <= MAX_OBSERVATION_OUTPUT, "preservation_output")
+    return line
 
 
 if __name__ == "__main__":
