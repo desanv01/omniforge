@@ -100,6 +100,22 @@ def _node(path, directory=False):
     return info
 
 
+def _canonical_created_root(path):
+    """Canonicalize only the same newly created directory, never adopt an alias.
+
+    Windows temporary parents may use a short path spelling. Check both names
+    against the original native identity before retaining the resolved spelling.
+    This still requires an exclusive stable namespace, not hostile-race immunity.
+    """
+    before = _node(path, True)
+    resolved = path.resolve(strict=True)
+    actual = _node(resolved, True)
+    after = _node(path, True)
+    identity = before.st_dev, before.st_ino
+    _require(identity == (actual.st_dev, actual.st_ino) == (after.st_dev, after.st_ino))
+    return resolved, identity
+
+
 @dataclass(frozen=True, slots=True)
 class Lease:
     session: str
@@ -168,8 +184,7 @@ class StaticFixtureLab:
         try:
             # mkdtemp exclusively creates one fresh directory; no existing path is adopted.
             self.root = Path(tempfile.mkdtemp(prefix='omniforge-static-lab-')).absolute()
-            info = _node(self.root, True)
-            self._root_identity = info.st_dev, info.st_ino
+            self.root, self._root_identity = _canonical_created_root(self.root)
             _require(self._entries() == [])
             self.phase = 'ready'
         except BaseException as error:

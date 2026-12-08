@@ -151,3 +151,35 @@ Any future external analyzer/process profile needs its own admitted exact tool,
 read-only input custody, separate session storage, network/resource enclosure,
 native cancellation/termination/wait/descendant/output ownership and observed
 reset/recovery proof. The in-process static fixture cannot confer that release.
+
+## Hosted Windows preparation correction
+
+PR 183 run 48034816417, Windows job 147368777764 discovered the original 13
+static-lab tests. Eleven errored through the fixed redacted `prepare()` refusal
+at line 178; the two cases without preparation passed. Main reported the Linux
+equivalent passed. The fetched Windows trace supplies no original exception,
+temporary-root spelling or failed inner predicate, so the exact first hosted
+failure is unobserved and no remote-success claim follows from this correction.
+
+Source inspection identified a concrete portability defect: `mkdtemp`'s absolute
+path spelling was retained unchanged, while `_root_current` required it already
+equal strict resolved spelling. Windows temporary parents can use a short-name
+spelling. A newly created directory can therefore fail despite unchanged native
+identity. Preparation now checks the original new directory with the existing
+type/no-reparse/inode admission, resolves its spelling, checks the resolved
+directory and original name again, and requires all three device/inode identities
+to agree before retaining the canonical spelling. Current-root canonicality and
+identity checks remain mandatory afterward. A different directory, original-name
+replacement, reparse root or file root is not adopted. The caller's exclusive
+stable namespace premise and asynchronous acquisition limits remain unchanged.
+No workflow temporary-root override or custody-check relaxation was introduced.
+
+One changed focused local invocation of the same static-lab module passed
+**14 tests in 0.295s, exit 0, zero failures/errors/skips**. The added regression
+uses synthetic short/long path objects with independent native identity
+observations and exercises changed resolved/original identities plus actual
+no-reparse/type refusal. Other tests again used their own benign temporary
+metadata files. It is not a hosted short-name reproduction or hosted Windows
+qualification. No workflow change, remote rerun, new native child, broader suite,
+payload execution or dependency operation occurred. Main owns independent delta
+review and any changed-head CI release; the original hosted failure is preserved.

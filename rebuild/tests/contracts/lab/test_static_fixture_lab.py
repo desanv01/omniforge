@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,28 @@ class StaticFixtureLabTests(unittest.TestCase):
         self.sessions.append(value)
         value.prepare()
         return value
+
+    def test_created_root_spelling_changes_only_with_same_native_identity(self):
+        # Synthetic Windows short/long spelling model; no symlink is blessed.
+        from unittest.mock import Mock
+        original, canonical = Mock(), Mock()
+        original.resolve.return_value = canonical
+        info = SimpleNamespace(st_dev=1, st_ino=37)
+        with patch.object(lab, '_node', side_effect=[info, info, info]) as node:
+            self.assertEqual(lab._canonical_created_root(original), (canonical, (1, 37)))
+            self.assertEqual([call.args for call in node.call_args_list],
+                [(original, True), (canonical, True), (original, True)])
+        changed = SimpleNamespace(st_dev=1, st_ino=38)
+        for observations in ([info, changed, info], [info, info, changed]):
+            with patch.object(lab, '_node', side_effect=observations), self.assertRaises(lab.LabError):
+                lab._canonical_created_root(original)
+        with patch.object(lab, '_node', side_effect=lab.LabError()), self.assertRaises(lab.LabError):
+            lab._canonical_created_root(original)
+        # Actual no-reparse/type boundary remains mandatory before resolution.
+        for mode, attributes in ((0o040700, 0x400), (0o100600, 0)):
+            original.lstat.return_value = SimpleNamespace(st_mode=mode, st_file_attributes=attributes,
+                st_ino=37, st_nlink=1, st_size=0)
+            with self.assertRaises(lab.LabError): lab._canonical_created_root(original)
 
     def test_manifest_fixed_digest_and_rejection_before_resource_creation(self):
         self.assertEqual(len(self.raw), 1024)
