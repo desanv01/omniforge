@@ -1,0 +1,15 @@
+# Ollama fixed loopback transport
+
+8 December 2026. Source and synthetic verification for independent review. The existing `complete_local_chat` accepts this transport through its `post` argument and still requires its separate `observe_profile` port. The change uses the delivered `LocalChatRequest` and `LocalChatResponse` directly.
+
+`make_ollama_loopback_post` opens one IPv4 TCP connection to `127.0.0.1:11434` for `POST /api/chat`. The socket uses a numeric address and a fixed HTTP/1.1 request with an explicit byte length and `Connection: close`. The transport has no proxy, redirect, retry, credential, or tool execution path. It revalidates the incoming envelope before opening a socket and preserves the request body bytes produced by the chat seam.
+
+Before sending any request bytes, the required `admit_service` callback receives the connected client and server endpoints plus the remaining time. It must independently bind that exact connection to the current authorized service and return literal `True`. The production caller must supply that identity evidence and a callback that honors the supplied time. The transport checks the deadline again before sending and cannot interrupt callback code that overruns its time. The profile observer still owns engine, model, and scope admission before the request and before content release.
+
+One monotonic deadline governs connect, send and fragmented reads through native socket timeouts. Responses have bounded header lines, aggregate headers, wire overhead and decoded body bytes. The transport accepts HTTP/1.0 or HTTP/1.1 final responses. For status 200 it accepts a single JSON media type, identity encoding, and content-length, plain chunked, or connection-close framing. Chunk extensions, trailers and conflicting or duplicate framing headers are rejected. Successful body bytes pass strict UTF-8 checks and then the existing chat seam applies the JSON and response schema checks. Non-200 statuses return without exposing diagnostics. Framing and admission failures surface through the existing `provider_unavailable` outcome, while native socket timeouts use `provider_timeout`.
+
+## Focused verification
+
+`python -B -m unittest -v tests.contracts.providers.test_ollama_loopback_transport` passed all six cases on the existing CPython 3.11.15 interpreter. The injected socket and clock exercised the delivered chat entry point, identity gate before send, fixed request bytes, one attempt, redirect refusal, framing and encoding limits, remaining read time and socket cleanup. Delivered `ollama_local.py` matched SHA-256 `08450daff11a4e1ff92a2090a9f0a201571746a36eccbcb1288b9e85cb27ff31`.
+
+An initial opt-in isolated Windows fixture bound the fixed port in a spawned child using `SO_EXCLUSIVEADDRUSE`. The sandbox denied the client `connect` with Windows error 10013, before admission or request transmission. The parent terminated and joined the fixture child in cleanup. The frozen tests use the injected socket. Native HTTP exchange, real service identity admission and model qualification remain unverified. No Ollama process or model ran.
