@@ -36,7 +36,7 @@ from tests.integration.operations import run_core_upgrade as core
 shipped = core.shipped
 SOURCE = Path(__file__).resolve().parents[3]
 PINS = {
-    'tests/integration/operations/run_core_upgrade.py': 'fc1e05581f40d2fcab251971d4d29de769fe73bdc5ce3117eb6d12a9718517bd',
+    'tests/integration/operations/run_core_upgrade.py': 'e780d679df985f261a3c4d464f771712e9cb464b372c923e2ee685c88f829026',
     'tests/integration/operations/publication_space_failure_fixture.py': 'fa13d51c17b9ffcdeb76b80d34093e878aae2f7eab7d606b40628081fbbf6097',
     'services/api/evidence.py': '520a09092dec6c0283b7d24fb665e292733680f35595495d3d8d97ea1da5e6b9',
     'services/api/evidence_access.py': '6615ed64f09a93ad40ac9b7cc8ee839ad8542f1e5ecc1a74d132850a62665bb8',
