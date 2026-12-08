@@ -24,7 +24,7 @@ from services.api.investigator_search_routes import SearchBindings, build_router
 from services.api.contracts import (ArtifactAssociation, ArtifactPage, Capabilities, Capability, Case,
                                    CaseCreate, CasePage, DependencyHealth, ERROR_RESPONSES,
                                    ErrorEnvelope, Health)
-from services.api.db import MIGRATION, digest, engine_for, lock, migration_at
+from services.api.db import MIGRATION, digest, engine_for, lock, migration_at, expected_schema, admit_runtime_engine, admit_runtime_connection
 from services.api.errors import Problem, response
 from services.api.settings import Settings
 from packages.contracts.evidence.capture import parse_capture
@@ -68,9 +68,17 @@ def _investigator_sources(settings, resolver):
     return sources
 
 
-def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None):
+def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
+               runtime_engine=None, expected_migration=MIGRATION):
+    expected_migration = expected_schema(expected_migration)
+    if runtime_engine is not None:
+        admit_runtime_engine(settings, runtime_engine)
+    elif expected_migration != MIGRATION:
+        raise ValueError("Explicit core runtime required for schema opt-in")
     sources = _investigator_sources(settings, investigator_resolver)
-    owns_engine = sources is None
+    if sources is not None and runtime_engine is not None and sources.engine is not runtime_engine:
+        raise ValueError("Explicit core runtime sources refused")
+    owns_engine = sources is None and runtime_engine is None
     @asynccontextmanager
     async def lifespan(app):
         await app.state.imports.activate(import_fixture_manifest)
@@ -84,7 +92,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
 
     app = FastAPI(title="OmniForge API", version="0.2.0", responses=ERROR_RESPONSES,
                   servers=[{"url": "/"}], lifespan=lifespan)
-    app.state.engine = sources.engine if sources is not None else (engine_for(settings) if settings else None)
+    app.state.engine = runtime_engine if runtime_engine is not None else (sources.engine if sources is not None else (engine_for(settings) if settings else None))
     app.state.settings = settings
 
     @app.middleware("http")
@@ -170,9 +178,17 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         if settings:
             try:
                 with engine().connect() as conn:
+                    if runtime_engine is not None:
+                        admitted = admit_runtime_connection(settings, runtime_engine, conn)
                     version = migration_at(conn)
-                database = DependencyHealth(status="ready" if version == MIGRATION else "unavailable", ready=version == MIGRATION)
+                    if runtime_engine is not None:
+                        admit_runtime_connection(settings, runtime_engine, conn, admitted=admitted)
+                database = DependencyHealth(status="ready" if version == expected_migration else "unavailable", ready=version == expected_migration)
             except SQLAlchemyError:
+                database = DependencyHealth(status="unavailable")
+            except ValueError:
+                if runtime_engine is None:
+                    raise
                 database = DependencyHealth(status="unavailable")
             available = all((settings.artifact_root / name).is_dir() and os.access(settings.artifact_root / name, os.R_OK | os.W_OK) for name in ("staging", "blobs"))
             artifacts = DependencyHealth(status="ready" if available else "unavailable", ready=available)
