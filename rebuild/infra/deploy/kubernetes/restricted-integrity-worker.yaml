@@ -1,0 +1,178 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "omniforge-integrity",
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted",
+          "pod-security.kubernetes.io/enforce-version": "v1.35",
+          "pod-security.kubernetes.io/audit": "restricted",
+          "pod-security.kubernetes.io/audit-version": "v1.35",
+          "pod-security.kubernetes.io/warn": "restricted",
+          "pod-security.kubernetes.io/warn-version": "v1.35"
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "default-deny",
+        "namespace": "omniforge-integrity"
+      },
+      "spec": {
+        "podSelector": {},
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ],
+        "ingress": [],
+        "egress": []
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "integrity-worker",
+        "namespace": "omniforge-integrity"
+      },
+      "automountServiceAccountToken": false
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ResourceQuota",
+      "metadata": {
+        "name": "integrity-worker",
+        "namespace": "omniforge-integrity"
+      },
+      "spec": {
+        "hard": {
+          "count/jobs.batch": "1",
+          "count/configmaps": "2",
+          "pods": "1",
+          "requests.cpu": "250m",
+          "limits.cpu": "250m",
+          "requests.memory": "64Mi",
+          "limits.memory": "64Mi",
+          "requests.ephemeral-storage": "16Mi",
+          "limits.ephemeral-storage": "16Mi"
+        }
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "name": "integrity-worker",
+        "namespace": "omniforge-integrity"
+      },
+      "spec": {
+        "suspend": true,
+        "completions": 1,
+        "parallelism": 1,
+        "backoffLimit": 0,
+        "activeDeadlineSeconds": 120,
+        "ttlSecondsAfterFinished": 600,
+        "template": {
+          "spec": {
+            "os": {
+              "name": "linux"
+            },
+            "nodeSelector": {
+              "kubernetes.io/os": "linux",
+              "kubernetes.io/arch": "amd64",
+              "omniforge.node-restriction.kubernetes.io/integrity-worker": "true"
+            },
+            "serviceAccountName": "integrity-worker",
+            "automountServiceAccountToken": false,
+            "enableServiceLinks": false,
+            "restartPolicy": "Never",
+            "terminationGracePeriodSeconds": 1,
+            "hostNetwork": false,
+            "hostPID": false,
+            "hostIPC": false,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "integrity",
+                "image": "localhost/omniforge/integrity-worker@sha256:a390b96d53c4180988aa968761499d1ac87e6f465082fe43326759a8b604293f",
+                "imagePullPolicy": "Never",
+                "workingDir": "/fixture",
+                "command": [
+                  "/usr/local/bin/python",
+                  "-E",
+                  "-s",
+                  "-S",
+                  "-B",
+                  "-c"
+                ],
+                "args": [
+                  "from services.worker.integrity_entry import main\n\nwith open(\"/input/frame\", \"rb\") as frame:\n    raise SystemExit(main(argv=[], stdin=frame))"
+                ],
+                "stdin": false,
+                "tty": false,
+                "securityContext": {
+                  "privileged": false,
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "250m",
+                    "memory": "64Mi",
+                    "ephemeral-storage": "16Mi"
+                  },
+                  "limits": {
+                    "cpu": "250m",
+                    "memory": "64Mi",
+                    "ephemeral-storage": "16Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "input",
+                    "mountPath": "/input",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "input",
+                "configMap": {
+                  "name": "integrity-frame",
+                  "optional": false,
+                  "defaultMode": 292,
+                  "items": [
+                    {
+                      "key": "frame",
+                      "path": "frame"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
