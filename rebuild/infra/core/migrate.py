@@ -36,9 +36,38 @@ def current_revision():
         engine.dispose()
 
 
-def upgrade(target=DEFAULT, *, read_current=None, apply=None):
+def upgrade(target=DEFAULT, *, read_current=None, apply=None, settings=None, engine=None):
     if type(target) is not str or target not in TARGETS:
         raise ValueError("Unsupported staged migration target")
+    if settings is not None or engine is not None:
+        if settings is None or engine is None or read_current is not None or apply is not None:
+            raise ValueError("Paired explicit migration runtime required")
+        from services.api.db import admit_runtime_engine, admit_runtime_connection
+        from sqlalchemy import inspect, text
+        from alembic import command
+        from alembic.config import Config
+        admit_runtime_engine(settings, engine)
+        # Own this checkout/transaction, borrow the engine. env.py must neither
+        # close this supplied connection nor construct/dispose another engine.
+        with engine.begin() as connection:
+            admitted = admit_runtime_connection(settings, engine, connection)
+            present = inspect(connection).has_table('alembic_version')
+            admit_runtime_connection(settings, engine, connection, admitted=admitted)
+            versions = connection.execute(text('SELECT version_num FROM alembic_version')).scalars().all() if present else []
+            admit_runtime_connection(settings, engine, connection, admitted=admitted)
+            if len(versions) > 1:
+                raise RuntimeError("Ambiguous migration state")
+            current = versions[0] if versions else None
+            if current is not None and (type(current) is not str or current not in HISTORY
+                    or HISTORY.index(current) > HISTORY.index(target)):
+                raise RuntimeError("Database is ahead of staged target or unknown")
+            config = Config()
+            config.set_main_option('script_location', str(Path(__file__).resolve().parents[2] / 'migrations'))
+            config.attributes.update(connection=connection, runtime_engine=engine,
+                                     runtime_settings=settings, runtime_admitted=admitted)
+            command.upgrade(config, target)
+            admit_runtime_connection(settings, engine, connection, admitted=admitted)
+        return target
     # Validate before configuration/connection/migration I/O. A future unrecognized
     # revision is not silently downgraded or called a successful no-op.
     current = (read_current or current_revision)()
