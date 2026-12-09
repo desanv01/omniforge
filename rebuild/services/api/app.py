@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from threading import Lock
@@ -69,7 +70,7 @@ def _investigator_sources(settings, resolver):
 
 
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
-               runtime_engine=None, expected_migration=MIGRATION):
+               runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None):
     expected_migration = expected_schema(expected_migration)
     if runtime_engine is not None:
         admit_runtime_engine(settings, runtime_engine)
@@ -79,6 +80,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     if sources is not None and runtime_engine is not None and sources.engine is not runtime_engine:
         raise ValueError("Explicit core runtime sources refused")
     owns_engine = sources is None and runtime_engine is None
+    if source_preview_catalog_root is not None and type(settings) is not Settings:
+        raise ValueError("Source preview requires explicit core settings")
     @asynccontextmanager
     async def lifespan(app):
         original = cleanup = None
@@ -121,6 +124,19 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                   servers=[{"url": "/"}], lifespan=lifespan)
     app.state.engine = runtime_engine if runtime_engine is not None else (sources.engine if sources is not None else (engine_for(settings) if settings else None))
     app.state.settings = settings
+    preview_bindings = None
+    if source_preview_catalog_root is not None:
+        from services.api.source.preview_composition import compose_preview_bindings as make_preview_bindings
+        try:
+            preview_bindings = make_preview_bindings(enabled=True, engine=app.state.engine,
+                evidence_root=settings.artifact_root, catalog_root=source_preview_catalog_root)
+        except BaseException:
+            if owns_engine and app.state.engine is not None:
+                try:
+                    app.state.engine.dispose()  # Still-lazy owned engine; no app work started.
+                except BaseException:
+                    pass  # Preserve the original construction refusal/control.
+            raise
 
     @app.middleware("http")
     async def request_identity(request, call_next):
@@ -135,7 +151,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         except Exception:
             result = response(request_id, 500, "internal_error", "internal", "Request failed")
         result.headers["X-Request-ID"] = request_id
-        if result.headers.get("Cache-Control") != "private, no-store":
+        if preview_bindings is not None and re.fullmatch(
+                r"/api/v1/cases/[^/]+/artifacts/[^/]+/source/preview/?", request.scope.get("path", "")):
+            result.headers["Cache-Control"] = "private, no-store"
+        elif result.headers.get("Cache-Control") != "private, no-store":
             result.headers["Cache-Control"] = "no-store"
         result.headers["X-Content-Type-Options"] = "nosniff"
         return result
@@ -180,6 +199,16 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
 
     def principal(context=Depends(event_principal)):
         return context.principal_id
+
+    if preview_bindings is not None:
+        from services.api.source.preview_boundary import PreviewResponse, preview_request
+        @app.post("/api/v1/cases/{case_id}/artifacts/{association_id}/source/preview",
+                  response_model=PreviewResponse, operation_id="preview_source_remediation")
+        async def source_preview(request: Request, case_id: UUID, association_id: UUID,
+                                 context=Depends(event_principal)):
+            # No Body/JSON dependency: authenticate before bounded proposal reads.
+            return await preview_request(request, principal=context, case_id=case_id,
+                                         association_id=association_id, bindings=preview_bindings)
 
     def require_grant(conn, principal_id, case_id, write=False):
         allowed = conn.execute(text("SELECT can_write FROM case_grants WHERE principal_id=:p AND case_id=:c"), {"p": principal_id, "c": case_id}).scalar_one_or_none()
