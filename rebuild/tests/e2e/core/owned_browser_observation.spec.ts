@@ -1,8 +1,23 @@
 import { expect, test } from '../../../apps/web/node_modules/@playwright/test';
-import { captureOwnedBrowserObservation } from '../../../apps/web/src/owned-browser-observation';
+import { observeFixedBrowserFixture } from '../../../apps/web/src/owned-browser-observation';
 
-test('captures repeatable local evidence and releases each Chromium session', async () => {
-  const first = await captureOwnedBrowserObservation();
+test('captures repeatable local evidence and releases each Chromium session', async ({
+  playwright, launchOptions, headless, channel,
+}) => {
+  async function captureInTestBrowser() {
+    const browser = await playwright.chromium.launch({ ...launchOptions, headless, channel });
+    let observation: Awaited<ReturnType<typeof observeFixedBrowserFixture>>;
+    try {
+      observation = await observeFixedBrowserFixture(browser);
+      expect(browser.contexts()).toHaveLength(0);
+    } finally {
+      await browser.close();
+    }
+    expect(browser.isConnected()).toBe(false);
+    return observation;
+  }
+
+  const first = await captureInTestBrowser();
   expect(first.browserVersion).toMatch(/^\d{1,5}(?:\.\d{1,5}){1,3}$/);
   expect(first).toEqual({
     schemaVersion: 1,
@@ -13,7 +28,6 @@ test('captures repeatable local evidence and releases each Chromium session', as
     browserVersion: first.browserVersion,
     documentLocation: 'about:blank',
     unexpectedActivity: false,
-    resourcesClosed: true,
   });
-  expect(await captureOwnedBrowserObservation()).toEqual(first);
+  expect(await captureInTestBrowser()).toEqual(first);
 });
