@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ArtifactAssociation } from '../../../packages/contracts/generated/types.gen';
 import { RequestFailure, workspaceApi } from './api';
+import { SourceProposalComparison } from './source-proposal-comparison';
 
 type Api = ReturnType<typeof workspaceApi>;
 const LIMIT = 65536, LINES = 2000;
@@ -120,6 +121,7 @@ export function SourceRevisionEditor({ api, artifact, caseId, caseRevision, disa
       <label htmlFor="source-relative-path">Relative source path for later snapshot validation</label><input id="source-relative-path" value={path} disabled={busy} maxLength={240} aria-invalid={!portablePath(path)} onChange={event => setPath(event.target.value)} />
       <div className="source-actions"><button disabled={busy || !changed || !!draftError} aria-expanded={comparison} onClick={() => setComparison(value => !value)}>Review line comparison</button><button disabled={busy || !changed} onClick={() => { setDraft(visible.normalized); setComparison(false); }}>Reset draft</button><button disabled={busy || !changed || !!draftError || !portablePath(path)} aria-busy={status?.phase === 'exporting'} onClick={event => void exportProposal(event.currentTarget)}>Export draft proposal (JSON)</button></div>
       {comparison && !draftError ? <div className="source-comparison"><h3>Line comparison</h3><p className="helper">Position-based comparison. Insertions shift later rows. Removed and added lines below are draft differences, not an applied patch.</p><ol>{differences.map(index => <li key={index}><strong>Line {index + 1}</strong><pre><span>Removed: </span><del>{index < before.length ? before[index] || '(empty line)' : '(no line)'}</del>{'\n'}<span>Added: </span><ins>{index < after.length ? after[index] || '(empty line)' : '(no line)'}</ins></pre></li>)}</ol></div> : null}
+      <SourceProposalComparison basis={{ scope, caseId, caseRevision, associationId: artifact.id, associationRevision: artifact.revision, artifactId: artifact.artifact_id, sourceId: artifact.source_id, sha256: artifact.sha256, bytes: artifact.bytes, originalText: visible.text }} disabled={busy} />
       <p className="notice">Export produces a draft proposal containing replacement bytes. A trusted caller must bind its path to a verified source snapshot and run the shipped remediation preview gate. This browser does not validate a source snapshot or overwrite original artifacts.</p>
     </> : null}
   </section>;
