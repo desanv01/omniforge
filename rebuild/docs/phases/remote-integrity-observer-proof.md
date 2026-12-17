@@ -1,0 +1,19 @@
+# Trusted fixed integrity observer adapter
+
+10 December 2026. Source preparation and one focused synthetic verification completed; independent review pending. Only the new scheduler observer module, focused test and this proof are owned. No socket, process, connection, credential, job, provider, endpoint, database, Git or deployment operation occurred.
+
+The adapter implements both existing enrollment observation ports using one explicit server-owned `CurrentTrustedPeerRecord.read()` port. One exact record version is independently pinned at construction. Each current call obtains and admits a new atomic record, correlating principal UUID/generation, fixed profile, complete worker/workflow/instance/epoch identity, connection UUID, exact lease digest and authentication-record digest. Record revision or any pinned identity change refuses; inactive records refuse. Replacement requires independent requalification and a new adapter, not automatic rebinding. This adapter has no enrollment/reset/record-writing endpoint.
+
+Record observation timestamps may shorten or refresh within the shipped one-second maximum. Existing enrollment performs actual monotonic clock and lease-expiry checks, two authority/peer observations, original enrollment-expiry retention and final release freshness/CAS checks. The adapter does not claim its own clock or renew the original enrollment. A returned observation is detached through freshly constructed exact existing public DTOs; metadata strings and counts are bounded. Ordinary malformed source and dependency errors become one fixed context-free refusal outside handlers. Control interruptions propagate; there are no owned physical resources to settle.
+
+The explicit open product join is a bounded atomic read from the genuine authenticated connection registry joined to current principal/worker/lease authority. No shipped durable product authority record is invented here. The source must report revocation/replacement with authoritative revision changes, bind authentication evidence to the actual current connection, and reconcile the local monotonic timestamp domain with enrollment. PrincipalContext must come from authenticated server application code; validating its token digest shape does not authenticate a session. The adapter neither verifies credentials nor provides data access isolation against an in-process trusted owner. Static fabricated records are test doubles, not authentication proof. Current records must not resurrect retired versions; this is a trusted source obligation, with no durable tombstone implementation here. Independent reads are not a transaction across stores and cannot prevent revocation after return. Live TLS/OS peer observation, durable retirement and transport mounting remain separate integration work.
+
+Equivalent focused command with the existing interpreter and repository import path:
+
+```text
+PYTHONPATH=. python -B -m unittest discover -s tests/contracts/scheduler -p test_remote_integrity_observer.py -v
+```
+
+Observed **6 tests PASS,0.135s,exit0**, one run. Actual shipped enrollment is exercised against invented atomic-record test doubles: successful authority/peer correlation and projection; detached returned nested Binding mutation; inactive/revision/principal/generation/authentication/malformed-peer replacement; foreign connection, mixed port inputs and foreign worker digest; shortened observation expiry and exact-boundary refusal; replacement between authority and peer reads; malformed/uninitialized source and fixed exception context/cause. Existing worker fixture supplies identity/lease metadata only, with executions zero. No physical resource was created; no teardown or live authentication claim is made.
+
+Main owns independent review, integration, required CI and any later live authority or transport execution. Prepared source is not product enrollment acceptance.
