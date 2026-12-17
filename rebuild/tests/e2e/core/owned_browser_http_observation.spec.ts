@@ -6,7 +6,16 @@ test('observes one in-memory HTTP exchange and closes the owned Chromium session
 }) => {
   const browser = await playwright.chromium.launch({ ...launchOptions, headless, channel });
   let observation: Awaited<ReturnType<typeof observeFixedBrowserHttpFixture>>;
+  let expectedVersion: string;
   try {
+    const session = await browser.newBrowserCDPSession();
+    try {
+      const { product } = await session.send('Browser.getVersion');
+      expect(product).toMatch(/^(?:HeadlessChrome|Chrome)\/[1-9]\d{0,4}(?:\.\d{1,5}){3}$/);
+      expectedVersion = product.split('/')[1];
+    } finally {
+      await session.detach();
+    }
     observation = await observeFixedBrowserHttpFixture(browser);
     expect(browser.contexts()).toHaveLength(0);
   } finally {
@@ -19,7 +28,7 @@ test('observes one in-memory HTTP exchange and closes the owned Chromium session
     originalFixtureSha256: '8af1e8a3f62e9e0713c74185e843450750a9f5ebeb8ac8fe612258af0d08ec3e',
     fixtureSha256: '9fe697567515dbfdacb03fe8386f3da7621dd353b6dee7eeefe108f48aec0648',
     browser: 'chromium',
-    browserVersion: '156.0.8078.4',
+    browserVersion: expectedVersion,
     documentLocation: 'about:blank',
     exchange: {
       requestOrder: 1,

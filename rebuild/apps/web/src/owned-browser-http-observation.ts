@@ -3,7 +3,7 @@ import { chromium, type Browser, type Page, type Request } from '@playwright/tes
 const origin = 'https://owned-browser-observation.invalid';
 const path = '/fixture/receipt';
 const url = origin + path;
-const browserVersion = '156.0.8078.4';
+const standaloneBrowserVersion = '156.0.8078.4';
 const body = 'synthetic browser receipt\n';
 const timeoutMs = 5_000;
 
@@ -35,6 +35,9 @@ export async function captureOwnedBrowserHttpObservation() {
   const browser = await chromium.launch({ headless: true, chromiumSandbox: true, timeout: timeoutMs });
   let observation: Awaited<ReturnType<typeof observeFixedBrowserHttpFixture>>;
   try {
+    if (browser.version() !== standaloneBrowserVersion) {
+      throw new Error('The fixed Chromium version is required');
+    }
     observation = await observeFixedBrowserHttpFixture(browser);
   } finally {
     await browser.close();
@@ -53,8 +56,9 @@ export async function observeFixedBrowserHttpFixture(browser: Browser) {
   if (await sha256(originalFixture) !== originalFixtureSha256) {
     throw new Error('The base browser fixture changed');
   }
-  if (browser.version() !== browserVersion) {
-    throw new Error('The fixed Chromium version is required');
+  const browserVersion = browser.version();
+  if (!/^[1-9]\d{0,4}(?:\.\d{1,5}){3}$/.test(browserVersion)) {
+    throw new Error('Invalid Chromium version');
   }
   const context = await browser.newContext({
     acceptDownloads: false,
