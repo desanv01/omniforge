@@ -264,6 +264,11 @@ jobs:
         env:
           OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
         run: uv run --locked --no-sync python -B -m tests.integration.core.group1_cases
+      - name: Verify consent, durable expense tracking and investigation recovery with PostgreSQL
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.core.group2_investigation
       - name: Verify bounded legacy case archive batch replay with PostgreSQL
         timeout-minutes: 3
         env:

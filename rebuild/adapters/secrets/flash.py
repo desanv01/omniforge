@@ -71,7 +71,8 @@ class FlashKeys:
             self._ports = profile.WindowsPorts()
         self._ports.private(self._root, protected=True)
         ids = self._file(self._root, "personal.json")
-        _require(type(ids) is dict and set(ids) == {"history", "core", "principal_id"})
+        _require(type(ids) is dict and ids.pop("edition", None) == "personal-ai-v1"
+                 and set(ids) == {"history", "core", "principal_id"})
         for value in ids.values():
             identifier = UUID(value)
             _require(identifier.version == 4 and str(identifier) == value)

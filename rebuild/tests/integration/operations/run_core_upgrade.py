@@ -27,7 +27,7 @@ from tests.integration.operations import run_backup_restore as shipped
 
 SOURCE = Path(__file__).resolve().parents[3]
 PINS = {
-    'infra/core/migrate.py': '8bfd62fd0c5a05ea457f3b86c993f3dfd10bbeea0dc71793acedcddc8ee619a5',
+    'infra/core/migrate.py': 'feb597f09ab7729c3314ab5930a66c8054dec67602993d19d14cfb21acf13093',
     'migrations/env.py': '654af10871d87893b0d646df5ce7c89bb658a1494e89a27ce70eb4bd76a83bf8',
     'migrations/versions/0001_core.py': '9761dd45ef0a5a1618e3e44eb4f49936219a391eb514283467afc64fc3dd792c',
     'migrations/versions/0002_capture.py': 'a6e0817dd72b23636db53e719775c6dbde444bb7ea112f94cf9021f965e56ec1',
@@ -40,7 +40,8 @@ PINS = {
     'migrations/versions/0009_provider_diagnostics.py': '4c9804bc97a39f182596a11dcedac2dafd58a20754a13214fc60e0b51e5562bd',
     'migrations/versions/0010_owner_oidc_binding.py': 'cde652f7dca7ade4b19d89765095bb42e4e4fb69281c036f9874ed37a7930ea1',
     'migrations/versions/0011_case_notes.py': '2532928a976a27c6e43b4313ea54048f6409389ee3a1af3ec6611e5ed7bae83f',
-    'services/api/db.py': '6e56e476930c876770757b118407fd08ead3ce1433b5c18d1a2e71375ada930a',
+    'migrations/versions/0012_ai_journal.py': 'bd602658339656a0e79ec53dbaf21dadeaa86d510befc50d298c913adc42baec',
+    'services/api/db.py': 'ad8f2cde0b9441af61d418f3b90c7d62e520f7cf1be4d2e52395eac9f973cf94',
     'services/api/settings.py': '5747a5e558671fe699a3daec3bea8718d8991c27ffb34456fec97010f0883a78',
     'tests/integration/operations/backup_restore_fixture.py': '1a16b41351722487594af5c292a570041810c188d782b2611edf8c6b57a46380',
     'tests/integration/operations/core_upgrade_fixture.py': '280ae0957369da78af090753686b7cce57060be84a1db1fe9fca830c72d2f200',

@@ -22,7 +22,8 @@ DATABASE = "omniforge_rebuild"
 HOST = "of-core-db"
 MIGRATION = "0009_provider_diagnostics"
 OWNER_BINDING = "0010_owner_oidc_binding"
-SOURCE_HEAD = "0011_case_notes"  # Source graph only. Runtime stays authority9.
+GROUP1 = "0011_case_notes"
+SOURCE_HEAD = "0012_ai_journal"  # Source graph only. Runtime stays authority9.
 OWNER_PASSWORD = "ephemeral-worker-owner-ci-only"  # PUBLIC synthetic CI data.
 RECEIVER_PASSWORD = "ephemeral-worker-receiver-ci-only"
 APPLICATION = "omniforge-worker-authority-ci-v1"
@@ -43,7 +44,7 @@ def require(value):
 def require_migration_graph(script):
     """Accept only the reviewed linear suffix while installing exactly 0009."""
     heads = script.get_heads()
-    chain = (MIGRATION, OWNER_BINDING, SOURCE_HEAD)
+    chain = (MIGRATION, OWNER_BINDING, GROUP1, SOURCE_HEAD)
     require(len(heads) == 1 and heads[0] in chain)
     for index, revision in enumerate(chain[:chain.index(heads[0])+1]):
         node = script.get_revision(revision)

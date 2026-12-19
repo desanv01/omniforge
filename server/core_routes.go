@@ -59,7 +59,7 @@ func (s *Server) coreRoutes() http.Handler {
 		register("GET /api/v1/ai/status")
 		register("POST /api/v1/ai/previews")
 		register("POST /api/v1/ai/previews/{id}/approve")
-		register("GET /api/v1/ai/threads", "case_id", "archived")
+		register("GET /api/v1/ai/threads", "case_id")
 		register("GET /api/v1/ai/threads/{id}")
 		register("POST /api/v1/ai/threads/{id}/edit")
 		register("GET /api/v1/ai/operations/{id}")
@@ -69,6 +69,9 @@ func (s *Server) coreRoutes() http.Handler {
 			register("POST /api/v1/ai/operations/{id}/" + action)
 		}
 		register("GET /api/v1/cases/{id}/investigation-package", "expected_revision")
+		register("GET /api/v1/ai/sets", "case_id")
+		register("POST /api/v1/ai/sets")
+		register("POST /api/v1/ai/sets/{id}/remove")
 		register("GET /api/v1/ai/memory", "case_id")
 		register("POST /api/v1/ai/memory")
 		register("POST /api/v1/ai/memory/{id}/remove")

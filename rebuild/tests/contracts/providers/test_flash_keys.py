@@ -64,6 +64,7 @@ class TestFlashKeys(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         ids = {name: str(uuid4()) for name in ("core", "principal_id", "history")}
+        ids["edition"] = "personal-ai-v1"
         (self.root / "personal.json").write_text(json.dumps(ids), encoding="ascii")
         self.ports, self.store = Ports(), Store()
         self.keys = self.reopen()

@@ -104,7 +104,7 @@ def _add(conn, root, context, case_id, body, key, idem, save_idem):
     return result
 
 
-async def _package(request, expected=None):
+async def _package(request, expected=None, *, allow_history=False):
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise Problem(415, "json_required", "validation", "Choose a portable case JSON package")
     data = bytearray()
@@ -116,31 +116,42 @@ async def _package(request, expected=None):
     if expected is not None and not compare_digest(fingerprint, expected):
         raise Problem(409, "package_changed", "conflict", "Package changed after review")
     try:
-        package = await run_in_threadpool(archive.decode, data)
+        package = await run_in_threadpool(archive.decode, data, allow_history=allow_history)
     except (ValueError, TypeError, OverflowError, RecursionError, KeyError):
         raise Problem(422, "invalid_package", "validation", "Package is incomplete, changed or unsupported") from None
     return package, fingerprint
 
 
-def _download(engine, root, context, case_id, expected_revision, *, report=False):
+def _download(engine, root, context, case_id, expected_revision, *, report=False, ai_journal=None):
     with engine.begin() as conn:
+        if ai_journal is not None:
+            destination.journal_access(conn, context, ai_journal)
         case = destination.current_case(conn, context, case_id)
         if expected_revision is not None and expected_revision != case.revision:
             raise Problem(409, "stale_revision", "conflict", "Case revision is stale")
         try:
-            package = destination.read_package(conn, root, case)
+            package = destination.read_package(conn, root, case, ai_journal=ai_journal)
             data = package.report() if report else package.encode()
         except (ValueError, OSError):
             raise Problem(409, "case_not_portable", "conflict",
                           "Resolve pending evidence, citations, metadata or package limits before export") from None
+        if ai_journal is not None:
+            destination.journal_access(conn, context, ai_journal)
     suffix, media = ("report.md", "text/markdown") if report else ("case.json", "application/json")
+    if ai_journal is not None:
+        suffix = "investigation.json"
     return Response(data, media_type=media, headers={
         "Content-Disposition": f'attachment; filename="{case_id}.{suffix}"',
         "X-OmniForge-Package-SHA256": sha256(data).hexdigest(),
+        **({"Cache-Control": "private, no-store"} if ai_journal is not None else {}),
     })
 
 
-def mount(app, engine, root, principal, idem, save_idem):
+def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None):
+    def no_journal():
+        return None
+
+    history = Depends(no_journal if ai_journal is None else ai_journal)
     key_header = Header(alias="Idempotency-Key", min_length=1, max_length=128)
     package_schema = {"requestBody": {"required": True, "content": {
         "application/json": {"schema": {"type": "object", "description": "Exact downloaded case package"}}}}}
@@ -162,6 +173,16 @@ def mount(app, engine, root, principal, idem, save_idem):
     def package(case_id: UUID, context=Depends(principal), expected_revision: int | None = Query(None, ge=1)):
         return _download(engine(), root, context, case_id, expected_revision)
 
+    if ai_journal is not None:
+        @app.get("/api/v1/cases/{case_id}/investigation-package", response_class=Response,
+                 operation_id="download_investigation_package",
+                 responses={200: {"content": {"application/json": {}}}})
+        def investigation_package(case_id: UUID, expected_revision: int = Query(ge=1),
+                                  context=Depends(principal), journal=history):
+            if journal is None:
+                raise Problem(403, "investigation_denied", "forbidden", "Current investigation access required")
+            return _download(engine(), root, context, case_id, expected_revision, ai_journal=journal)
+
     @app.get("/api/v1/cases/{case_id}/report.md", response_class=Response,
              operation_id="download_case_report", responses={200: {"content": {"text/markdown": {}}}})
     def report(case_id: UUID, context=Depends(principal), expected_revision: int | None = Query(None, ge=1)):
@@ -169,14 +190,17 @@ def mount(app, engine, root, principal, idem, save_idem):
 
     @app.post("/api/v1/cases/restore/preview", response_model=archive.Preview,
               operation_id="review_case_restore", openapi_extra=package_schema)
-    async def review(request: Request, context=Depends(principal)):
-        content, fingerprint = await _package(request)
-        return await run_in_threadpool(destination.review, engine(), root, context, content, fingerprint)
+    async def review(request: Request, context=Depends(principal), journal=history):
+        content, fingerprint = await _package(request, allow_history=ai_journal is not None and journal is not None)
+        return await run_in_threadpool(destination.review, engine(), root, context, content, fingerprint,
+                                       ai_journal=journal)
 
     @app.post("/api/v1/cases/restore", status_code=201, response_model=Case,
               operation_id="restore_case_package", openapi_extra=package_schema)
     async def restore(request: Request, context=Depends(principal), key: str = key_header,
-                      expected: str = Header(alias="X-OmniForge-Package-SHA256", pattern=archive.HASH)):
-        content, fingerprint = await _package(request, expected)
+                      expected: str = Header(alias="X-OmniForge-Package-SHA256", pattern=archive.HASH),
+                      journal=history):
+        content, fingerprint = await _package(request, expected,
+                                              allow_history=ai_journal is not None and journal is not None)
         return await run_in_threadpool(destination.restore, engine(), root, context, content, fingerprint,
-                                       key, idem, save_idem)
+                                       key, idem, save_idem, ai_journal=journal)
