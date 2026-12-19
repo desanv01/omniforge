@@ -135,8 +135,15 @@ test("disclosure, exact second occurrence, saved review and independent role app
   await page.keyboard.press("Escape");
   await page.getByText("Owner review", { exact: true }).click();
   await page.getByRole("textbox", { name: "Owner review" }).fill("No completion record.");
+  const saveReview = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/review"),
+  );
   await button(page, "Save review").click();
-  await expect(page.getByText("No completion record.", { exact: true })).toBeVisible();
+  expect((await saveReview).status()).toBe(200);
+  // A textarea already contains the draft. Wait for persisted review markup
+  // before reloading, then verify that the reopened thread includes it.
+  const savedReview = page.locator("article section").getByText("No completion record.", { exact: true });
+  await expect(savedReview).toBeVisible();
   await page.reload();
   await button(page, "Investigate").click();
   await page
@@ -144,6 +151,7 @@ test("disclosure, exact second occurrence, saved review and independent role app
     .first()
     .click();
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
+  await expect(savedReview).toBeVisible();
   for (const [index, action] of ["Prepare verification", "Prepare AI report"].entries()) {
     await button(page, action).click();
     await preview.click();
@@ -175,9 +183,13 @@ test("disclosure, exact second occurrence, saved review and independent role app
   const firstTurn = turns.first();
   await firstTurn.getByText("Mark as superseded", { exact: true }).click();
   await firstTurn.getByRole("combobox", { name: "Later assessment" }).selectOption({ index: 1 });
+  const saveAnnotation = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/review"),
+  );
   await firstTurn.getByRole("button", { name: "Save owner annotation" }).click();
+  expect((await saveAnnotation).status()).toBe(200);
   await expect(
-    firstTurn.getByText(/No completion record\.\s+The owner considers this assessment superseded/),
+    firstTurn.locator("section").getByText(/No completion record\.\s+The owner considers this assessment superseded/),
   ).toBeVisible();
   await expect(turns).toHaveCount(3);
   expect(new Set(approvals).size).toBe(3);
