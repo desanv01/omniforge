@@ -178,6 +178,17 @@ class OllamaLoopbackTransportTests(unittest.TestCase):
                     self.post(replace(self.request, response_limit=2))
                 self.assertTrue(fake.closed)
 
+    def test_same_clock_tick_never_inflates_the_timeout(self):
+        tick = 2.006
+        self.assertGreater((tick + 2.0) - tick, 2.0)
+        fake = FixedSocket(RESPONSE)
+        with (patch.object(transport.socket, "socket", return_value=fake),
+              patch.object(transport.time, "monotonic", return_value=tick)):
+            self.post(self.request)
+        self.assertTrue(fake.timeouts)
+        self.assertEqual(set(fake.timeouts), {2.0})
+        self.assertTrue(fake.closed)
+
     def test_deadline_recomputed_during_fragmented_reads_without_retry(self):
         fake = FixedSocket(RESPONSE)
         with (patch.object(transport.socket, "socket", return_value=fake) as create,
