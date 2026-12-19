@@ -254,6 +254,10 @@ func (c Config) Provider() string {
 // limiter lives on the single provider instance — so planner + all workers +
 // main agent (which share this provider) are bounded by one shared rate limit.
 func (c Config) NewProvider() (llm.Provider, error) {
+	// The personal edition requires a one-use disclosure approval in the core.
+	if os.Getenv("OMNIFORGE_INVESTIGATIONS") == "1" {
+		return nil, fmt.Errorf("use the personal investigation workspace")
+	}
 	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey)
 	if err != nil {
 		return nil, err
