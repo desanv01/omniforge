@@ -172,7 +172,9 @@ test("group1 draft stays with the original after a failed reread", async ({page}
   const open = (n:number)=>page.getByRole("button",{name:new RegExp("Open match "+n+"$")}).click();
   await open(2);
   const draft="Only for the original second occurrence";
-  const input=page.getByLabel("Note text",{exact:true});
+  // A restored textarea has text content inside the wrapping label. Its
+  // accessible name stays constant even when that DOM text changes.
+  const input=page.getByRole("textbox",{name:"Note text",exact:true});
   await input.fill(draft);
   const ranges=/\/api\/v1\/artifacts\/[^/]+\/ranges\?/;
   await page.route(ranges,r=>r.fulfill({status:503,json:{code:"unavailable"}}),{times:1});
