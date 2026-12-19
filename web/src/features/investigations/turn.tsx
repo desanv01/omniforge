@@ -16,7 +16,9 @@ import {
   money,
   type Operation,
   type Role,
+  recoverable,
 } from "./api";
+import { Supersession } from "./history";
 
 type Actions = {
   op: Operation;
@@ -28,6 +30,8 @@ type Actions = {
   next: (role: Role, branch?: boolean, claim?: string) => void;
   reuse: () => void;
   retry: () => void;
+  turns: Operation[];
+  supersede: (later: Operation, text: string) => void;
   events: (complete: (items: Events) => void) => void;
 };
 
@@ -48,7 +52,20 @@ export function Usage({ op }: { op: Operation }) {
   );
 }
 
-export function Turn({ op, busy, locked, inspect, control, next, reuse, retry, exportReport, events }: Actions) {
+export function Turn({
+  op,
+  busy,
+  locked,
+  inspect,
+  control,
+  next,
+  reuse,
+  retry,
+  exportReport,
+  events,
+  turns,
+  supersede,
+}: Actions) {
   const t = useTranslations("flashInvestigation");
   const [decision, setDecision] = useState<Decision>("comment");
   const [note, setNote] = useState("");
@@ -83,7 +100,7 @@ export function Turn({ op, busy, locked, inspect, control, next, reuse, retry, e
           </span>
         )}
         <span className="rounded bg-muted px-2 py-1 font-medium" role="status">
-          {t(op.settling ? "settling" : op.status)}
+          {t(op.settling ? "settling" : op.status === "expired" ? "expiredRun" : op.status)}
         </span>
         <span className="text-muted-foreground">{date(op.created_at)}</span>
       </div>
@@ -198,6 +215,7 @@ export function Turn({ op, busy, locked, inspect, control, next, reuse, retry, e
               </form>
             </details>
           )}
+          {op.case_id && !locked && <Supersession op={op} items={turns} busy={busy} save={supersede} />}
           {!locked && op.role !== "diagnostic" && (
             <div className="flex flex-wrap gap-2">
               {op.role === "investigator" && (
@@ -240,10 +258,13 @@ export function Turn({ op, busy, locked, inspect, control, next, reuse, retry, e
           </Button>
         </>
       )}
-      {!locked && !result && !active(op) && op.status !== "uncertain" && (
-        <Button variant="outline" disabled={busy} onClick={retry}>
-          {t("retry")}
-        </Button>
+      {!locked && recoverable(op) && (
+        <div className="space-y-2">
+          <p className="text-muted-foreground text-xs">{t("resumeHint")}</p>
+          <Button variant="outline" disabled={busy} onClick={retry}>
+            {t("restoreDraft")}
+          </Button>
+        </div>
       )}
       <Usage op={op} />
       <details>

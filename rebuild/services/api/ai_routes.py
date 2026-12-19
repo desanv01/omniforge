@@ -16,9 +16,13 @@ class Confirm(wire.Strict):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-class Review(wire.Strict):
+class ExistingReview(wire.Strict):
     decision: Literal["agree","disagree","comment"]
     text: str = Field(max_length=2000)
+
+
+class Review(ExistingReview):
+    prior: ExistingReview | None = None
 
 
 class Resolve(wire.Strict):
@@ -74,6 +78,24 @@ def parse(model, raw):
         raise Problem(422,"invalid_request","validation","Review the submitted fields") from None
 
 
+def _contract(model):
+    """Document the strict body without letting FastAPI read it before auth."""
+    schema = model.model_json_schema()
+    definitions = schema.pop("$defs", {})
+
+    def inline(value):
+        if isinstance(value, dict):
+            if "$ref" in value:
+                return inline(definitions[value["$ref"].removeprefix("#/$defs/")])
+            return {key: inline(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [inline(item) for item in value]
+        return value
+
+    return {"requestBody": {"required": True, "content": {
+        "application/json": {"schema": inline(schema)}}}}
+
+
 def mount(app, engine, root, principal, runtime):
     router = APIRouter(prefix="/api/v1/ai")
 
@@ -115,7 +137,7 @@ def mount(app, engine, root, principal, runtime):
                     spent_microusd=used["spent_micros"],reserved_microusd=used["reserved_micros"],
                     daily_limit_microusd=ledger.DAILY_MICROS)
 
-    @router.post("/previews")
+    @router.post("/previews", openapi_extra=_contract(wire.RequestPlan))
     def preview(j=Depends(session), raw=Depends(limited)):
         try:
             return ai_runtime.make_preview(runtime,j,j.principal_context,root,parse(wire.RequestPlan,raw))
@@ -124,7 +146,7 @@ def mount(app, engine, root, principal, runtime):
         except (ValueError,UnicodeError,RecursionError):
             raise Problem(422,"invalid_context","validation","Choose shorter complete UTF-8 passages") from None
 
-    @router.post("/previews/{preview_id}/approve")
+    @router.post("/previews/{preview_id}/approve", openapi_extra=_contract(Confirm))
     def approve(preview_id:UUID,j=Depends(session),raw=Depends(limited),
                 key:str=Header(alias="Idempotency-Key",min_length=1,max_length=128)):
         confirm = parse(Confirm,raw)
@@ -155,25 +177,26 @@ def mount(app, engine, root, principal, runtime):
         return Response(wire.report(op),media_type="text/markdown",
                         headers={"Content-Disposition":f'attachment; filename="investigation-{op_id}.md"'})
 
-    @router.post("/operations/{op_id}/review")
+    @router.post("/operations/{op_id}/review", openapi_extra=_contract(Review))
     def review(op_id:UUID,j=Depends(session),raw=Depends(limited)):
         body = parse(Review,raw)
-        return operation(j.review(op_id,body.decision,wire.portable_text(body.text)[0]))
+        return operation(j.review(op_id, body.decision, wire.portable_text(body.text)[0],
+                                  expected=body.prior.model_dump() if body.prior else None))
 
-    @router.post("/operations/{op_id}/reconcile")
+    @router.post("/operations/{op_id}/reconcile", openapi_extra=_contract(Resolve))
     def reconcile(op_id:UUID,j=Depends(session),raw=Depends(limited)):
         parse(Resolve,raw)
         if wire.strict_json(raw).get("confirm") is not True:
             raise ledger.JournalError("invalid")
         return operation(j.reconcile(op_id))
 
-    @router.post("/operations/{op_id}/promote")
+    @router.post("/operations/{op_id}/promote", openapi_extra=_contract(wire.Strict))
     def promote(op_id:UUID,j=Depends(session),raw=Depends(limited)):
         parse(wire.Strict,raw)
         j.promote(op_id)
         return operation(j.get(op_id))
 
-    @router.post("/operations/{op_id}/{action}")
+    @router.post("/operations/{op_id}/{action}", openapi_extra=_contract(wire.Strict))
     def stop(op_id:UUID,action:Literal["pause","cancel"],j=Depends(session),raw=Depends(limited)):
         parse(wire.Strict,raw)
         op = j.cancel(op_id,pause=action=="pause")
@@ -191,7 +214,7 @@ def mount(app, engine, root, principal, runtime):
         return dict(id=row["id"],title=row["title"],archived=row["archived"],restored=row["restored"],
                     items=[operation(item) for item in row["items"]],promotions=row.get("promotions",[]))
 
-    @router.post("/threads/{thread_id}/edit")
+    @router.post("/threads/{thread_id}/edit", openapi_extra=_contract(Edit))
     def edit(thread_id:UUID,j=Depends(session),raw=Depends(limited)):
         edit = parse(Edit,raw)
         if (edit.title is not None)!=(edit.action=="rename"):
@@ -210,7 +233,7 @@ def mount(app, engine, root, principal, runtime):
                 dict(owner=j.owner,case=case_id)).mappings()
             return {"items":[dict(r) for r in rows]}
 
-    @router.post("/sets")
+    @router.post("/sets", openapi_extra=_contract(EvidenceSet))
     def save_set(j=Depends(session),raw=Depends(limited),key:UUID=Header(alias="Idempotency-Key")):
         data = parse(EvidenceSet,raw)
         if len(set(data.passages))!=len(data.passages) or sum(p.end-p.start for p in data.passages)>12000:
@@ -238,7 +261,7 @@ def mount(app, engine, root, principal, runtime):
                     raise ledger.JournalError("conflict")
         return {"ok":True}
 
-    @router.post("/sets/{item}/remove")
+    @router.post("/sets/{item}/remove", openapi_extra=_contract(wire.Strict))
     def remove_set(item:UUID,j=Depends(session),raw=Depends(limited)):
         parse(wire.Strict,raw)
         with j.engine.begin() as conn:
@@ -258,7 +281,7 @@ def mount(app, engine, root, principal, runtime):
             j.guard(conn)
             return {"items":ai_runtime.memory_rows(conn,j.principal_context,case_id)}
 
-    @router.post("/memory")
+    @router.post("/memory", openapi_extra=_contract(Memory))
     def add_memory(j=Depends(session),raw=Depends(limited),
                    key:UUID=Header(alias="Idempotency-Key")):
         body = parse(Memory,raw)
@@ -285,7 +308,7 @@ def mount(app, engine, root, principal, runtime):
                     raise ledger.JournalError("conflict")
         return {"ok":True}
 
-    @router.post("/memory/{item}/remove")
+    @router.post("/memory/{item}/remove", openapi_extra=_contract(wire.Strict))
     def remove_memory(item:UUID,j=Depends(session),raw=Depends(limited)):
         parse(wire.Strict,raw)
         with j.engine.begin() as conn:

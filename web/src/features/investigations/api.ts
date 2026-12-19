@@ -143,6 +143,12 @@ export type Approval = Awaited<ReturnType<typeof prepare>>;
 export type Control = "pause" | "cancel" | "promote" | "review" | "reconcile";
 export type Edit = "rename" | "archive" | "unarchive" | "delete";
 export const active = (op: Operation) => !!op.settling || ["queued", "leased", "running"].includes(op.status);
+export const recoverable = (op: Operation) =>
+  !op.restored &&
+  !op.result &&
+  !active(op) &&
+  op.role !== "diagnostic" &&
+  ["interrupted", "paused", "expired", "failed", "canceled", "reconciled"].includes(op.status);
 
 const events = z.object({
   items: z.array(z.object({ sequence: count, type: z.string().max(96), created_at: time })).max(128),
@@ -295,13 +301,20 @@ function sameSources(actual: Citation[], expected: Citation[]) {
 }
 
 export async function prepare(api: Client, input: Request, parent?: Operation) {
+  // A resumed side question belongs to a different thread. Read just its
+  // selected parent on preview rather than silently dropping that context.
+  const prior =
+    parent ??
+    (input.branch && input.parent_id
+      ? await api.ai.read(`/operations/${id.parse(input.parent_id)}`, operation)
+      : undefined);
   if (input.parent_id) {
     verify(
-      parent &&
-        parent.id === input.parent_id &&
-        parent.case_id === input.case_id &&
-        parent.status === "completed" &&
-        !parent.restored,
+      prior &&
+        prior.id === input.parent_id &&
+        prior.case_id === input.case_id &&
+        prior.status === "completed" &&
+        !prior.restored,
     );
   }
   const data = await api.ai.read("/previews", preview, json(input));
@@ -312,8 +325,8 @@ export async function prepare(api: Client, input: Request, parent?: Operation) {
     hash === data.sha256 && data.role === input.role && decoded.success && decoded.data.max_tokens === data.max_tokens,
   );
   if (!input.case_id) verify(data.passages.length === 0);
-  if (parent && !input.passages.length) {
-    verify(sameSources(data.passages, parent.passages));
+  if (prior && !input.passages.length) {
+    verify(sameSources(data.passages, prior.passages));
   } else {
     verify(
       data.passages.length === input.passages.length && input.passages.every((p, i) => sameRange(p, data.passages[i])),
@@ -357,4 +370,28 @@ export function original(api: Client, caseId: string, p: Citation) {
   return api.passage(caseId, { id: p.association_id, revision: p.revision, sha256: p.sha256 }, p.start, p.end, {
     digest: p.passage_sha256,
   });
+}
+
+export async function restoreDraft(api: Client, op: Operation, item?: CaseRecord) {
+  verify(recoverable(op) && op.case_id === (item?.id ?? null));
+  const current = await observe(api, op);
+  verify(
+    recoverable(current) &&
+      current.status === op.status &&
+      current.parent_id === op.parent_id &&
+      current.branch === op.branch &&
+      current.question === op.question &&
+      sameSources(current.passages, op.passages),
+  );
+  if (item) {
+    await checkRevision(api, item);
+    for (const p of current.passages) await original(api, item.id, p);
+    await checkRevision(api, item);
+  }
+  api.signal.throwIfAborted();
+  return {
+    question: current.question,
+    passages: current.passages.map(selectionOf),
+    intent: { role: current.role, parent_id: current.parent_id, branch: current.branch },
+  };
 }

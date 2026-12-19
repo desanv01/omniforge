@@ -135,8 +135,15 @@ test("disclosure, exact second occurrence, saved review and independent role app
   await page.keyboard.press("Escape");
   await page.getByText("Owner review", { exact: true }).click();
   await page.getByRole("textbox", { name: "Owner review" }).fill("No completion record.");
+  const saveReview = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/review"),
+  );
   await button(page, "Save review").click();
-  await expect(page.getByText("No completion record.", { exact: true })).toBeVisible();
+  expect((await saveReview).status()).toBe(200);
+  // A textarea already contains the draft. Wait for persisted review markup
+  // before reloading, then verify that the reopened thread includes it.
+  const savedReview = page.locator("article section").getByText("No completion record.", { exact: true });
+  await expect(savedReview).toBeVisible();
   await page.reload();
   await button(page, "Investigate").click();
   await page
@@ -144,14 +151,47 @@ test("disclosure, exact second occurrence, saved review and independent role app
     .first()
     .click();
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
+  await expect(savedReview).toBeVisible();
   for (const [index, action] of ["Prepare verification", "Prepare AI report"].entries()) {
     await button(page, action).click();
     await preview.click();
     await expect(dialog).toContainText(index === 0 ? "Verifier" : "Reporter");
     expect(approvals).toHaveLength(index + 1);
     await button(page, "Send this request").click();
-    await expect(page.getByText("Completed", { exact: true })).toHaveCount(index + 2);
+    await expect(
+      page
+        .locator("article")
+        .getByRole("status")
+        .filter({ hasText: /^Completed$/ }),
+    ).toHaveCount(index + 2);
   }
+  const turns = page.getByRole("article");
+  await page.locator("summary").filter({ hasText: "Filter this thread" }).click();
+  await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("verifier");
+  await expect(turns).toHaveCount(1);
+  await expect(turns.first().getByRole("heading", { name: "Verifier", exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Run state" }).selectOption("failed");
+  await expect(turns).toHaveCount(0);
+  await button(page, "Clear filters").click();
+  await page.getByRole("combobox", { name: "Review decision" }).selectOption("comment");
+  await expect(turns).toHaveCount(1);
+  await expect(turns.first()).toContainText("No completion record.");
+  await page.getByLabel("Created through", { exact: true }).fill("2000-01-01");
+  await expect(turns).toHaveCount(0);
+  await button(page, "Clear filters").click();
+  await expect(turns).toHaveCount(3);
+  const firstTurn = turns.first();
+  await firstTurn.getByText("Mark as superseded", { exact: true }).click();
+  await firstTurn.getByRole("combobox", { name: "Later assessment" }).selectOption({ index: 1 });
+  const saveAnnotation = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/review"),
+  );
+  await firstTurn.getByRole("button", { name: "Save owner annotation" }).click();
+  expect((await saveAnnotation).status()).toBe(200);
+  await expect(
+    firstTurn.locator("section").getByText(/No completion record\.\s+The owner considers this assessment superseded/),
+  ).toBeVisible();
+  await expect(turns).toHaveCount(3);
   expect(new Set(approvals).size).toBe(3);
   expect(approvals.every((key) => /^[a-f0-9-]{36}$/.test(key))).toBe(true);
   await page.goto("/chat/");

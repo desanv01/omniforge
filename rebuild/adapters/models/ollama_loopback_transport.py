@@ -20,15 +20,19 @@ SocketAddress = tuple[str, int]
 ServiceAdmission = Callable[[SocketAddress, SocketAddress, float], bool]
 
 
-def _remaining(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
+def _remaining(deadline: tuple[float, float]) -> float:
+    # Adding a small timeout to the clock can round up. Subtract elapsed
+    # time instead so two observations on the same tick return the exact cap.
+    start, timeout = deadline
+    elapsed = time.monotonic() - start
+    remaining = timeout - elapsed
+    if not 0 < remaining <= timeout or elapsed < 0:
         raise TimeoutError("Ollama loopback deadline expired")
     return remaining
 
 
 class _ResponseReader(io.RawIOBase):
-    def __init__(self, connection: socket.socket, deadline: float, limit: int):
+    def __init__(self, connection: socket.socket, deadline: tuple[float, float], limit: int):
         super().__init__()
         self._connection = connection
         self._deadline = deadline
@@ -167,7 +171,7 @@ def make_ollama_loopback_post(*, admit_service: ServiceAdmission) -> Callable[[L
 
     def post(request: LocalChatRequest) -> LocalChatResponse:
         wire, timeout, limit = _request_wire(request)
-        deadline = time.monotonic() + timeout
+        deadline = (time.monotonic(), timeout)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP) as connection:
             connection.settimeout(_remaining(deadline))
             connection.connect(_ENDPOINT)

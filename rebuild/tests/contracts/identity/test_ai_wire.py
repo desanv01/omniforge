@@ -54,6 +54,20 @@ def mounted(personal):
 
 
 class PersonalRoutes(unittest.TestCase):
+    def test_personal_openapi_matches_bounded_body_contract(self):
+        paths = mounted(True).openapi()["paths"]
+        for name, operations in paths.items():
+            if name.startswith(ROOT) and "post" in operations:
+                body = operations["post"]["requestBody"]
+                self.assertTrue(body["required"])
+                shape = body["content"]["application/json"]["schema"]
+                self.assertIs(shape["additionalProperties"], False)
+                self.assertNotIn("$ref", json.dumps(shape))
+        preview = paths[ROOT + "previews"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        self.assertEqual(set(preview["properties"]), set(wire.RequestPlan.model_fields))
+        self.assertEqual(preview["properties"]["passages"]["maxItems"], 8)
+        self.assertEqual(preview["properties"]["passages"]["items"]["properties"]["association_id"]["format"], "uuid")
+
     def test_only_personal_mount_adds_ai_and_history_export(self):
         ordinary = mounted(False).openapi()["paths"]
         paths = mounted(True).openapi()["paths"]
@@ -177,7 +191,9 @@ class PersonalWire(unittest.TestCase):
     def test_commands_are_closed_and_no_duplicate_keys_are_accepted(self):
         for model, data in (
             (routes.Confirm, {"sha256": "9" * 64}), (routes.Resolve, {"confirm": True}),
-            (routes.Review, {"decision": "disagree", "text": "No completion record."}),
+            (routes.Review, {"decision": "disagree", "text": "No completion record.", "prior": None}),
+            (routes.Review, {"decision": "comment", "text": "More evidence arrived.",
+                             "prior": {"decision": "disagree", "text": "No completion record."}}),
             (routes.Edit, {"action": "rename", "title": "Checkpoint"}),
             (routes.EvidenceSet, {"case_id": CASE, "case_revision": 7, "title": "Logs", "passages": [RANGE]}),
             (routes.Memory, {"case_id": CASE, "text": "Reviewed", "expires_days": 365, "replaces_id": MEMORY}),

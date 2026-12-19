@@ -35,6 +35,7 @@ import {
   type Role,
   reconcileHold,
   refreshStatus,
+  restoreDraft,
   type Selection,
   type Status,
   sameRange,
@@ -44,6 +45,7 @@ import {
   unexpired,
 } from "./api";
 import { Disclosure, Evidence, PassageView, selected } from "./disclosure";
+import { emptyFilters, filterTurns, laterTurns, localDay, TurnFilters } from "./history";
 import { MemoryEditor, SavedSelections } from "./saved-context";
 import { Turn } from "./turn";
 
@@ -154,8 +156,9 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
   const [lost, setLost] = useState(false);
   const [offline, setOffline] = useState(false);
   const [filter, setFilter] = useState("");
-  const [match, setMatch] = useState("");
-  const [since, setSince] = useState("");
+  const [updatedSince, setUpdatedSince] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
+  const [resumed, setResumed] = useState<string>();
   const [archive, setArchive] = useState(false);
   const [memory, setMemory] = useState<Memory>([]);
   const [selectedMemory, setSelectedMemory] = useState<string[]>([]);
@@ -253,6 +256,7 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
 
   const refresh = () => run(t("checking"), (client) => reload(client, thread?.id));
   const clearDraft = () => {
+    setResumed(undefined);
     setDraft("");
     setIntent(first);
     setScope([]);
@@ -264,8 +268,7 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
     run(t("checking"), async (client) => {
       clearDraft();
       setThread(undefined);
-      setMatch("");
-      setSince("");
+      setFilters(emptyFilters);
       await reload(client, id);
       if (!id) focus();
     });
@@ -360,8 +363,7 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
       }
       client.signal.throwIfAborted();
       clearDraft();
-      setMatch("");
-      setSince("");
+      setFilters(emptyFilters);
       setLost(false);
       setArchive(false);
       setThread({ id: op.thread_id, title: op.question, archived: false, items: [op], promotions: [] });
@@ -376,8 +378,50 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
       setMessage(t("saved"));
     });
   }
+  function restore(op: Operation) {
+    if (draft.trim() && !window.confirm(t("discard"))) return;
+    run(t("reading"), async (client) => {
+      const data = await restoreDraft(client, op, item);
+      clearDraft();
+      setIntent(data.intent);
+      setDraft(data.question);
+      setScope(data.passages);
+      setResumed(op.id);
+      focus();
+    });
+  }
+  function supersede(op: Operation, later: Operation, text: string) {
+    if (!item || !thread || restored || thread.archived) return;
+    run(t("saving"), async (client) => {
+      // The review endpoint stores one owner decision per turn. Re-read the
+      // thread just before appending to avoid overwriting a review already changed.
+      const current = await openThread(client, item.id, thread.id);
+      const source = current.items.find((row) => row.id === op.id);
+      if (
+        !source ||
+        current.restored ||
+        current.archived ||
+        source.review?.decision !== op.review?.decision ||
+        source.review?.text !== op.review?.text ||
+        !laterTurns(current.items, source).some(
+          (row) => row.id === later.id && row.result?.summary === later.result?.summary,
+        )
+      ) {
+        setThread(current);
+        throw new CaseError(t("reviewChanged"));
+      }
+      await observe(client, source, "review", {
+        decision: source.review?.decision ?? "comment",
+        text,
+        prior: source.review,
+      });
+      await reload(client, thread.id);
+      setMessage(t("saved"));
+    });
+  }
   function next(op: Operation, role: Role, branch = false, claim?: string) {
     if (draft.trim() && !window.confirm(t("discard"))) return;
+    setResumed(undefined);
     setIntent({ role, branch, parent_id: op.id });
     setDraft((claim ?? "").slice(0, 2000));
     setScope(op.passages.map(selectionOf));
@@ -386,9 +430,15 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
   }
   const ready = status?.credential === "ready";
   const allowed = ready && !busy && !lost && !offline && !activeOp && !thread?.archived && !restored;
-  const valid = (planned || settings || !!draft.trim()) && (!showEvidence || scope.length > 0);
+  const valid =
+    (planned || settings || !!draft.trim()) && (!showEvidence || scope.length > 0) && draft.trim().length <= 2000;
+  const { matches, pinned } = filterTurns(thread?.items ?? [], filters);
+  const lastCompleted = thread?.items.reduce((id, op) => (op.status === "completed" ? op.id : id), "");
   const display = index.filter(
-    (i) => i.archived === archive && i.title.toLowerCase().includes(filter.trim().toLowerCase()),
+    (i) =>
+      i.archived === archive &&
+      i.title.toLowerCase().includes(filter.trim().toLowerCase()) &&
+      (!updatedSince || localDay(i.updated_at) >= updatedSince),
   );
   return (
     <div className="min-w-0 space-y-4 text-sm [overflow-wrap:anywhere] [&_button]:max-w-full [&_button]:whitespace-normal">
@@ -492,6 +542,7 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
                   <History className="size-4" aria-hidden />
                   {t("history")}
                 </h3>
+                <p className="text-xs text-muted-foreground">{t(item ? "caseHistory" : "chatHistory")}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" disabled={busy} onClick={() => open()}>
                     <Plus />
@@ -509,6 +560,32 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 />
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="grid min-w-0 flex-1 gap-1 text-xs">
+                    <label htmlFor="thread-updated">{t("updatedSince")}</label>
+                    <Input
+                      id="thread-updated"
+                      type="date"
+                      value={updatedSince}
+                      onChange={(e) => setUpdatedSince(e.target.value)}
+                    />
+                  </div>
+                  {(updatedSince || filter) && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setUpdatedSince("");
+                        setFilter("");
+                      }}
+                    >
+                      {t("reset")}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground" role="status">
+                  {t(archive ? "archived" : "current")} · {display.length}/{index.length} · {t("coverage")}
+                </p>
                 <div className="max-h-64 overflow-y-auto">
                   {!display.length && <p className="py-2 text-muted-foreground text-xs">{t("empty")}</p>}
                   {display.map((row) => (
@@ -552,6 +629,13 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
                   {intent.branch ? " · " + t("branch") : ""}
                   {thread && !settings && !intent.parent_id && ` · ${t("newRequest")}`}
                 </h3>
+                {resumed && (
+                  <div className="space-y-1 rounded-lg border p-3 text-sm" role="status">
+                    <p className="font-medium">{t("restoredDraft")}</p>
+                    <p className="font-mono text-xs">{resumed}</p>
+                    <p>{t("freshConsent")}</p>
+                  </div>
+                )}
                 <p className="text-muted-foreground">
                   {t(settings ? "diagnosticHint" : planned ? "reviewHint" : item ? "caseHint" : "standalone")}
                 </p>
@@ -617,63 +701,38 @@ export function Investigation({ api, deny, item, origins = [], passage, settings
                     {p.created_at ? ` · ${date(p.created_at)}` : ""}
                   </p>
                 ))}
-                {thread.items.length > 1 && (
-                  <div className="flex flex-wrap gap-2">
-                    <Input
-                      className="min-w-0 flex-1 basis-44"
-                      type="search"
-                      aria-label={t("filter")}
-                      placeholder={t("filter")}
-                      value={match}
-                      onChange={(e) => setMatch(e.target.value)}
-                    />
-                    <Input
-                      className="w-auto"
-                      aria-label={t("since")}
-                      type="date"
-                      value={since}
-                      onChange={(e) => setSince(e.target.value)}
-                    />
-                  </div>
+                {!settings && (
+                  <TurnFilters
+                    query={filters}
+                    change={setFilters}
+                    count={matches.length - pinned}
+                    total={thread.items.length}
+                    pinned={pinned}
+                    isCase={!!item}
+                  />
                 )}
-                {thread.items
-                  .filter(
-                    (op) =>
-                      active(op) ||
-                      ((!since || Date.parse(op.created_at) >= Date.parse(since)) &&
-                        [t(op.role), t(op.status), op.question, op.review?.decision ?? ""]
-                          .join(" ")
-                          .toLowerCase()
-                          .includes(match.trim().toLowerCase())),
-                  )
-                  .map((op) => (
-                    <Turn
-                      key={op.id}
-                      op={op}
-                      busy={busy}
-                      locked={thread.archived || settings || !!restored}
-                      inspect={inspect}
-                      events={(complete) =>
-                        run(t("checking"), async (client) => complete(await loadEvents(client, op)))
-                      }
-                      next={(role, branch, claim) => next(op, role, branch, claim)}
-                      retry={() => {
-                        const available = thread.items.some((row) => row.id === op.parent_id);
-                        setIntent({ role: op.role, parent_id: available ? op.parent_id : null, branch: false });
-                        setDraft(op.question);
-                        setScope(op.passages.map(selectionOf));
-                        setSelectedMemory([]);
-                        focus();
-                      }}
-                      reuse={() => {
-                        setScope(op.passages.map(selectionOf));
-                        setIntent(first);
-                        focus();
-                      }}
-                      control={(action, data) => control(op, action, data)}
-                      exportReport={() => run(t("saving"), (client) => client.ai.report(op.id))}
-                    />
-                  ))}
+                {matches.map((op) => (
+                  <Turn
+                    key={op.id}
+                    op={op}
+                    turns={op.id === lastCompleted ? [] : thread.items}
+                    supersede={(later, text) => supersede(op, later, text)}
+                    busy={busy}
+                    locked={thread.archived || settings || !!restored}
+                    inspect={inspect}
+                    events={(complete) => run(t("checking"), async (client) => complete(await loadEvents(client, op)))}
+                    next={(role, branch, claim) => next(op, role, branch, claim)}
+                    retry={() => restore(op)}
+                    reuse={() => {
+                      setResumed(undefined);
+                      setScope(op.passages.map(selectionOf));
+                      setIntent(first);
+                      focus();
+                    }}
+                    control={(action, data) => control(op, action, data)}
+                    exportReport={() => run(t("saving"), (client) => client.ai.report(op.id))}
+                  />
+                ))}
               </section>
             )}
           </div>
