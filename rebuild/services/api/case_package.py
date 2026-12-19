@@ -22,9 +22,39 @@ HASH = r"^[0-9a-f]{64}$"
 
 
 def _check_metadata(raw):
-    if (len(raw) > MAX_METADATA or b"\\u0000" in raw or raw.count(b"{") > 4096
-            or raw.count(b"[") > 8192 or raw.count(b",") > 65536):
+    if len(raw) > MAX_METADATA or 0 in raw:
         raise ValueError("Metadata exceeds package limits")
+    # Bound the tree before decoding. A note is repeated in the manifest,
+    # so counting punctuation inside strings can strand a valid case.
+    quoted = escaped = False
+    objects = arrays = separators = depth = 0
+    for i, byte in enumerate(raw):
+        if quoted:
+            if escaped:
+                if raw.startswith(b"u0000", i):
+                    raise ValueError("NUL in metadata")
+                escaped = False
+            elif byte == 92:  # backslash
+                escaped = True
+            elif byte == 34:  # quote
+                quoted = False
+            continue
+        if byte == 34:
+            quoted = True
+        elif byte == 123:  # {
+            objects += 1
+            depth += 1
+        elif byte == 91:  # [
+            arrays += 1
+            depth += 1
+        elif byte in (125, 93):
+            depth -= 1
+        elif byte == 44:  # comma
+            separators += 1
+        if not 0 <= depth <= 64 or objects > 4096 or arrays > 8192 or separators > 65536:
+            raise ValueError("Metadata exceeds package limits")
+    if quoted or depth:
+        raise ValueError("Incomplete metadata")
 
 
 class Citation(ContractModel):

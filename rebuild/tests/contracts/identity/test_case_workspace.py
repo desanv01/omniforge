@@ -71,6 +71,19 @@ class CaseWorkspaceTests(unittest.TestCase):
         self.assertNotIn(b"case_grants", self.wire)
         self.assertEqual(json.loads(self.wire)["originals"][self.sha], base64.b64encode(self.data).decode())
 
+    def test_literal_note_punctuation_is_not_package_structure(self):
+        content = '{' * 2100 + '","[\\],\\u0000'
+        self.snapshot.notes[0].text = content
+        package = archive.Package(self.snapshot, self.snapshot.manifest(), {self.sha: self.data}).verify()
+        restored = archive.decode(bytearray(package.encode()))
+        self.assertEqual(restored.snapshot.notes[0].text, content)
+        self.assertEqual(restored.encode(), package.encode())
+        for raw in (b'["\\u0000"]', b'["\0"]', b'["unterminated]', b'[' * 65 + b']' * 65,
+                    b'[{}' + b',{}' * 4096 + b']', b'[[]' + b',[]' * 8191 + b']',
+                    b'[0' + b',0' * 65537 + b']'):
+            with self.assertRaises(ValueError):
+                archive._check_metadata(raw)
+
     def test_corruption_missing_original_extra_member_tampering_and_bad_manifest_are_rejected(self):
         encoded = base64.b64encode(self.data)
         for altered in (self.wire.replace(encoded, b"A" + encoded[1:]),
