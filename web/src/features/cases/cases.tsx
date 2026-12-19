@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -11,13 +11,17 @@ import { auth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 import { CaseError, type Client, caseIdentifier, client, getSession } from "./client";
-import { Notice, path } from "./common";
+import { Notice, path, type WorkspaceProps } from "./common";
 import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
 import { Workspace } from "./workspace";
 
 type View = { historical: boolean; id: string | null };
-function SessionView({ historical, id }: View) {
+export function SessionView({
+  historical = false,
+  id,
+  children,
+}: Partial<View> & { children?: (props: WorkspaceProps) => ReactNode }) {
   const [api, setApi] = useState<Client>();
   const [error, setError] = useState("");
   const deny = useCallback((reason: string) => setError(reason), []);
@@ -68,6 +72,7 @@ function SessionView({ historical, id }: View) {
     };
     const pageHide = () => stop("Reopen this page to check your session.");
     window.addEventListener("omniforge:auth-lost", expire);
+    window.addEventListener("omniforge:signing-out", expire);
     window.addEventListener("focus", recheck);
     window.addEventListener("pagehide", pageHide);
     recheck();
@@ -75,6 +80,7 @@ function SessionView({ historical, id }: View) {
       controller.abort();
       window.clearTimeout(timer);
       window.removeEventListener("omniforge:auth-lost", expire);
+      window.removeEventListener("omniforge:signing-out", expire);
       window.removeEventListener("focus", recheck);
       window.removeEventListener("pagehide", pageHide);
     };
@@ -107,6 +113,7 @@ function SessionView({ historical, id }: View) {
         Checking access…
       </p>
     );
+  if (children) return children({ api, deny });
   if (historical)
     return id ? <HistoricalDetail api={api} deny={deny} id={id} /> : <HistoricalList api={api} deny={deny} />;
   return id ? <Workspace api={api} deny={deny} id={id} /> : <Library api={api} deny={deny} />;

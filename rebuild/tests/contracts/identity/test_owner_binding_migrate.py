@@ -17,7 +17,8 @@ class OwnerBindingMigrationTests(unittest.TestCase):
     def test_exact_targets_preserve_default_and_historic_behavior(self):
         self.assertEqual(migrate.DEFAULT, migrate.JOURNAL)
         self.assertEqual(MIGRATION, '0009_provider_diagnostics')
-        self.assertEqual(migrate.TARGETS, (migrate.STABLE, migrate.JOURNAL, migrate.OWNER_BINDING, migrate.GROUP1))
+        self.assertEqual(migrate.TARGETS, (migrate.STABLE, migrate.JOURNAL, migrate.OWNER_BINDING,
+                                           migrate.GROUP1, migrate.GROUP2))
         for current, target in ((None, migrate.STABLE), (migrate.STABLE, migrate.STABLE),
                                 (None, migrate.JOURNAL), (migrate.STABLE, migrate.JOURNAL),
                                 (migrate.JOURNAL, migrate.JOURNAL)):
@@ -93,9 +94,14 @@ class OwnerBindingMigrationTests(unittest.TestCase):
         upgrade = tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.OWNER_BINDING, migrate.JOURNAL))
         repeat = tuple(scripts._upgrade_revs(migrate.OWNER_BINDING, migrate.OWNER_BINDING))
         historical = tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.JOURNAL, migrate.STABLE))
-        self.assertEqual(fresh, migrate.HISTORY[:-1])
+        self.assertEqual(fresh, migrate.HISTORY[:-2])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP1, None)),
+                         migrate.HISTORY[:-1])
+        self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP2, None)),
                          migrate.HISTORY)
+        self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP2, migrate.GROUP1)),
+                         (migrate.GROUP2,))
+        self.assertEqual(tuple(scripts._upgrade_revs(migrate.GROUP2, migrate.GROUP2)), ())
         self.assertEqual(upgrade, (migrate.OWNER_BINDING,))
         self.assertEqual(repeat, ())
         self.assertEqual(historical, (migrate.JOURNAL,))
@@ -115,7 +121,7 @@ class OwnerBindingMigrationTests(unittest.TestCase):
         self.assertEqual(scripts.get_heads(), [authority.SOURCE_HEAD])
         authority.require_migration_graph(scripts)
         steps = tuple(step.revision.revision for step in scripts._upgrade_revs(authority.MIGRATION, None))
-        self.assertEqual(steps, migrate.HISTORY[:-2])
+        self.assertEqual(steps, migrate.HISTORY[:-3])
         self.assertNotIn(migrate.OWNER_BINDING, steps)
         self.assertEqual(tuple(scripts._upgrade_revs(authority.MIGRATION, authority.MIGRATION)), ())
         source = Path(authority.__file__).read_text(encoding='utf-8')
@@ -124,9 +130,11 @@ class OwnerBindingMigrationTests(unittest.TestCase):
 
     def test_authority9_graph_refuses_unknown_branches_extra_parents_and_dependencies(self):
         from tests.integration.core import worker_authority_ci as authority
-        def script(heads, parent=authority.OWNER_BINDING, dependency=None):
+        def script(heads, parent=authority.GROUP1, dependency=None):
             nodes = {authority.SOURCE_HEAD: SimpleNamespace(revision=authority.SOURCE_HEAD,
                 down_revision=parent, dependencies=dependency),
+                authority.GROUP1: SimpleNamespace(revision=authority.GROUP1,
+                    down_revision=authority.OWNER_BINDING, dependencies=None),
                 authority.OWNER_BINDING: SimpleNamespace(revision=authority.OWNER_BINDING,
                     down_revision=authority.MIGRATION, dependencies=None),
                 authority.MIGRATION: SimpleNamespace(revision=authority.MIGRATION,
@@ -134,12 +142,14 @@ class OwnerBindingMigrationTests(unittest.TestCase):
             return SimpleNamespace(get_heads=lambda: heads, get_revision=nodes.get)
         authority.require_migration_graph(script([authority.MIGRATION]))
         authority.require_migration_graph(script([authority.OWNER_BINDING]))
+        authority.require_migration_graph(script([authority.GROUP1]))
         authority.require_migration_graph(script([authority.SOURCE_HEAD]))
         for heads in ([], ['0011_future'], [authority.MIGRATION, authority.SOURCE_HEAD],
                       [authority.SOURCE_HEAD, 'other_branch']):
             with self.subTest(heads=heads), self.assertRaises(RuntimeError):
                 authority.require_migration_graph(script(heads))
-        for parent in (None, migrate.STABLE, authority.MIGRATION, (authority.MIGRATION,), (authority.MIGRATION, 'other_parent')):
+        for parent in (None, migrate.STABLE, authority.MIGRATION, authority.OWNER_BINDING,
+                       (authority.MIGRATION,), (authority.MIGRATION, 'other_parent')):
             with self.subTest(parent=parent), self.assertRaises(RuntimeError):
                 authority.require_migration_graph(script([authority.SOURCE_HEAD], parent))
         with self.assertRaises(RuntimeError):

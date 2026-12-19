@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { ArchiveRestore, ChevronRight, Folder, FolderOpen, Plus, RefreshCw } from "lucide-react";
+import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,7 @@ function Services({ caps }: { caps: Capabilities }) {
 type Mode = "library" | "create" | "restore";
 
 export function Library(props: WorkspaceProps) {
+  const t = useTranslations("flashInvestigation");
   const router = useRouter();
   const work = useWork(props);
   const { run } = work;
@@ -201,6 +203,7 @@ export function Library(props: WorkspaceProps) {
                   {review.notes} notes · {size(review.total_bytes)}
                 </p>
                 <p className="mt-2 font-mono text-xs">SHA-256 {review.sha256}</p>
+                <p className="mt-2 text-muted-foreground text-sm">{t("packageHint")}</p>
               </div>
               <label className="flex items-start gap-2">
                 <input

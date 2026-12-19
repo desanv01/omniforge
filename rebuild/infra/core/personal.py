@@ -25,7 +25,7 @@ HOST = "127.0.0.1"
 need = profile.need
 
 
-def prepare(root, ports):
+def prepare(root, ports, *, investigations=False):
     """Provision two disjoint, initially empty databases. Never adopt old data."""
     profile.canonical(root, new=True)
     root.mkdir()
@@ -39,6 +39,8 @@ def prepare(root, ports):
             ids[name] = profile.prepare(root / name, ports)["installation_id"]
         need(ids["history"] != ids["core"])
         ids["principal_id"] = str(uuid4())
+        if investigations:
+            ids["edition"] = "personal-ai-v1"
         profile.write(root, "personal.json", profile.encoded(ids), ports, fresh=True)
 
 
@@ -97,8 +99,8 @@ def _certificate(root, ports):
     return certificate.fingerprint(hashes.SHA256()).hex()
 
 
-def _principal(settings, engine, principal, token):
-    migrate.upgrade(migrate.GROUP1, settings=settings, engine=engine)
+def _principal(settings, engine, principal, token, target=migrate.GROUP1):
+    migrate.upgrade(target, settings=settings, engine=engine)
     with engine.begin() as conn:
         db.admit_runtime_connection(settings, engine, conn)
         digest = sha256(token.encode("ascii")).hexdigest()
@@ -114,17 +116,24 @@ def _principal(settings, engine, principal, token):
 
 
 @contextmanager
-def _serve_core(root, session, ports, settings, principal):
+def _serve_core(root, session, ports, settings, principal, *, owner_port=None, ai_factory=None):
     import uvicorn
     from services.api.app import create_app
     token = profile.read(root / "core", "auth-token", ports).decode("ascii")
     engine = db.engine_for(settings)
     try:
-        _principal(settings, engine, principal, token)
+        target = migrate.GROUP2 if owner_port is not None else migrate.GROUP1
+        _principal(settings, engine, principal, token, target)
         from services.api.evidence import reconcile
         reconcile(engine, settings.artifact_root, limit=20)
-        app = create_app(settings, runtime_engine=engine, expected_migration=db.GROUP1_MIGRATION,
-                         group1_principal_id=principal)
+        runtime = None
+        if owner_port is not None:
+            from services.api.ai_runtime import Runtime, owner_witness
+            from adapters.secrets.flash import FlashKeys
+            current = owner_witness(owner_port, token)
+            runtime = ai_factory(current) if ai_factory else Runtime(FlashKeys(root, ports=ports), current)
+        app = create_app(settings, runtime_engine=engine, expected_migration=target,
+                         group1_principal_id=principal, investigation_runtime=runtime)
         cert_hash = _certificate(session, ports)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -175,11 +184,13 @@ def _child_environment(root, session, ports, history):
 
 
 @contextmanager
-def _entry(root, session, ports, history, port):
+def _entry(root, session, ports, history, port, *, investigations=False):
     binary = root / "omniforge.exe"
     profile.node(binary)
     ports.private(binary)
     env = _child_environment(root, session, ports, history)
+    if investigations:
+        env["OMNIFORGE_INVESTIGATIONS"] = "1"
     process = subprocess.Popen([str(binary), "-addr", f"{HOST}:{port}", "-proxy=",
         "-data", str(root / "history-data")], cwd=root, stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
@@ -220,7 +231,7 @@ def _entry(root, session, ports, history, port):
 
 
 @contextmanager
-def application(root, ports, port, *, history_only=False):
+def application(root, ports, port, *, history_only=False, ai_factory=None):
     import tempfile
     profile.canonical(root)
     ports.private(root, protected=True)
@@ -229,27 +240,31 @@ def application(root, ports, port, *, history_only=False):
     with ports.lock(root), ExitStack() as stack:
         ids = profile.decode(profile.read(root, "personal.json", ports))
         need(ids["history"] != ids["core"])
+        need(ids.get("edition") in (None, "personal-ai-v1"), "unsupported_edition")
+        investigations = ids.get("edition") == "personal-ai-v1"
+        need(ai_factory is None or investigations, "wrong_profile")
         history = stack.enter_context(_database(root / "history", ids["history"], ports))
         session = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
         ports.protect(session)
         server = None
         if not history_only:
             settings = stack.enter_context(_database(root / "core", ids["core"], ports))
-            server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"])))
-        go = stack.enter_context(_entry(root, session, ports, history, port))
+            server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
+                owner_port=port if investigations else None, ai_factory=ai_factory))
+        go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations))
         yield go, server
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "run", "history-only"))
+    parser.add_argument("action", choices=("prepare", "prepare-investigations", "run", "history-only"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--port", type=int, default=8787)
     args = parser.parse_args()
     try:
         ports = profile.WindowsPorts()
-        if args.action == "prepare":
-            prepare(args.root, ports)
+        if args.action in ("prepare", "prepare-investigations"):
+            prepare(args.root, ports, investigations=args.action == "prepare-investigations")
             print("Prepared. Install the static executable in the owner profile before running.")
             return 0
         with application(args.root, ports, args.port, history_only=args.action == "history-only") as (go, _):

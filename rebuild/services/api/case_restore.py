@@ -54,11 +54,27 @@ def snapshot(conn, case):
     return Snapshot(case=case, origins=[dict(row) for row in origins], notes=read_notes(conn, case.id))
 
 
-def read_package(conn, root, case):
+def journal_access(conn, context, journal):
+    """Only the same paired principal, session and transaction may carry v2."""
+    if journal is not None and journal.engine is conn.engine and journal.owner == context.principal_id:
+        try:
+            if journal.guard(conn) is True:
+                return
+        except ValueError:
+            pass
+    raise Problem(403, "investigation_denied", "forbidden", "Current investigation access required")
+
+
+def read_package(conn, root, case, *, ai_journal=None):
     content = snapshot(conn, case)
     manifest = content.manifest()
+    history = None
+    if ai_journal is not None:
+        history = ai_journal.export_history(case.id, conn=conn)
+        if type(history) is not dict:
+            raise ValueError("Missing investigation history")
     return Package(content, manifest, {a.sha256: portable.blob_bytes(root, a)
-                                       for a in manifest.artifacts}).verify()
+                                       for a in manifest.artifacts}, history).verify()
 
 
 def guard_create(conn):
@@ -71,7 +87,9 @@ def _conflict():
     raise Problem(409, "restore_conflict", "conflict", "Restore requires an empty, matching destination")
 
 
-def _admit_destination(conn, root, context, package, fingerprint, *, review=False):
+def _admit_destination(conn, root, context, package, fingerprint, *, review=False, ai_journal=None):
+    if package.history is not None:
+        journal_access(conn, context, ai_journal)
     lock(conn, SLOT_LOCK)
     owner(conn, context)
     row = conn.execute(text("SELECT * FROM case_restore FOR UPDATE")).mappings().one_or_none()
@@ -84,6 +102,14 @@ def _admit_destination(conn, root, context, package, fingerprint, *, review=Fals
         return "committed"
     if conn.execute(text("""SELECT EXISTS (SELECT FROM cases) OR EXISTS (SELECT FROM artifacts)
                             OR EXISTS (SELECT FROM idempotency)""")).scalar_one():
+        _conflict()
+    # An existing standalone chat/diagnostic also occupies the destination.
+    # Reject before recording a review or publishing any bytes. AI preview
+    # creation holds SLOT_LOCK and refuses during pending publication.
+    if ai_journal is not None and conn.execute(text("""SELECT
+            EXISTS (SELECT FROM ai_previews) OR EXISTS (SELECT FROM ai_operations)
+            OR EXISTS (SELECT FROM ai_threads) OR EXISTS (SELECT FROM ai_restored_history)
+            OR EXISTS (SELECT FROM ai_restored_ids)""")).scalar_one():
         _conflict()
     pending = row and row["state"] == "pending"
     if pending and not match:
@@ -159,28 +185,36 @@ def _insert(conn, package, principal_id):
                  {"p": principal_id, "c": case.id})
 
 
-def _readback(conn, root, context, package):
+def _readback(conn, root, context, package, *, ai_journal=None):
     actual = current_case(conn, context, package.snapshot.case.id, write=True)
     if snapshot(conn, actual) != package.snapshot:
         _conflict()
     for item in package.manifest.artifacts:
         if portable.blob_bytes(root, item) != package.blobs[item.sha256]:
             _conflict()
+    if package.history is not None:
+        journal_access(conn, context, ai_journal)
+        try:
+            if ai_journal.restored_history(actual.id, conn=conn) != package.history:
+                _conflict()
+        except ValueError:
+            _conflict()
     return actual
 
 
-def review(engine, root, context, package, fingerprint):
+def review(engine, root, context, package, fingerprint, *, ai_journal=None):
     with engine.begin() as conn:
-        state = _admit_destination(conn, root, context, package, fingerprint, review=True)
+        state = _admit_destination(conn, root, context, package, fingerprint,
+                                   review=True, ai_journal=ai_journal)
         if state == "committed":
-            _readback(conn, root, context, package)
+            _readback(conn, root, context, package, ai_journal=ai_journal)
     return package.preview(fingerprint)
 
 
-def restore(engine, root, context, package, fingerprint, key, idem, save_idem):
+def restore(engine, root, context, package, fingerprint, key, idem, save_idem, *, ai_journal=None):
     principal = context.principal_id
     with engine.begin() as conn:
-        state = _admit_destination(conn, root, context, package, fingerprint)
+        state = _admit_destination(conn, root, context, package, fingerprint, ai_journal=ai_journal)
         idem(conn, principal, "case_restore", key, fingerprint)
         if state == "reviewed":
             conn.execute(text("UPDATE case_restore SET state='pending'"))
@@ -188,13 +222,17 @@ def restore(engine, root, context, package, fingerprint, key, idem, save_idem):
     # No cases, grants, notes or associations are visible until the second commit.
     try:
         with engine.begin() as conn:
-            state = _admit_destination(conn, root, context, package, fingerprint)
+            state = _admit_destination(conn, root, context, package, fingerprint, ai_journal=ai_journal)
             replay = idem(conn, principal, "case_restore", key, fingerprint)
             if state == "pending":
                 for item in package.manifest.artifacts:
                     _stage(root, item, package.blobs[item.sha256])
                 _insert(conn, package, principal)
-                _readback(conn, root, context, package)
+                if package.history is not None:
+                    # The new grant, original associations and inert archive
+                    # publish together. No AI job or spend is recreated.
+                    ai_journal.restore_history(package.snapshot.case.id, package.history, conn=conn)
+                _readback(conn, root, context, package, ai_journal=ai_journal)
                 conn.execute(text("UPDATE case_restore SET state='committed'"))
             if replay is None:
                 save_idem(conn, principal, "case_restore", key, fingerprint,
@@ -204,4 +242,4 @@ def restore(engine, root, context, package, fingerprint, key, idem, save_idem):
                       "Restore needs reconciliation. Retry with the same package.", True) from None
     # Check the durable case through another checkout, including exact originals.
     with engine.begin() as conn:
-        return _readback(conn, root, context, package)
+        return _readback(conn, root, context, package, ai_journal=ai_journal)

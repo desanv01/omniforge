@@ -1,4 +1,4 @@
-"""Portable, deterministic Group 1 case archives with no filesystem input from clients."""
+"""Portable case archives. V2 adds inert, case-scoped investigation history."""
 import base64
 from dataclasses import dataclass
 from hashlib import sha256
@@ -175,11 +175,73 @@ class Snapshot(ContractModel):
                         locations=locations, observations=[], claims=claims)
 
 
+def _investigation(snapshot, history, blobs=None):
+    """Admit the journal's closed projection and bind it to these originals.
+
+    A historical turn may predate later additions to this case. Its exact
+    origin, revision, half-open byte interval and hashes must still resolve.
+    """
+    from services.api.ai_disclosure import Passage, SECRET
+    from services.api.runs.ai_journal import validate_history
+
+    data = validate_history(history, snapshot.case.id)
+    safe_metadata(data)
+    origins = {item.id: item for item in snapshot.origins}
+    turns = {op["id"]: op for thread in data["threads"] for op in thread["items"]}
+    for thread in data["threads"]:
+        for item in thread["items"]:
+            pins = item["pins"]
+            if (item["role"] not in ("investigator", "verifier", "reporter")
+                    or not 2 <= pins["case_revision"] <= snapshot.case.revision
+                    or not pins["passages"]):
+                raise ValueError("Investigation scope mismatch")
+            if item["role"] in ("verifier", "reporter"):
+                parent = turns.get(item["parent_id"])
+                allowed = ("investigator",) if item["role"] == "verifier" else ("investigator", "verifier")
+                if parent is None or parent["role"] not in allowed or pins != parent["pins"]:
+                    raise ValueError("Investigation review changed its evidence")
+            seen, total = set(), 0
+            for index, raw in enumerate(pins["passages"], 1):
+                ref = Passage.model_validate_json(json.dumps(raw))
+                origin = origins.get(ref.association_id)
+                key = (ref.association_id, ref.start, ref.end)
+                total += ref.end - ref.start
+                if (ref.alias != f"E{index}" or key in seen or total > 12000 or origin is None
+                        or origin.case_id != snapshot.case.id or origin.publication_status != "committed"
+                        or origin.revision != ref.revision or origin.sha256 != ref.sha256
+                        or ref.end > origin.bytes):
+                    raise ValueError("Investigation origin mismatch")
+                seen.add(key)
+                if blobs is not None:
+                    excerpt = blobs[ref.sha256][ref.start:ref.end]
+                    if (sha256(excerpt).hexdigest() != ref.passage_sha256
+                            or "\x00" in excerpt.decode("utf-8", "strict")):
+                        raise ValueError("Investigation passage mismatch")
+            if len({entry[0] for entry in seen}) >= pins["case_revision"]:
+                raise ValueError("Investigation predates the selected origins")
+
+    # Apply the disclosure credential detector to free text as well as the
+    # portable path/field policy. Neither narrow check promises PII detection.
+    def inspect(value):
+        if type(value) is str:
+            if "wincred:omniforge:" in value.lower() or SECRET.search(value):
+                raise ValueError("Sensitive investigation metadata")
+        elif type(value) is dict:
+            for child in value.values():
+                inspect(child)
+        elif type(value) is list:
+            for child in value:
+                inspect(child)
+    inspect(data)
+    return data
+
+
 @dataclass(frozen=True)
 class Package:
     snapshot: Snapshot
     manifest: Manifest
     blobs: dict[str, bytes]
+    history: dict | None = None
 
     def verify(self):
         if set(self.blobs) != {a.sha256 for a in self.manifest.artifacts}:
@@ -192,6 +254,8 @@ class Package:
         for note in self.snapshot.notes:
             if passage(origins[note.association_id], note, self.blobs[note.sha256]) != note.passage_sha256:
                 raise ValueError("Passage changed")
+        if self.history is not None:
+            _investigation(self.snapshot, self.history, self.blobs)
         return self
 
     def preview(self, fingerprint):
@@ -225,6 +289,9 @@ class Package:
     def header(self):
         metadata = {"format": "omniforge-case-v1", "snapshot": self.snapshot.model_dump(mode="json"),
                     "manifest": self.manifest.model_dump(mode="json")}
+        if self.history is not None:
+            metadata["format"] = "omniforge-case-v2"
+            metadata["history"] = _investigation(self.snapshot, self.history)
         raw = json.dumps(metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         _check_metadata(raw)
         checksum = sha256(raw).hexdigest().encode()
@@ -245,7 +312,7 @@ class Package:
         return target.getvalue()
 
 
-def decode(data):
+def decode(data, *, allow_history=False):
     """Admit metadata before allocating any decoded originals.
 
     The canonical one-line header and known lengths bound each base64 field.
@@ -263,8 +330,13 @@ def decode(data):
     metadata = portable.strict_json(raw)
     if type(metadata) is not dict:
         raise ValueError("Missing case metadata")
+    history = None
+    if metadata.get("format") == "omniforge-case-v2":
+        if allow_history is not True or type(metadata.get("history")) is not dict:
+            raise ValueError("Investigation package unavailable")
+        history = metadata["history"]
     snapshot = Snapshot.model_validate(metadata.get("snapshot"))
-    package = Package(snapshot, snapshot.manifest(), {})
+    package = Package(snapshot, snapshot.manifest(), {}, history)
     # Rebuilding the exact header also checks the full manifest, all fields,
     # version, digest and normalized types. No undeclared data is accepted.
     header = package.header()

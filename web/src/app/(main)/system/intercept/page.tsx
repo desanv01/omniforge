@@ -21,6 +21,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import type { InterceptAction, InterceptRule, JudgeConfig, LLMProfile, Tool } from "@/lib/types";
+import { auth } from "@/lib/auth";
+import { LegacyNotice } from "@/features/investigations/pages";
 
 // ---- tool scope ----
 
@@ -670,7 +672,7 @@ export default function InterceptPage() {
 
         {/* ---- tab: model ---- */}
         <TabsContent value="judge" className="mt-4">
-          <JudgeCard />
+          {auth.isIntegrated() ? <LegacyNotice /> : <JudgeCard />}
         </TabsContent>
       </Tabs>
 

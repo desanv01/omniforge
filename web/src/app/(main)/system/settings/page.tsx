@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 
 import { CpuIcon, FlaskConicalIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -13,12 +14,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { auth } from "@/lib/auth";
 import { type ChatSendMode, setChatSendMode, useChatSendMode, useChatSendModeOptions } from "@/lib/chat-send-mode";
 import type { Settings } from "@/lib/types";
 
 import { UpdateCard } from "./_components/update-card";
 
 export default function SystemSettingsPage() {
+  const investigation = useTranslations("flashInvestigation");
   const t = useTranslations("settingsPage");
   const richTags = {
     b: (chunks: React.ReactNode) => <b>{chunks}</b>,
@@ -266,6 +269,11 @@ export default function SystemSettingsPage() {
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">{t("title")}</h1>
+        {auth.isIntegrated() && (
+          <Button variant="outline" className="my-2" asChild>
+            <Link href="/system/llm/">{investigation("privacy")}</Link>
+          </Button>
+        )}
         <p className="text-muted-foreground text-sm">{t("subtitle")}</p>
       </div>
 

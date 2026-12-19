@@ -1,7 +1,7 @@
-# Group 1 Windows browser edition. Run from PowerShell 7.
+# Windows browser editions. Run from PowerShell 7.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','Run','HistoryOnly')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','Run','HistoryOnly')][string]$Action,
     [Parameter(Mandatory)][string]$ProfileRoot,
     [ValidateRange(1024,65535)][int]$Port=8787
 )
@@ -16,7 +16,8 @@ function Assert-PersonalCommand([string]$Operation) {
 }
 
 if (-not [IO.Path]::IsPathFullyQualified($ProfileRoot)) { throw 'Choose an absolute private profile path.' }
-if ($Action -eq 'Prepare') {
+$preparing = $Action -in @('Prepare','PrepareInvestigations')
+if ($preparing) {
     if (Test-Path -LiteralPath $ProfileRoot) { throw 'Prepare requires a new directory.' }
     Push-Location -LiteralPath (Join-Path $repository 'web')
     $oldExport=$env:NEXT_EXPORT
@@ -73,8 +74,9 @@ if ($Action -eq 'Prepare') {
 }
 Push-Location -LiteralPath $core
 try {
-    if ($Action -eq 'Prepare') {
-        & $python -B -m infra.core.personal prepare $ProfileRoot
+    if ($preparing) {
+        $setup = if ($Action -eq 'PrepareInvestigations') { 'prepare-investigations' } else { 'prepare' }
+        & $python -B -m infra.core.personal $setup $ProfileRoot
         Assert-PersonalCommand 'Prepare the new profile'
         [IO.File]::Copy((Join-Path $build 'omniforge.exe'), $binary, $false)
         Write-Host 'Prepared. Run the same command with -Action Run. Use setup-code.txt only at first setup.'

@@ -4,6 +4,8 @@ import * as React from "react";
 
 import Link from "next/link";
 
+import { auth } from "@/lib/auth";
+
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
@@ -284,7 +286,7 @@ export function FindingsTable({
                       </Button>
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
-                      <Button size="sm" variant="ghost" onClick={() => onRetest(f)} title={t("table.retestTitle")}>
+                      <Button size="sm" variant="ghost" disabled={auth.isIntegrated()} onClick={() => onRetest(f)} title={t("table.retestTitle")}>
                         <RotateCcwIcon data-icon="inline-start" />
                         {t("table.retest")}
                       </Button>

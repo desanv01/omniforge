@@ -253,6 +253,10 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		if strings.HasPrefix(p, "/api/auth/") {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		}
+		if personalInvestigations() && p == "/api/internal/owner-check" {
+			s.confirmCoreSession(w, r)
+			return
+		}
 		switch p {
 		case "/api/auth/status", "/api/auth/init", "/api/auth/login", "/api/health":
 			legacy.ServeHTTP(w, r)
@@ -261,6 +265,12 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		session := s.authenticatedOwner(r)
 		if session == nil {
 			coreError(w, 401, "authentication_required", "unauthenticated", authErrUnauthorized)
+			return
+		}
+		if personalInvestigations() && r.Method != http.MethodGet && r.Method != http.MethodHead &&
+			(strings.HasPrefix(p, "/api/llm") || strings.HasPrefix(p, "/api/model") ||
+				strings.HasSuffix(p, "/llm") || strings.HasSuffix(p, "/profile")) {
+			coreError(w, 403, "personal_ai_only", "forbidden", "Use AI and privacy in the personal workspace")
 			return
 		}
 		// A different tab may have signed in since this view was opened.

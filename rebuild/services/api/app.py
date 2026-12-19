@@ -71,9 +71,13 @@ def _investigator_sources(settings, resolver):
 
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
                runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
-               group1_principal_id=None):
+               group1_principal_id=None, investigation_runtime=None):
     expected_migration = expected_schema(expected_migration)
-    integrated = expected_migration == GROUP1_MIGRATION
+    from services.api.db import GROUP2_MIGRATION
+    investigations = expected_migration == GROUP2_MIGRATION
+    if investigations != (investigation_runtime is not None) or (investigations and investigator_resolver is not None):
+        raise ValueError("Require the explicit supervised investigation runtime and schema together")
+    integrated = investigations or expected_migration == GROUP1_MIGRATION
     if integrated:
         if type(group1_principal_id) is not UUID or not group1_principal_id.int:
             raise ValueError("Group 1 requires an explicit paired principal")
@@ -95,11 +99,19 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         original = cleanup = None
         imports_settled = streams_settled = False
         try:
+            if investigations:
+                from services.api.runs.ai_journal import recover
+                recover(runtime_engine)
             await app.state.imports.activate(import_fixture_manifest)
             yield
         except BaseException as error:
             original = error
         finally:
+            if investigations:
+                try:
+                    investigation_runtime.close()
+                except BaseException as error:
+                    cleanup = error
             # Both ports support close after partial activation. An interruption
             # of one close must not skip the independent other close attempt.
             try:
@@ -200,7 +212,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
         token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         with engine().connect() as conn:
-            if integrated and migration_at(conn) != GROUP1_MIGRATION:
+            if integrated and migration_at(conn) != expected_migration:
                 raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema")
             principal_id = conn.execute(text("SELECT id FROM principals WHERE token_hash=:hash"), {"hash": token_hash}).scalar_one_or_none()
         if principal_id is None:
@@ -290,11 +302,19 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         if integrated:
             features["case_workspace"] = Capability(status="available" if available else "unverified",
                                                      reason="Cited notes and portable case packages")
+            if investigations:
+                features["personal_investigations"] = Capability(
+                    status="available" if available else "unverified",
+                    reason="Local disclosure preview and journal. An active credential and approval are required to send.")
             return case_workspace.WorkspaceCapabilities(features=features, upload_limit=settings.upload_limit)
         return Capabilities(features=features)
 
     if integrated:
-        case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem)
+        options = {}
+        if investigations:
+            from services.api import ai_routes
+            options["ai_journal"] = ai_routes.mount(app, engine, settings.artifact_root, event_principal, investigation_runtime)
+        case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
     def create_case(body: CaseCreate, principal_id=Depends(principal),

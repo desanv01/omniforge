@@ -1,5 +1,7 @@
 "use client";
 
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import {
@@ -356,9 +358,9 @@ export default function LLMRecordsPage() {
           <Switch
             id="llm-rec-toggle"
             size="sm"
-            checked={recEnabled}
+            checked={recEnabled && !auth.isIntegrated()}
             onCheckedChange={toggleRecording}
-            disabled={recBusy}
+            disabled={recBusy || auth.isIntegrated()}
           />
           <label
             htmlFor="llm-rec-toggle"
@@ -367,7 +369,7 @@ export default function LLMRecordsPage() {
               recEnabled ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            {recEnabled ? t("recording") : t("recordingOff")}
+            {recEnabled && !auth.isIntegrated() ? t("recording") : t("recordingOff")}
           </label>
         </div>
 

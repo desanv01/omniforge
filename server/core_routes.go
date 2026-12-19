@@ -55,6 +55,27 @@ func (s *Server) coreRoutes() http.Handler {
 	register("GET /api/v1/cases/{id}/report.md", "expected_revision")
 	register("POST /api/v1/cases/restore/preview")
 	register("POST /api/v1/cases/restore")
+	if personalInvestigations() {
+		register("GET /api/v1/ai/status")
+		register("POST /api/v1/ai/previews")
+		register("POST /api/v1/ai/previews/{id}/approve")
+		register("GET /api/v1/ai/threads", "case_id")
+		register("GET /api/v1/ai/threads/{id}")
+		register("POST /api/v1/ai/threads/{id}/edit")
+		register("GET /api/v1/ai/operations/{id}")
+		register("GET /api/v1/ai/operations/{id}/events", "after")
+		register("GET /api/v1/ai/operations/{id}/report.md")
+		for _, action := range []string{"pause", "cancel", "review", "promote", "reconcile"} {
+			register("POST /api/v1/ai/operations/{id}/" + action)
+		}
+		register("GET /api/v1/cases/{id}/investigation-package", "expected_revision")
+		register("GET /api/v1/ai/sets", "case_id")
+		register("POST /api/v1/ai/sets")
+		register("POST /api/v1/ai/sets/{id}/remove")
+		register("GET /api/v1/ai/memory", "case_id")
+		register("POST /api/v1/ai/memory")
+		register("POST /api/v1/ai/memory/{id}/remove")
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -113,6 +134,9 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	}
 	req.Header.Set("Authorization", "Bearer "+pair.token)
 	req.Header.Set("X-OmniForge-Principal", pair.principal)
+	if personalInvestigations() {
+		req.Header.Set("X-OmniForge-Owner-Binding", sessionBinding(session))
+	}
 	resp, err := pair.client.Do(req)
 	if err != nil {
 		coreError(w, 503, "core_unavailable", "storage", "Core unavailable")
