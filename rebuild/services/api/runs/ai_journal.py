@@ -292,19 +292,20 @@ class Journal:
         _require(_integer(pins.get("estimated_input"), 1, 48_000) and _integer(pins.get("max_tokens"), 1, 6_000))
         _require(case_id is None or _integer(pins.get("case_revision"), 1))
         _require(case_id is not None or not pins.get("passages"))
-        with self._tx() as conn:
-            # Serialize the first AI write with the empty-profile restore reservation.
+        with self.engine.begin() as conn:
+            # Take the restore slot before the owner lock, as in package publication.
             from services.api.case_restore import guard_create
             guard_create(conn)
-            self._check(conn, case_id, write=True, revision=pins.get("case_revision"))
-            thread_id = self._context(conn, scope, case_id, thread_id, parent_id, branch, role)
-            return _one(conn, """INSERT INTO ai_previews(id,owner_id,session_hash,scope,case_id,thread_id,
-                parent_id,branch,role,question,body,body_sha256,pins,reserve_micros) VALUES
-                (:id,:owner,:session,:scope,:case,:thread,:parent,:branch,:role,:question,:body,:sha,
-                 CAST(:pins AS jsonb),:reserve) RETURNING id,expires_at,body_sha256""",
-                id=uuid4(), owner=self.owner, session=self.session, scope=scope, case=case_id,
-                thread=thread_id, parent=parent_id, branch=branch, role=role, question=question,
-                body=body, sha=sha256(body).hexdigest(), pins=_json(pins), reserve=reserve_micros)
+            with self._tx(conn):
+                self._check(conn, case_id, write=True, revision=pins.get("case_revision"))
+                thread_id = self._context(conn, scope, case_id, thread_id, parent_id, branch, role)
+                return _one(conn, """INSERT INTO ai_previews(id,owner_id,session_hash,scope,case_id,thread_id,
+                    parent_id,branch,role,question,body,body_sha256,pins,reserve_micros) VALUES
+                    (:id,:owner,:session,:scope,:case,:thread,:parent,:branch,:role,:question,:body,:sha,
+                     CAST(:pins AS jsonb),:reserve) RETURNING id,expires_at,body_sha256""",
+                    id=uuid4(), owner=self.owner, session=self.session, scope=scope, case=case_id,
+                    thread=thread_id, parent=parent_id, branch=branch, role=role, question=question,
+                    body=body, sha=sha256(body).hexdigest(), pins=_json(pins), reserve=reserve_micros)
 
     def _preview(self, conn, preview_id):
         p = _one(conn, """SELECT id,scope,case_id,thread_id,parent_id,branch,role,question,body,

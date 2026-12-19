@@ -11,7 +11,7 @@ import (
 	"github.com/desanv01/omniforge/agent"
 )
 
-func TestPersonalCurrentAILease(t *testing.T) {
+func TestIntegratedPersonalCurrentAILease(t *testing.T) {
 	t.Setenv("OMNIFORGE_INVESTIGATIONS", "1")
 	if _, err := (agent.Config{Model: "deepseek-flash", APIKey: "example"}).NewProvider(); err == nil {
 		t.Fatal("unapproved caller acquired legacy transport")
