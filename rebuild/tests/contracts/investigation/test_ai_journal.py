@@ -1,6 +1,8 @@
 """Offline validation of migration admission, investigation policy and inert history."""
 import copy
 from datetime import datetime, timezone
+import json
+import sqlite3
 import unittest
 from uuid import uuid4
 
@@ -128,3 +130,77 @@ class JournalTests(unittest.TestCase):
             data = fixture(case) | mutation
             with self.assertRaises(journal.JournalError):
                 journal.validate_history(data, case)
+
+
+class RetentionTests(unittest.TestCase):
+    """SQLite day numbers and JSON shims exercise the actual retention filters.
+
+    PostgreSQL time, lock and transaction behavior needs the disposable exercise.
+    """
+
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.create_function("statement_timestamp", 0, lambda: 100)
+        self.db.create_function("memory_ids", 1, lambda raw: json.dumps(json.loads(raw).get("memory_ids")))
+        self.db.create_function("jsonb_exists", 2, lambda raw, key: key in (json.loads(raw) or []))
+
+    def execute(self, statement, params):
+        query = str(statement).replace("interval '2160 hours'", "90")
+        query = query.replace("p.pins->'memory_ids'", "memory_ids(p.pins)")
+        return self.db.execute(query, params)
+
+    def test_memory_expiry_and_dependent_preview_match_owner_case_and_unconsumed_body(self):
+        self.db.executescript("""
+            CREATE TABLE ai_owner_memory(id, owner_id, case_id, text, expires_at, retired_at);
+            CREATE TABLE ai_previews(id, owner_id, case_id, pins, body, expires_at);
+            INSERT INTO ai_owner_memory VALUES
+                ('old','a','c','old text',100,NULL), ('live','a','c','live text',101,NULL),
+                ('other','b','c','other text',90,NULL), ('gone','a','c','[removed]',NULL,99);
+            INSERT INTO ai_previews VALUES
+                (1,'a','c','{"memory_ids":["old"]}','pending',105),
+                (2,'a','c','{"memory_ids":["live"]}','pending',105),
+                (3,'a','c','{"memory_ids":["other"]}','pending',105),
+                (4,'a','d','{"memory_ids":["old"]}','pending',105),
+                (5,'b','c','{"memory_ids":["old"]}','pending',105),
+                (6,'a','c','{"memory_ids":["old"]}',NULL,105),
+                (7,'a','c','{"memory_ids":["gone"]}','pending',105),
+                (8,'a','c','{}','pending',105),
+                (9,'a','c','{"memory_ids":["old"]}','pending',85);
+        """)
+        journal._retire_memory(self, "a")
+        self.assertEqual(self.db.execute("SELECT id,text,retired_at FROM ai_owner_memory ORDER BY id").fetchall(),
+                         [("gone", "[removed]", 99), ("live", "live text", None),
+                          ("old", "[removed]", 100), ("other", "other text", None)])
+        self.assertEqual(self.db.execute("SELECT id,expires_at FROM ai_previews WHERE expires_at<105 ORDER BY id")
+                         .fetchall(), [(1, 100), (7, 100), (9, 85)])
+        changed = self.db.total_changes
+        journal._retire_memory(self, "a")
+        self.assertEqual(self.db.total_changes, changed)
+
+    def test_compaction_retains_recent_unsettled_foreign_and_permanent_anchors(self):
+        self.db.executescript("""
+            CREATE TABLE ai_operations(id, owner_id, status, cost_micros, closed_at, settled_at, sequence);
+            CREATE TABLE ai_events(operation_id, sequence, type, created_at);
+            INSERT INTO ai_operations VALUES
+                (1,'a','completed',20,9,9,9), (2,'a','uncertain',NULL,1,NULL,9),
+                (3,'a','completed',10,9,10,9), (4,'a','running',NULL,NULL,NULL,9),
+                (5,'b','completed',10,9,9,9), (6,'a','reconciled',50,9,9,9);
+        """)
+        events = ["queued", "leased", "running", "completed", "reviewed", "promoted",
+                  "reviewed", "reviewed", "settled"]
+        self.db.executemany("INSERT INTO ai_events VALUES(?,?,?,?)", [
+            (op, index, event, 10 if index == 7 else 9)
+            for op in range(1, 7) for index, event in enumerate(events, 1)])
+        before = self.db.execute("SELECT * FROM ai_operations ORDER BY id").fetchall()
+        journal._compact_events(self, "a", 1)
+        self.assertEqual(self.db.execute("SELECT sequence FROM ai_events WHERE operation_id=1 ORDER BY sequence")
+                         .fetchall(), [(4,), (6,), (7,), (8,), (9,)])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ai_events WHERE operation_id<>1").fetchone(), (45,))
+        journal._compact_events(self, "a")
+        self.assertEqual(self.db.execute("SELECT operation_id,count(*) FROM ai_events GROUP BY 1 ORDER BY 1")
+                         .fetchall(), [(1, 5), (2, 9), (3, 9), (4, 9), (5, 9), (6, 5)])
+        self.assertEqual(self.db.execute("SELECT * FROM ai_operations ORDER BY id").fetchall(), before)
+        changed = self.db.total_changes
+        journal._compact_events(self, "a")
+        self.assertEqual(self.db.total_changes, changed)

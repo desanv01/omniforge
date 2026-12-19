@@ -51,12 +51,13 @@ def exercise(engine, *, disposable=False):
     answer = dict(outcome="insufficient_data", summary="Only a synthetic observation.",
                   claims=[], gaps=["More evidence needed."])
 
-    def prepare(role="investigator", *, parent=None, branch=False, reserve=250, tokens=100):
+    def prepare(role="investigator", *, parent=None, branch=False, reserve=250, tokens=100, memory=None):
         scope = {"chat": "standalone", "diagnostic": "diagnostic"}.get(role, "case")
         return j.preview(scope=scope, case_id=case if scope == "case" else None, role=role,
                          parent_id=parent, branch=branch, question="Synthetic question?", body=body,
                          pins=dict(estimated_input=tokens, max_tokens=50, generation=1,
-                                   case_revision=1 if scope == "case" else None, passages=[]),
+                                   case_revision=1 if scope == "case" else None, passages=[],
+                                   memory_ids=[] if memory is None else [str(memory)]),
                          reserve_micros=reserve)
 
     def queue(*args, **kwargs):
@@ -121,6 +122,35 @@ def exercise(engine, *, disposable=False):
     refuses("stale", prepare, parent=side["id"])
     history = j.export_history(case)
     check(len(history["threads"]) == 2, "portable history")
+    # Age only this disposable side branch. Review and promotion have separate
+    # timestamps, and the latter is required to resolve the parent timeline.
+    first_review = j.review(side["id"], "comment", "First observation")["review"]
+    refuses("conflict", j.review, side["id"], "agree", "Stale edit")
+    latest = j.review(side["id"], "agree", "Latest observation", expected=first_review)["review"]
+    refuses("conflict", j.review, side["id"], "disagree", "Another stale edit", expected=first_review)
+    with engine.begin() as c:
+        c.execute(text("""UPDATE ai_operations SET created_at=created_at-interval '91 days',
+            dispatched_at=dispatched_at-interval '91 days',closed_at=closed_at-interval '91 days',
+            settled_at=settled_at-interval '91 days' WHERE owner_id=:owner AND id=:id"""),
+            {"id": side["id"], "owner": user})
+        c.execute(text("""UPDATE ai_events SET created_at=created_at-interval '91 days'
+            WHERE operation_id=:id"""), {"id": side["id"]})
+    before = j.export_history(case)
+    check(recover(engine) == 0, "compaction does not add recovered operations")
+    with engine.connect() as c:
+        retained = c.execute(text("""SELECT sequence,type FROM ai_events
+            WHERE operation_id=:id ORDER BY sequence"""), {"id": side["id"]}).all()
+    check(retained == [(4, "completed"), (5, "promoted"), (7, "reviewed")], "old timeline anchors")
+    check(j.export_history(case) == before and j.get(side["id"])["cost_micros"] == 90,
+          "compaction preserves history and charge")
+    check(len(j.thread(op["thread_id"])["promotions"]) == 1, "promotion remains visible")
+    j.review(side["id"], "comment", "New review", expected=latest)
+    # Sequence 7 is itself more than 90 days old and now superseded.
+    check([e["sequence"] for e in j.events(side["id"], after=6)] == [8], "cursor after compaction")
+    check([e["sequence"] for e in j.events(side["id"], after=7)] == [8], "old cursor resumes")
+    check(not j.events(side["id"], after=8), "last event not redelivered")
+    check(len(j.events(ident)) == 5, "recent timeline intact")
+    check(j.approve(p["id"], "same", p["body_sha256"])["id"] == ident, "approval dedup intact")
     refuses("dependent_branch", j.update_thread, op["thread_id"], delete=True)
     j.update_thread(side["thread_id"], delete=True)
     refuses("not_found", j.get, side["id"])
@@ -136,9 +166,46 @@ def exercise(engine, *, disposable=False):
     check(recover(engine) == 1 and recover(engine) == 0, "recovery idempotent")
     check(j.budget()["reserved_micros"] == 250 and j.get(interrupted["id"])["status"] == "uncertain",
           "unresolved prior-day hold")
+    with engine.begin() as c:
+        c.execute(text("""UPDATE ai_operations SET created_at=created_at-interval '92 days',
+            dispatched_at=dispatched_at-interval '91 days',closed_at=closed_at-interval '91 days'
+            WHERE id=:id"""), {"id": interrupted["id"]})
+        c.execute(text("""UPDATE ai_events SET created_at=created_at-interval '91 days'
+            WHERE operation_id=:id"""), {"id": interrupted["id"]})
+    check(recover(engine) == 0 and len(j.events(interrupted["id"])) == 4
+          and j.budget()["reserved_micros"] == 250, "old unresolved detail and exposure retained")
     refuses("conflict", j.claim, interrupted["id"])
     check(j.reconcile(interrupted["id"])["cost_micros"] == 250, "conservative reconciliation")
     check(j.budget()["reserved_micros"] == 0, "released hold")
+    memory, foreign_memory = uuid4(), uuid4()
+    with engine.begin() as c:
+        c.execute(text("""INSERT INTO ai_owner_memory(id,owner_id,case_id,text,expires_at)
+            VALUES(:id,:owner,:case,'Synthetic reminder',clock_timestamp()+interval '1 hour')"""),
+            [{"id": memory, "owner": user, "case": case}, {"id": foreign_memory, "owner": foreign, "case": case}])
+    transient, dependent, fresh = prepare(), prepare(memory=memory), prepare()
+    queued = queue(memory=memory)
+    with engine.begin() as c:
+        c.execute(text("UPDATE ai_previews SET expires_at=clock_timestamp()-interval '1 second' WHERE id=:id"),
+                  {"id": transient["id"]})
+        c.execute(text("""UPDATE ai_owner_memory SET expires_at=clock_timestamp()-interval '1 second'
+            WHERE id IN (:a,:b)"""), {"a": memory, "b": foreign_memory})
+    j.budget()  # owner maintenance cannot retire a different principal's memory
+    with engine.connect() as c:
+        reminders = dict(c.execute(text("SELECT id,text FROM ai_owner_memory WHERE id IN (:a,:b)"),
+                                   {"a": memory, "b": foreign_memory}).all())
+        check(reminders == {memory: "[removed]", foreign_memory: "Synthetic reminder"}, "retirement isolation")
+        check(c.execute(text("""SELECT count(*) FROM ai_previews WHERE id IN (:a,:b)
+            AND body IS NULL AND question IS NULL AND pins='{}'::jsonb"""),
+            {"a": transient["id"], "b": dependent["id"]}).scalar_one() == 2, "unused previews cleared")
+    refuses("expired", j.approve, dependent["id"], str(uuid4()), dependent["body_sha256"])
+    check(j.get_preview(fresh["id"])["body"] == body, "fresh preview unaffected")
+    check(j.get(queued)["status"] == "expired" and j.get(queued)["cost_micros"] == 0,
+          "retired input cannot dispatch")
+    refuses("conflict", j.claim, queued)
+    check(recover(engine) == 0, "expired memory without active work is discovered")
+    with engine.connect() as c:
+        check(c.execute(text("""SELECT text FROM ai_owner_memory WHERE id=:id AND retired_at IS NOT NULL"""),
+                        {"id": foreign_memory}).scalar_one() == "[removed]", "maintenance tombstone")
     lost = start()
     access[0] = False
     refuses("forbidden", complete, lost)

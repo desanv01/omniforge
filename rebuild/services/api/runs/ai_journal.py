@@ -104,7 +104,54 @@ def _stop(conn, op_id, status, reason):
     _event(conn, op_id, status)
 
 
+# A preview can contain a copy of explicitly selected memory. Expire the
+# unsent copy too. An ID from a different user or case cannot retire a preview.
+_RETIRED_INPUT = """EXISTS (
+    SELECT 1 FROM ai_owner_memory m
+    WHERE m.owner_id=p.owner_id AND m.case_id=p.case_id
+    AND (m.retired_at IS NOT NULL OR m.expires_at<=statement_timestamp())
+    AND jsonb_exists(p.pins->'memory_ids',CAST(m.id AS text)))"""
+
+
+def _retire_memory(conn, owner):
+    # Preserve the ID and supersession chain so a replay cannot resurrect it.
+    conn.execute(sql("""UPDATE ai_owner_memory SET text='[removed]',retired_at=statement_timestamp()
+        WHERE owner_id=:owner AND retired_at IS NULL AND expires_at<=statement_timestamp()"""),
+        {"owner": owner})
+    conn.execute(sql(f"""UPDATE ai_previews AS p SET expires_at=statement_timestamp()
+        WHERE p.owner_id=:owner AND p.body IS NOT NULL AND p.expires_at>statement_timestamp()
+        AND {_RETIRED_INPUT}"""), {"owner": owner})
+
+
+# Keep every unresolved event, all settlement and promotion anchors, the last
+# review and the sequence high-water mark. Remaining sequence numbers are never
+# renumbered. A client can continue reading with any earlier 'after' cursor.
+_OLD_DETAIL = """FROM ai_operations o JOIN ai_events e ON e.operation_id=o.id
+    WHERE o.status IN ('completed','failed','expired','reconciled','paused','canceled')
+    AND o.cost_micros IS NOT NULL
+    AND o.closed_at < statement_timestamp() - interval '2160 hours'
+    AND o.settled_at < statement_timestamp() - interval '2160 hours'
+    AND e.created_at < statement_timestamp() - interval '2160 hours'
+    AND e.sequence < o.sequence AND (
+        e.type IN ('queued','leased','running') OR
+        (e.type='reviewed' AND EXISTS (
+            SELECT 1 FROM ai_events later WHERE later.operation_id=e.operation_id
+            AND later.type='reviewed' AND later.sequence>e.sequence)))"""
+
+
+def _compact_events(conn, owner, operation_id=None):
+    """Owner lock held. Compact at recovery, new work and individual history reads."""
+    target = ""
+    values = {"owner": owner}
+    if operation_id is not None:
+        target = " AND o.id=:operation"
+        values["operation"] = operation_id
+    conn.execute(sql(f"""DELETE FROM ai_events WHERE (operation_id,sequence) IN (
+        SELECT e.operation_id,e.sequence {_OLD_DETAIL} AND o.owner_id=:owner{target})"""), values)
+
+
 def _recover_owner(conn, owner):
+    _retire_memory(conn, owner)
     # A timed-out sender is never requeued. Keep the full reservation until
     # its fenced usage arrives or the owner explicitly accounts for the hold.
     rows = _many(conn, """SELECT o.id,o.dispatched_at FROM ai_operations o
@@ -120,7 +167,7 @@ def _recover_owner(conn, owner):
                 lease_until=NULL,closed_at=clock_timestamp() WHERE id=:id"""), {"id": row["id"]})
             _event(conn, row["id"], "uncertain")
     conn.execute(sql("""UPDATE ai_previews p SET body=NULL,question=NULL,pins='{}'::jsonb
-        WHERE owner_id=:owner AND expires_at<=clock_timestamp() AND body IS NOT NULL
+        WHERE owner_id=:owner AND expires_at<=statement_timestamp() AND body IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM ai_operations o WHERE o.preview_id=p.id)"""), {"owner": owner})
     return len(rows)
 
@@ -132,13 +179,18 @@ def _owner_lock(conn, owner):
 def recover(engine):
     """Startup and periodic maintenance. No return of content or resumption."""
     with engine.connect() as conn:
-        owners = conn.execute(sql("""SELECT owner_id FROM ai_operations WHERE closed_at IS NULL
-            UNION SELECT owner_id FROM ai_previews WHERE body IS NOT NULL AND expires_at<=clock_timestamp()""")).scalars().all()
+        owners = conn.execute(sql(f"""SELECT owner_id FROM ai_operations WHERE closed_at IS NULL
+            UNION SELECT owner_id FROM ai_owner_memory
+                WHERE retired_at IS NULL AND expires_at<=statement_timestamp()
+            UNION SELECT p.owner_id FROM ai_previews p WHERE p.body IS NOT NULL
+                AND (p.expires_at<=statement_timestamp() OR {_RETIRED_INPUT})
+            UNION SELECT o.owner_id {_OLD_DETAIL}""")).scalars().all()
     count = 0
     for owner in owners:
         with engine.begin() as conn:
             _owner_lock(conn, owner)
             count += _recover_owner(conn, owner)
+            _compact_events(conn, owner)
     return count
 
 
@@ -226,6 +278,8 @@ class Journal:
             row = self._get(conn, operation_id)
             if row["restored"]:
                 return []
+            if row["settled_at"] is not None:
+                _compact_events(conn, self.owner, operation_id)
             return _many(conn, """SELECT sequence,type,created_at FROM ai_events
                 WHERE operation_id=:id AND sequence>:after ORDER BY sequence LIMIT 128""",
                 id=operation_id, after=after)
@@ -299,6 +353,7 @@ class Journal:
             with self._tx(conn):
                 self._check(conn, case_id, write=True, revision=pins.get("case_revision"))
                 thread_id = self._context(conn, scope, case_id, thread_id, parent_id, branch, role)
+                _compact_events(conn, self.owner)
                 return _one(conn, """INSERT INTO ai_previews(id,owner_id,session_hash,scope,case_id,thread_id,
                     parent_id,branch,role,question,body,body_sha256,pins,reserve_micros) VALUES
                     (:id,:owner,:session,:scope,:case,:thread,:parent,:branch,:role,:question,:body,:sha,
@@ -526,7 +581,7 @@ class Journal:
             _event(conn, operation_id, "reconciled")
             return self._get(conn, operation_id)
 
-    def review(self, operation_id, decision, text):
+    def review(self, operation_id, decision, text, *, expected=None):
         _require(decision in ("agree", "disagree", "comment") and type(text) is str and len(text) <= 4000)
         _require(decision != "comment" or text.strip())
         with self._tx() as conn:
@@ -534,6 +589,7 @@ class Journal:
             _require(op["status"] == "completed" and op["case_id"] is not None, "conflict")
             review = {"decision": decision, "text": text}
             if op["review"] != review:
+                _require(op["review"] == expected, "conflict")
                 conn.execute(sql("UPDATE ai_operations SET review=CAST(:review AS jsonb) WHERE id=:id"),
                              {"review": _json(review), "id": operation_id})
                 _event(conn, operation_id, "reviewed")
