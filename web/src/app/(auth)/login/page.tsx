@@ -43,22 +43,24 @@ export default function LoginPage() {
   }, [termsOpen]);
 
   useEffect(() => {
-    // 已登录直接进主界面（静态导出下无 middleware 代劳这层跳转）。
-    const token = auth.getToken();
-    if (token) {
-      // localStorage 可能仍有凭据但 cookie 已丢失。先同步，再发起全新请求，
-      // 避免服务端守卫或路由缓存把跳转送回仍处于 checking 状态的登录页。
-      auth.setToken(token);
-      window.location.replace("/dashboard");
-      return;
-    }
-    api
-      .authStatus()
-      .then(({ initialized }) => {
+    const controller = new AbortController();
+    auth
+      .status(controller.signal)
+      .then(async ({ initialized, integrated }) => {
         if (!initialized) router.replace("/setup");
+        else if (integrated) {
+          if (await auth.session(controller.signal)) window.location.replace("/cases/");
+        } else {
+          const token = auth.getToken();
+          if (token) {
+            auth.setToken(token);
+            window.location.replace("/dashboard");
+          }
+        }
       })
-      .catch(() => setError(t("login.errorBackend")))
-      .finally(() => setChecking(false));
+      .catch(() => { if (!controller.signal.aborted) setError(t("login.errorBackend")); })
+      .finally(() => { if (!controller.signal.aborted) setChecking(false); });
+    return () => controller.abort();
   }, [router, t]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -70,9 +72,7 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("OmniForge", password);
-      auth.setToken(token);
-      window.location.replace("/dashboard");
+      window.location.replace(auth.accept(await api.login("OmniForge", password)));
     } catch {
       setError(t("login.errorCredential"));
     } finally {

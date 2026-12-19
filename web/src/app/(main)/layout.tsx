@@ -29,20 +29,61 @@ function readPref<T extends string>(key: string, allowed: readonly T[], fallback
 }
 
 export default function Layout({ children }: Readonly<{ children: ReactNode }>) {
-  // Client-side auth gate — replaces the Next proxy/middleware that static export
-  // disables. No token → bounce to /login; render nothing until confirmed so no
-  // protected UI (or its API calls) flashes for a logged-out visitor.
-  const [authed, setAuthed] = React.useState(false);
+  const [state, setState] = React.useState<"checking" | "ready" | "failed" | "logout-failed">("checking");
   React.useEffect(() => {
-    if (auth.getToken()) {
-      setAuthed(true);
-    } else {
-      // 客户端守卫认为未登录时，必须同时清掉 cookie：否则 proxy.ts 仅凭
-      // “cookie 存在”就把我们从 /login 又重定向回主界面，与本守卫来回弹跳
-      // 形成无限重定向 → 白屏（cookie 与 localStorage 不一致时触发）。
+    const controller = new AbortController();
+    const { signal } = controller;
+    let generation: string | undefined;
+    let signingOut = false;
+    let timer: number | undefined;
+    let channel: BroadcastChannel | undefined;
+    const leave = () => {
+      if (signal.aborted) return;
+      controller.abort();
+      setState("checking");
       auth.clearToken();
-      window.location.href = "/login";
-    }
+      window.location.replace("/login");
+    };
+    const verify = async () => {
+      try {
+        const current = await auth.session(signal);
+        if (signal.aborted || signingOut) return;
+        if (!current || (generation && generation !== current.session_id)) return leave();
+        generation = current.session_id;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(leave, Date.parse(current.expires_at) - Date.now());
+        setState("ready");
+      } catch {
+        if (!signal.aborted) setState("failed");
+      }
+    };
+    window.addEventListener("omniforge:auth-lost", leave, { signal });
+    window.addEventListener("omniforge:signing-out", () => {
+      signingOut = true;
+      setState("checking");
+    }, { signal });
+    window.addEventListener("omniforge:logout-failed", () => {
+      controller.abort();
+      setState("logout-failed");
+    }, { signal });
+    auth.status(signal).then(async (mode) => {
+      if (signal.aborted) return;
+      if (!mode.integrated) {
+        if (auth.getToken()) setState("ready");
+        else leave();
+        return;
+      }
+      channel = new BroadcastChannel("omniforge-owner");
+      channel.onmessage = leave;
+      window.addEventListener("focus", verify, { signal });
+      window.addEventListener("pageshow", verify, { signal });
+      await verify();
+    }).catch(() => { if (!signal.aborted) setState("failed"); });
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      channel?.close();
+    };
   }, []);
 
   const defaultOpen = typeof document === "undefined" ? true : getClientCookie("sidebar_state") !== "false";
@@ -57,7 +98,13 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
     PREFERENCE_DEFAULTS.sidebar_collapsible,
   );
 
-  if (!authed) return null;
+  if (state === "failed" || state === "logout-failed") {
+    return <main className="p-8" role="alert">
+      <p>{state === "failed" ? "Could not verify your session." : "Sign-out could not be confirmed."}</p>
+      <button type="button" className="underline" onClick={() => window.location.reload()}>Reconnect</button>
+    </main>;
+  }
+  if (state !== "ready") return null;
 
   return (
     <SidebarProvider

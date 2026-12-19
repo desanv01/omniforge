@@ -3,6 +3,7 @@
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
 // are passed through and formatted at the call site.
 
+import { auth, type SignInResult } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
@@ -107,7 +108,7 @@ import type {
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("artex_token");
+  return auth.isIntegrated() ? null : localStorage.getItem("artex_token");
 }
 
 export class HttpError extends Error {
@@ -132,7 +133,7 @@ export async function http<T>(path: string, init?: RequestInit, responseType: "j
     },
   });
   if (r.status === 401) {
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && !path.startsWith("/auth/")) {
       localStorage.removeItem("artex_token");
       document.cookie = "artex_token=; path=/; max-age=0";
       window.location.href = "/login";
@@ -179,6 +180,7 @@ function mockReport(_task?: string): string {
 }
 
 export function sseUrl(path: string): string {
+  if (auth.isIntegrated()) return path;
   const base =
     process.env.NEXT_PUBLIC_SSE_BASE ??
     (process.env.NODE_ENV !== "production" && typeof window !== "undefined"
@@ -230,8 +232,11 @@ export const api = {
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
-  login: (username: string, password: string) => post<{ token: string }>("/auth/login", { username, password }),
-  initPassword: (password: string) => post<{ token: string }>("/auth/init", { password }),
+  login: (username: string, password: string) => post<SignInResult>("/auth/login", { username, password }),
+  initPassword: (password: string, code?: string) => http<SignInResult>("/auth/init", {
+    method: "POST", body: JSON.stringify({ password }),
+    headers: code ? { "X-OmniForge-Setup": code } : {},
+  }),
   changePassword: (oldPassword: string, newPassword: string) =>
     post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
 
