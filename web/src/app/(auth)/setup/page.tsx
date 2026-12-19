@@ -16,15 +16,18 @@ export default function SetupPage() {
   const router = useRouter();
   const t = useTranslations("auth");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [paired, setPaired] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    api
-      .authStatus()
-      .then(({ initialized }) => {
+    auth
+      .status()
+      .then(({ initialized, integrated }) => {
+        setPaired(integrated);
         if (initialized) router.replace("/login");
       })
       .catch(() => setError(t("setup.errorBackend")))
@@ -44,9 +47,7 @@ export default function SetupPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.initPassword(password);
-      auth.setToken(token);
-      router.replace("/dashboard");
+      window.location.replace(auth.accept(await api.initPassword(password, paired ? code.trim() : undefined)));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("setup.errorInit"));
     } finally {
@@ -77,6 +78,16 @@ export default function SetupPage() {
             <p className="mx-auto max-w-xl text-muted-foreground">{t("setup.desc")}</p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {paired && (
+              <div className="space-y-1.5">
+                <Label htmlFor="setup-code">Owner setup code</Label>
+                <Input id="setup-code" type="password" required autoComplete="one-time-code"
+                  value={code} onChange={(e) => setCode(e.target.value)} aria-describedby="setup-help" />
+                <p id="setup-help" className="text-muted-foreground text-sm">
+                  Open setup-code.txt in your private OmniForge profile. This code is needed only at first setup.
+                </p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="password">{t("setup.newPassword")}</Label>
               <Input

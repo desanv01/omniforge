@@ -4295,6 +4295,7 @@
       "workspace": "security operations",
       "operations": "common tools",
       "dashboard": "Integration Status",
+      "cases": "Cases",
       "offensive": "Offensive",
       "offensive-overview": "Diagnosis status",
       "defensive": "Defensive",

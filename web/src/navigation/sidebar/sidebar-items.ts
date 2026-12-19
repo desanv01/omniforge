@@ -6,6 +6,7 @@ import {
   Brain,
   Bug,
   ClipboardList,
+  FolderKanban,
   FolderOpen,
   FolderSync,
   LayoutDashboard,
@@ -69,6 +70,7 @@ export const sidebarItems: NavGroup[] = [
     label: "OmniForge",
     items: [
       { id: "dashboard", title: "Overview", url: "/dashboard", icon: LayoutDashboard },
+      { id: "cases", title: "Cases", url: "/cases", icon: FolderKanban },
       {
         id: "offensive",
         title: "Offensive",

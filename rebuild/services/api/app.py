@@ -25,7 +25,7 @@ from services.api.investigator_search_routes import SearchBindings, build_router
 from services.api.contracts import (ArtifactAssociation, ArtifactPage, Capabilities, Capability, Case,
                                    CaseCreate, CasePage, DependencyHealth, ERROR_RESPONSES,
                                    ErrorEnvelope, Health)
-from services.api.db import MIGRATION, digest, engine_for, lock, migration_at, expected_schema, admit_runtime_engine, admit_runtime_connection
+from services.api.db import GROUP1_MIGRATION, MIGRATION, digest, engine_for, lock, migration_at, expected_schema, admit_runtime_engine, admit_runtime_connection
 from services.api.errors import Problem, response
 from services.api.settings import Settings
 from packages.contracts.evidence.capture import parse_capture
@@ -70,8 +70,16 @@ def _investigator_sources(settings, resolver):
 
 
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
-               runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None):
+               runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
+               group1_principal_id=None):
     expected_migration = expected_schema(expected_migration)
+    integrated = expected_migration == GROUP1_MIGRATION
+    if integrated:
+        if type(group1_principal_id) is not UUID or not group1_principal_id.int:
+            raise ValueError("Group 1 requires an explicit paired principal")
+        from services.api import case_restore, case_workspace
+    elif group1_principal_id is not None:
+        raise ValueError("Group 1 requires its explicit schema")
     if runtime_engine is not None:
         admit_runtime_engine(settings, runtime_engine)
     elif expected_migration != MIGRATION:
@@ -151,7 +159,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         except Exception:
             result = response(request_id, 500, "internal_error", "internal", "Request failed")
         result.headers["X-Request-ID"] = request_id
-        if preview_bindings is not None and re.fullmatch(
+        if integrated or preview_bindings is not None and re.fullmatch(
                 r"/api/v1/cases/[^/]+/artifacts/[^/]+/source/preview/?", request.scope.get("path", "")):
             result.headers["Cache-Control"] = "private, no-store"
         elif result.headers.get("Cache-Control") != "private, no-store":
@@ -192,10 +200,20 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
         token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         with engine().connect() as conn:
+            if integrated and migration_at(conn) != GROUP1_MIGRATION:
+                raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema")
             principal_id = conn.execute(text("SELECT id FROM principals WHERE token_hash=:hash"), {"hash": token_hash}).scalar_one_or_none()
         if principal_id is None:
             raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
         return PrincipalContext(principal_id, token_hash)
+
+    if integrated:
+        def paired_principal(request: Request, context=Depends(event_principal)):
+            if (context.principal_id != group1_principal_id or
+                    request.headers.getlist("x-omniforge-principal") != [str(group1_principal_id)]):
+                raise Problem(403, "pairing_mismatch", "forbidden", "Core pairing does not match")
+            return context
+        event_principal = paired_principal
 
     def principal(context=Depends(event_principal)):
         return context.principal_id
@@ -252,7 +270,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                       provider=DependencyHealth(status="unverified"), scheduler=DependencyHealth(status="unverified"),
                       migration_version=version)
 
-    @app.get("/api/v1/capabilities", response_model=Capabilities, operation_id="get_capabilities")
+    @app.get("/api/v1/capabilities", response_model=case_workspace.WorkspaceCapabilities if integrated else Capabilities,
+             operation_id="get_capabilities")
     def capabilities(principal_id=Depends(principal)):
         state = health()
         available = state.database.ready and state.artifacts.ready
@@ -268,17 +287,31 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 status="available" if available else "unverified",
                 reason="Explicit investigator answer endpoint supported; profile and case authorization are checked per request",
             )
+        if integrated:
+            features["case_workspace"] = Capability(status="available" if available else "unverified",
+                                                     reason="Cited notes and portable case packages")
+            return case_workspace.WorkspaceCapabilities(features=features, upload_limit=settings.upload_limit)
         return Capabilities(features=features)
+
+    if integrated:
+        case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
     def create_case(body: CaseCreate, principal_id=Depends(principal),
                     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128)):
+        if integrated:
+            case_workspace.portable_field("case title", body.title)
+            case_workspace.portable_field("objective", body.objective)
         if body.policy_profile_ref != "local-read-only-v1":
             raise Problem(422, "unknown_policy", "validation", "Policy profile is unsupported")
         fingerprint = digest(body.model_dump())
         with engine().begin() as conn:
+            if integrated:
+                case_workspace.guard_create(conn)
             replay = idem(conn, principal_id, "create_case", key, fingerprint)
             if replay is not None:
+                if integrated:
+                    require_grant(conn, principal_id, UUID(json.loads(replay.body)["id"]), write=True)
                 return replay
             case_id = uuid4()
             row = conn.execute(text("INSERT INTO cases(id,revision,title,objective,policy_profile_ref) VALUES(:id,1,:title,:objective,:policy_profile_ref) RETURNING *"), {"id": case_id, **body.model_dump()}).mappings().one()
@@ -337,16 +370,18 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     @app.post("/api/v1/cases/{case_id}/artifacts", response_model=ArtifactAssociation, status_code=201,
               responses={202: {"model": ArtifactAssociation, "description": "Durably staged; publication pending"}},
               openapi_extra=upload_schema, operation_id="upload_artifact")
-    async def upload_artifact(case_id: UUID, request: Request, principal_id=Depends(principal),
+    async def upload_artifact(case_id: UUID, request: Request, context=Depends(event_principal if integrated else principal),
                               expected_revision: int = Query(ge=1), captured_at: str | None = Query(default=None, max_length=40),
                               key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128)):
+        principal_id = context.principal_id if integrated else context
         with engine().connect() as conn:
             require_grant(conn, principal_id, case_id, write=True)
         try:
             capture = parse_capture(captured_at)
         except (ValueError, TypeError):
             raise Problem(422, "invalid_capture_time", "validation", "captured_at requires a valid RFC3339 timestamp and offset") from None
-        item = evidence.Upload(settings.artifact_root, request.headers.get("content-type", ""), settings.upload_limit)
+        upload = case_workspace.WorkspaceUpload if integrated else evidence.Upload
+        item = upload(settings.artifact_root, request.headers.get("content-type", ""), settings.upload_limit)
         await item.receive(request)
         fingerprint = digest({"hash": item.hash.hexdigest(), "bytes": item.size, "name": item.original_name,
                               "mime": item.media_type, "captured_at": captured_at,
@@ -354,11 +389,17 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         operation = "upload:" + str(case_id)
         association_id = uuid4()
         with engine().begin() as conn:
-            require_grant(conn, principal_id, case_id, write=True)
+            # Multipart reception can outlive the session or the write grant.
+            # Pin both in this transaction, including on an idempotent replay.
+            if integrated:
+                revision = case_restore.current_case(conn, context, case_id, write=True).revision
+            else:
+                require_grant(conn, principal_id, case_id, write=True)
             replay = idem(conn, principal_id, operation, key, fingerprint)
             if replay is not None:
                 return replay
-            revision = conn.execute(text("SELECT revision FROM cases WHERE id=:id FOR UPDATE"), {"id": case_id}).scalar_one()
+            if not integrated:
+                revision = conn.execute(text("SELECT revision FROM cases WHERE id=:id FOR UPDATE"), {"id": case_id}).scalar_one()
             if revision != expected_revision:
                 raise Problem(409, "stale_revision", "conflict", "Case revision is stale")
             conn.execute(text("INSERT INTO artifacts(id,sha256,bytes) VALUES(:id,:hash,:bytes) ON CONFLICT(sha256) DO NOTHING"), {"id": uuid4(), "hash": item.hash.hexdigest(), "bytes": item.size})
@@ -368,12 +409,22 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             conn.execute(text("UPDATE cases SET revision=revision+1,updated_at=now() WHERE id=:id"), {"id": case_id})
             result = ArtifactAssociation.model_validate(evidence.association(conn, association_id)).model_dump(mode="json")
             save_idem(conn, principal_id, operation, key, fingerprint, result, 202)
+        publication_admitted = not integrated
         try:
             with engine().begin() as conn:
+                if integrated:
+                    case_restore.current_case(conn, context, case_id, write=True)
+                    publication_admitted = True
                 conn.execute(text("SELECT id FROM artifact_associations WHERE id=:id FOR UPDATE"), {"id": association_id})
                 published = ArtifactAssociation.model_validate(evidence.publish(conn, settings.artifact_root, association_id)).model_dump(mode="json")
             return JSONResponse(published, status_code=201)
         except (Problem, OSError, SQLAlchemyError):
+            if not publication_admitted:
+                raise
+            if integrated:
+                # A rollback releases the locks. Recheck before disclosing pending metadata.
+                with engine().begin() as conn:
+                    case_restore.current_case(conn, context, case_id, write=True)
             return JSONResponse(result, status_code=202)
 
     @app.get("/api/v1/artifacts/{association_id}", response_model=ArtifactAssociation, operation_id="get_artifact_association")
@@ -384,11 +435,17 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     @app.get("/api/v1/artifacts/{association_id}/ranges", response_class=Response, operation_id="read_artifact_range",
              responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
                               "headers": {name: {"schema": {"type": "string"}} for name in ("X-Artifact-SHA256", "X-Start-Byte", "X-End-Byte", "X-Total-Bytes")}}})
-    def read_range(association_id: UUID, principal_id=Depends(principal), start_byte: int = Query(ge=0), end_byte: int = Query(gt=0)):
+    def read_range(association_id: UUID, context=Depends(event_principal if integrated else principal), start_byte: int = Query(ge=0), end_byte: int = Query(gt=0)):
+        principal_id = context.principal_id if integrated else context
         with engine().connect() as conn:
             item = permitted_association(conn, principal_id, association_id)
         read = bind_read_range(engine(), settings.artifact_root, principal_id, item["case_id"])
         data = read(association_id, item["sha256"], start_byte, end_byte)
+        if integrated:
+            with engine().begin() as conn:
+                case_restore.current_case(conn, context, item["case_id"])
+                if permitted_association(conn, principal_id, association_id) != item:
+                    raise Problem(409, "evidence_changed", "conflict", "Evidence changed during the read")
         return Response(data, media_type="application/octet-stream", headers={
             "X-Artifact-SHA256": item["sha256"], "X-Start-Byte": str(start_byte),
             "X-End-Byte": str(end_byte), "X-Total-Bytes": str(item["bytes"]),

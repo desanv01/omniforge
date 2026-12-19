@@ -139,7 +139,15 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	hash, _, _ := pg.GetSetting(authPassKey)
+	hash, _, err := pg.GetSetting(authPassKey)
+	if s.owner != nil {
+		if err != nil {
+			writeErr(w, 503, errMgmtPGUnavailable)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"initialized": hash != "", "integrated": true})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"initialized": hash != ""})
 }
 
@@ -149,9 +157,17 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	existing, _, _ := pg.GetSetting(authPassKey)
+	existing, _, err := pg.GetSetting(authPassKey)
+	if s.owner != nil && err != nil {
+		writeErr(w, 503, errMgmtPGUnavailable)
+		return
+	}
 	if existing != "" {
 		writeErr(w, 403, authErrPasswordAlreadySet)
+		return
+	}
+	if s.owner != nil && !s.owner.acceptsSetup(r) {
+		writeErr(w, 403, "Enter the setup code from the local owner profile")
 		return
 	}
 	var req struct {
@@ -164,6 +180,21 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		writeErr(w, 500, authErrPasswordHash)
+		return
+	}
+	if s.owner != nil {
+		// Concurrent first-run requests cannot overwrite the first owner's password.
+		result, err := pg.ExecContext(r.Context(), `INSERT INTO settings(key,value) VALUES ($1,$2)
+			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value WHERE settings.value=''`, authPassKey, string(hash))
+		if err != nil {
+			writeErr(w, 503, errMgmtPGUnavailable)
+			return
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			writeErr(w, 403, authErrPasswordAlreadySet)
+			return
+		}
+		s.issueOwnerSession(w, r, string(hash))
 		return
 	}
 	if err := pg.SetSetting(authPassKey, string(hash)); err != nil {
@@ -186,7 +217,8 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	if !verifyJWT(extractToken(r), s.jwtKey) {
+	// The integrated handler already checked the revocable application session.
+	if s.owner == nil && !verifyJWT(extractToken(r), s.jwtKey) {
 		writeErr(w, 401, authErrUnauthorized)
 		return
 	}
@@ -216,6 +248,10 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, authErrPasswordHash)
 		return
 	}
+	if s.owner != nil {
+		s.changeOwnerPassword(w, r, hash, string(newHash))
+		return
+	}
 	if err := pg.SetSetting(authPassKey, string(newHash)); err != nil {
 		writeErr(w, 500, authErrSaveFailedPrefix+err.Error())
 		return
@@ -223,7 +259,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// POST /api/auth/login — validates username/password and returns a JWT.
+// POST /api/auth/login — validates the same local owner in both modes.
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -248,6 +284,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
 		writeErr(w, 401, authErrBadCredential)
+		return
+	}
+	if s.owner != nil {
+		s.issueOwnerSession(w, r, hash)
 		return
 	}
 	tok, err := signJWT(s.jwtKey)

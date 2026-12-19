@@ -259,6 +259,11 @@ jobs:
               MigrationArchiveObservationCoreProof.artifact_root = None
               engine.dispose()
           PY
+      - name: Verify paired notes, export and restore with PostgreSQL
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: uv run --locked --no-sync python -B -m tests.integration.core.group1_cases
       - name: Verify bounded legacy case archive batch replay with PostgreSQL
         timeout-minutes: 3
         env:

@@ -10,9 +10,82 @@ export interface CurrentUser {
   role: string;
 }
 
+export type SignInResult = { token: string } | { authenticated: true; session_id: string };
+export interface OwnerSession {
+  authenticated: true;
+  session_id: string;
+  owner_scope: string;
+  paired: boolean;
+  expires_at: string;
+}
+
+let integrated = false;
+function retireOtherViews() {
+  const channel = new BroadcastChannel("omniforge-owner");
+  channel.postMessage("retire");
+  channel.close();
+}
+
 export const auth = {
+  isIntegrated: () => integrated,
+
+  async status(signal?: AbortSignal) {
+    if (process.env.NEXT_PUBLIC_MOCK === "1") return { initialized: true, integrated: false };
+    const response = await fetch("/api/auth/status", { cache: "no-store", redirect: "error", signal });
+    if (!response.ok) throw new Error("Unable to verify sign-in mode");
+    const status = await response.json();
+    if (typeof status?.initialized !== "boolean") throw new Error("Invalid sign-in status");
+    integrated = status.integrated === true;
+    if (integrated) this.clearToken();
+    return { initialized: status.initialized as boolean, integrated };
+  },
+
+  async session(signal?: AbortSignal): Promise<OwnerSession | null> {
+    const response = await fetch("/api/auth/session", { cache: "no-store", redirect: "error", signal });
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error("Session check failed");
+    const session = await response.json();
+    if (session?.authenticated !== true || !session.session_id ||
+        !(Date.parse(session.expires_at) > Date.now())) return null;
+    return session;
+  },
+
+  accept(result: SignInResult) {
+    if ("token" in result && !integrated && result.token) {
+      this.setToken(result.token);
+      return "/dashboard";
+    }
+    if ("authenticated" in result && result.authenticated === true && result.session_id) {
+      this.clearToken();
+      retireOtherViews();
+      return "/cases/";
+    }
+    throw new Error("Invalid sign-in response");
+  },
+
+  retire() {
+    retireOtherViews();
+    window.dispatchEvent(new Event("omniforge:auth-lost"));
+  },
+
+  async logout() {
+    if (integrated) {
+      window.dispatchEvent(new Event("omniforge:signing-out"));
+      try {
+        const response = await fetch("/api/auth/logout", { method: "POST", cache: "no-store", redirect: "error" });
+        if (!response.ok && response.status !== 401) throw new Error();
+      } catch {
+        window.dispatchEvent(new Event("omniforge:logout-failed"));
+        return;
+      }
+      retireOtherViews();
+    }
+    this.clearToken();
+    window.location.replace("/login");
+  },
+
   getToken(): string | null {
-    if (typeof window === "undefined") return null;
+    if (typeof window === "undefined" || integrated) return null;
     // Mock demo：无真实登录，返回一个假 token 让路由守卫放行、直接进主界面。
     return localStorage.getItem(TOKEN_KEY) ?? (process.env.NEXT_PUBLIC_MOCK === "1" ? "mock-demo" : null);
   },

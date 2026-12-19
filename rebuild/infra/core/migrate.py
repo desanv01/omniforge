@@ -1,4 +1,4 @@
-"""Closed forward-only 0008/0009/0010 targets; default remains API schema 0009.
+"""Closed forward-only targets through 0011. Default remains API schema 0009.
 
 0010 is opt-in preparation, not a change to normal API/install readiness. Keep
 historical journal callers on explicit 0008/0009 until coordinated integration.
@@ -9,11 +9,12 @@ from pathlib import Path
 STABLE = "0008_run_cancellation"
 JOURNAL = "0009_provider_diagnostics"
 OWNER_BINDING = "0010_owner_oidc_binding"
+GROUP1 = "0011_case_notes"
 DEFAULT = JOURNAL
-TARGETS = (STABLE, JOURNAL, OWNER_BINDING)
+TARGETS = (STABLE, JOURNAL, OWNER_BINDING, GROUP1)
 HISTORY = ("0001_core", "0002_capture", "0003_runs", "0004_run_execution",
            "0005_provider_profiles", "0006_profile_bindings", "0007_run_delivery", STABLE, JOURNAL,
-           OWNER_BINDING)
+           OWNER_BINDING, GROUP1)
 
 
 def current_revision():

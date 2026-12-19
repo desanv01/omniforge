@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { auth } from "@/lib/auth";
 import { api } from "@/lib/api";
 
 export function ChangePasswordDialog({
@@ -55,6 +56,7 @@ export function ChangePasswordDialog({
       .changePassword(oldPassword, newPassword)
       .then(() => {
         toast.success(t("success"));
+        if (auth.isIntegrated()) auth.retire();
         onOpenChange(false);
       })
       .catch((err) => toast.error(t("failed", { msg: (err as Error).message })))

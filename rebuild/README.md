@@ -1,5 +1,7 @@
 # OmniForge rebuild
 
+For the integrated Windows application, use the [Personal Cases guide](../docs/personal-cases.md). The instructions below describe the separate rebuild environment.
+
 OmniForge is being rebuilt as a personal evidence and investigation workspace.
 This Phase 1 foundation provides a local Python API, PostgreSQL case records,
 explicit case grants, bounded artifact uploads, exact byte-range access and

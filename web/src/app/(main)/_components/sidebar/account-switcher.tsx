@@ -34,8 +34,7 @@ export function AccountSwitcher({
   const [pwOpen, setPwOpen] = useState(false);
 
   function handleLogout() {
-    auth.clearToken();
-    window.location.href = "/login";
+    void auth.logout();
   }
 
   if (!activeUser) {

@@ -21,7 +21,8 @@ ROLE = "omniforge_b3c_receiver_v1"
 DATABASE = "omniforge_rebuild"
 HOST = "of-core-db"
 MIGRATION = "0009_provider_diagnostics"
-SOURCE_HEAD = "0010_owner_oidc_binding"  # Source graph only; runtime stays authority9.
+OWNER_BINDING = "0010_owner_oidc_binding"
+SOURCE_HEAD = "0011_case_notes"  # Source graph only. Runtime stays authority9.
 OWNER_PASSWORD = "ephemeral-worker-owner-ci-only"  # PUBLIC synthetic CI data.
 RECEIVER_PASSWORD = "ephemeral-worker-receiver-ci-only"
 APPLICATION = "omniforge-worker-authority-ci-v1"
@@ -40,19 +41,15 @@ def require(value):
 
 
 def require_migration_graph(script):
-    """Only historic 0009 or its one reviewed direct successor may be the head.
-
-    This gate never selects the install target: this runner still installs and
-    checks MIGRATION0009 explicitly, including when the source contains0010.
-    """
+    """Accept only the reviewed linear suffix while installing exactly 0009."""
     heads = script.get_heads()
-    require(heads in ([MIGRATION], [SOURCE_HEAD]))
-    node = script.get_revision(heads[0])
-    require(node is not None and node.revision == heads[0] and not node.dependencies)
-    if heads == [SOURCE_HEAD]:
-        require(type(node.down_revision) is str and node.down_revision == MIGRATION)
-        parent = script.get_revision(MIGRATION)
-        require(parent is not None and parent.revision == MIGRATION)
+    chain = (MIGRATION, OWNER_BINDING, SOURCE_HEAD)
+    require(len(heads) == 1 and heads[0] in chain)
+    for index, revision in enumerate(chain[:chain.index(heads[0])+1]):
+        node = script.get_revision(revision)
+        require(node is not None and node.revision == revision and not node.dependencies)
+        if index:
+            require(type(node.down_revision) is str and node.down_revision == chain[index-1])
 
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()

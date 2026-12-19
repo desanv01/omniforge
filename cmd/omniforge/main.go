@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -58,7 +59,10 @@ func run() int {
 	// to the frontend top bar.
 	server.BuildVersion = version
 
-	printBanner(*addr)
+	managed := os.Getenv("OMNIFORGE_CORE_PAIRING_FILE") != "" && os.Getenv("OMNIFORGE_OWNER_PIPE") == "1"
+	if !managed {
+		printBanner(*addr)
+	}
 
 	// capture backend logs into the in-memory sink (still to stderr) so the /logs
 	// page can show a live log stream. Do this first, to catch startup logs too.
@@ -90,6 +94,16 @@ func run() int {
 	defer stop()
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
+	// The personal launcher holds this anonymous pipe for the lifetime of
+	// the paired session. On Windows an owner exit must also close the HTTP
+	// listener, even when there is no console to send Ctrl+C.
+	if managed {
+		go func() {
+			var stop [1]byte
+			_, _ = os.Stdin.Read(stop[:])
+			shutdown(agent.AbortShutdown)
+		}()
+	}
 
 	mgr, err := server.NewManager(*dataDir, *proxy)
 	if err != nil {
@@ -115,9 +129,17 @@ func run() int {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Printf("Could not bind application listener: %v", err)
+		return 1
+	}
+	if managed {
+		fmt.Printf("OMNIFORGE-READY %s\n", listener.Addr())
+	}
 	go func() {
 		log.Printf("OmniForge %s backend listening on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}
 	}()

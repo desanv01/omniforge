@@ -107,8 +107,9 @@ type Server struct {
 	engine *Engine
 	ctx    context.Context
 
-	skillDir string // root directory for skill subdirectories
-	jwtKey   []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
+	skillDir string         // root directory for skill subdirectories
+	jwtKey   []byte         // HS256 signing key loaded from / generated into dataDir/jwt.key
+	owner    *ownerSessions // nil only for the standalone JWT API
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -219,6 +220,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	if profile, enabled := os.LookupEnv("OMNIFORGE_CORE_PAIRING_FILE"); enabled {
+		s.owner = newOwnerSessions(profile)
+	}
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
@@ -1016,6 +1020,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/intercept/tool-config", s.interceptSetToolConfig)
 	mux.HandleFunc("GET /api/intercept/judge", s.interceptGetJudgeConfig)
 	mux.HandleFunc("PUT /api/intercept/judge", s.interceptSetJudgeConfig)
+
+	// The integrated application has exactly one API authentication boundary.
+	// Never pass a rejected session through the standalone JWT middleware.
+	if s.owner != nil {
+		mux.HandleFunc("GET /api/auth/session", s.ownerSession)
+		mux.HandleFunc("POST /api/auth/logout", s.ownerLogout)
+		return s.integratedHandler(mux, s.webuiHandler())
+	}
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

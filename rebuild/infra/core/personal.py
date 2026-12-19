@@ -1,0 +1,270 @@
+"""Personal Windows profile. Start only the two explicitly provisioned databases."""
+import argparse
+from contextlib import contextmanager, ExitStack
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from ipaddress import ip_address
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+
+from infra.core import install_profile as profile, migrate
+from services.api import db
+from services.api.settings import Settings
+
+HOST = "127.0.0.1"
+need = profile.need
+
+
+def prepare(root, ports):
+    """Provision two disjoint, initially empty databases. Never adopt old data."""
+    profile.canonical(root, new=True)
+    root.mkdir()
+    ports.protect(root)
+    profile.write(root, "operation.lock", b"0", ports, fresh=True)
+    with ports.lock(root):
+        profile.write(root, "setup-code.txt", secrets.token_urlsafe(24).encode(), ports, fresh=True)
+        (root / "history-data").mkdir()
+        ids = {}
+        for name in ("history", "core"):
+            ids[name] = profile.prepare(root / name, ports)["installation_id"]
+        need(ids["history"] != ids["core"])
+        ids["principal_id"] = str(uuid4())
+        profile.write(root, "personal.json", profile.encoded(ids), ports, fresh=True)
+
+
+def _settings(root, ports):
+    data = profile.decode(profile.read(root, "config.json", ports))
+    return Settings(data["database_url"], Path(data["artifact_root"]))
+
+
+@contextmanager
+def _database(root, expected, ports):
+    # Hold the existing profile lock continuously across observation, start,
+    # use and verified stop. Never adopt an independently started service.
+    profile.checked(root, ports)
+    with ports.lock(root) as handle:
+        receipt = profile.checked(root, ports, lock_handle=handle)
+        need(receipt["installation_id"] == expected)
+        state = profile.owned(root, receipt, ports)
+        need(not state["Running"] and state["Status"] in ("created", "exited"), "already_running")
+        container = receipt["container_id"]
+        try:
+            deadline = ports.clock() + 90
+            ports.docker_call(["container", "start", container])
+            while True:
+                state = profile.owned(root, receipt, ports)
+                need(ports.clock() < deadline and state["Running"], "start_unconfirmed")
+                if state.get("Health", {}).get("Status") == "healthy":
+                    break
+                ports.pause()
+            yield _settings(root, ports)
+        finally:
+            state = profile.owned(root, receipt, ports)
+            if state["Running"]:
+                ports.docker_call(["container", "stop", "--time", "20", container])
+                state = profile.owned(root, receipt, ports)
+            need(not state["Running"] and state["Status"] == "exited" and state["Pid"] == 0
+                 and state["ExitCode"] == 0 and not state["OOMKilled"], "stop_unconfirmed")
+
+
+def _certificate(root, ports):
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization as fmt
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    now = datetime.now(timezone.utc)
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "OmniForge local core")])
+    certificate = (x509.CertificateBuilder().issuer_name(subject).subject_name(subject)
+        .public_key(key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=7))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address(HOST))]), False)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+        .sign(key, hashes.SHA256()))
+    profile.write(root, "core.key", key.private_bytes(fmt.Encoding.PEM, fmt.PrivateFormat.PKCS8,
+                  fmt.NoEncryption()), ports, fresh=True)
+    profile.write(root, "core.pem", certificate.public_bytes(fmt.Encoding.PEM), ports, fresh=True)
+    return certificate.fingerprint(hashes.SHA256()).hex()
+
+
+def _principal(settings, engine, principal, token):
+    migrate.upgrade(migrate.GROUP1, settings=settings, engine=engine)
+    with engine.begin() as conn:
+        db.admit_runtime_connection(settings, engine, conn)
+        digest = sha256(token.encode("ascii")).hexdigest()
+        # The setup process created this profile and reserved its ID. Only an
+        # empty installation may be initialized, never map by label or first row.
+        conn.execute(text("LOCK TABLE principals IN SHARE ROW EXCLUSIVE MODE"))
+        if not conn.execute(text("SELECT EXISTS(SELECT 1 FROM principals)")).scalar_one():
+            need(not conn.execute(text("SELECT EXISTS(SELECT 1 FROM cases)")).scalar_one())
+            conn.execute(text("INSERT INTO principals (id,label,token_hash) VALUES (:id,'owner',:digest)"),
+                         {"id": principal, "digest": digest})
+        need(conn.execute(text("SELECT token_hash FROM principals WHERE id=:id"),
+                          {"id": principal}).scalar_one() == digest, "pairing_mismatch")
+
+
+@contextmanager
+def _serve_core(root, session, ports, settings, principal):
+    import uvicorn
+    from services.api.app import create_app
+    token = profile.read(root / "core", "auth-token", ports).decode("ascii")
+    engine = db.engine_for(settings)
+    try:
+        _principal(settings, engine, principal, token)
+        from services.api.evidence import reconcile
+        reconcile(engine, settings.artifact_root, limit=20)
+        app = create_app(settings, runtime_engine=engine, expected_migration=db.GROUP1_MIGRATION,
+                         group1_principal_id=principal)
+        cert_hash = _certificate(session, ports)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind((HOST, 0))
+            port = listener.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(app, loop="asyncio", http="h11", ws="none",
+                ssl_certfile=str(session / "core.pem"), ssl_keyfile=str(session / "core.key"),
+                proxy_headers=False, lifespan="on", timeout_graceful_shutdown=10,
+                log_config=None, access_log=False, log_level="warning"))
+            finished = threading.Event()
+
+            def serve():
+                server.run(sockets=[listener])
+                finished.set()
+
+            worker = threading.Thread(target=serve, name="personal-core")
+            worker.start()
+            try:
+                deadline = time.monotonic() + 20
+                while not server.started:
+                    need(worker.is_alive() and time.monotonic() < deadline, "core_start_failed")
+                    time.sleep(0.05)
+                profile.write(session, "pair.json", profile.encoded({
+                    "base_url": f"https://{HOST}:{port}", "principal_id": str(principal),
+                    "token": token, "tls_sha256": cert_hash}), ports, fresh=True)
+                yield server
+            finally:
+                server.should_exit = True
+                worker.join(20)
+                need(not worker.is_alive() and finished.is_set(), "core_stop_unconfirmed")
+    finally:
+        if engine.pool.checkedout() == 0:
+            engine.dispose()
+        else:
+            raise profile.ProfileError("outstanding_checkouts")
+
+
+def _child_environment(root, session, ports, history):
+    allowed = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "SYSTEMDRIVE", "USERPROFILE", "LOCALAPPDATA", "APPDATA"}
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    url = make_url(history.database_url).set(drivername="postgresql").update_query_dict({"sslmode": "disable"})
+    env.update(ARTEX_PG_DSN=url.render_as_string(hide_password=False),
+               ARTEX_CONFIG=str(session / "no-external-config.json"),
+               OMNIFORGE_CORE_PAIRING_FILE=str(session / "pair.json"),
+               OMNIFORGE_SETUP_SHA256=sha256(profile.read(root, "setup-code.txt", ports)).hexdigest(),
+               OMNIFORGE_OWNER_PIPE="1")
+    return env
+
+
+@contextmanager
+def _entry(root, session, ports, history, port):
+    binary = root / "omniforge.exe"
+    profile.node(binary)
+    ports.private(binary)
+    env = _child_environment(root, session, ports, history)
+    process = subprocess.Popen([str(binary), "-addr", f"{HOST}:{port}", "-proxy=",
+        "-data", str(root / "history-data")], cwd=root, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    ready = threading.Event()
+
+    def consume():
+        with process.stdout:
+            expected = f"OMNIFORGE-READY {HOST}:{port}".encode("ascii")
+            while chunk := process.stdout.readline(512):
+                if chunk.rstrip(b"\r\n") == expected:
+                    ready.set()
+
+    reader = threading.Thread(target=consume, name="entry-readiness")
+    try:
+        reader.start()
+        deadline = time.monotonic() + 40
+        while not ready.wait(0.1):
+            need(process.poll() is None and time.monotonic() < deadline, "entry_not_ready")
+        need(process.poll() is None, "entry_not_ready")
+        yield process
+    finally:
+        try:
+            process.stdin.close()
+        finally:
+            try:
+                need(process.wait(timeout=15) == 0, "entry_abnormal_exit")
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+                raise profile.ProfileError("entry_forced_stop") from None
+            finally:
+                if reader.ident is not None:
+                    reader.join(5)
+                    need(not reader.is_alive(), "entry_reader_unconfirmed")
+                else:
+                    process.stdout.close()
+
+
+@contextmanager
+def application(root, ports, port, *, history_only=False):
+    import tempfile
+    profile.canonical(root)
+    ports.private(root, protected=True)
+    profile.node(root / "history-data", directory=True)
+    need(1024 <= port <= 65535, "invalid_port")
+    with ports.lock(root), ExitStack() as stack:
+        ids = profile.decode(profile.read(root, "personal.json", ports))
+        need(ids["history"] != ids["core"])
+        history = stack.enter_context(_database(root / "history", ids["history"], ports))
+        session = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
+        ports.protect(session)
+        server = None
+        if not history_only:
+            settings = stack.enter_context(_database(root / "core", ids["core"], ports))
+            server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"])))
+        go = stack.enter_context(_entry(root, session, ports, history, port))
+        yield go, server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "run", "history-only"))
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--port", type=int, default=8787)
+    args = parser.parse_args()
+    try:
+        ports = profile.WindowsPorts()
+        if args.action == "prepare":
+            prepare(args.root, ports)
+            print("Prepared. Install the static executable in the owner profile before running.")
+            return 0
+        with application(args.root, ports, args.port, history_only=args.action == "history-only") as (go, _):
+            try:
+                print(f"Ready at http://{HOST}:{args.port}/login/ (Ctrl+C to close)", flush=True)
+                while go.poll() is None:
+                    time.sleep(0.3)
+            except KeyboardInterrupt:
+                pass
+        return 0
+    except Exception as failure:
+        code = failure.code if type(failure) is profile.ProfileError else "startup_or_shutdown_unconfirmed"
+        print(f"Personal profile unavailable ({code}). Check the profile status before retrying.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

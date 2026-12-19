@@ -10,6 +10,8 @@
 
 [Quick start](#quick-start) · [Features](#features) · [Development](#development) · [Documentation](#documentation)
 
+[Personal Cases on Windows](docs/personal-cases.md) · Local sign-in, cited evidence, case export and recovery
+
 </div>
 
 OmniForge brings vulnerability testing, evidence-based incident investigation, and detection rule evaluation into one web application. It uses a Go backend, a statically exported Next.js interface, and PostgreSQL. English is the default interface and agent response language.
