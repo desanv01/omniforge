@@ -1,5 +1,8 @@
 "use client";
 
+import { LegacyNotice } from "@/features/investigations/pages";
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import {
@@ -1279,7 +1282,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
 
   const active = sessions.find((s) => s.id === activeId) ?? { ...MAIN_SESSION, title: t("title.main", { n: 1 }) };
   const side = useSideQuestions(
-    active.role === "mainagent"
+    auth.isIntegrated() ? null : active.role === "mainagent"
       ? `/api/tasks/${taskId}/chat`
       : active.role === "worker" && !active.inherited && active.intent_id
         ? `/api/tasks/${taskId}/intents/${active.intent_id}`
@@ -1777,7 +1780,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   titleEl
                 );
               })()}
-              <SideQuestionButton side={side} />
+              {!auth.isIntegrated() && <SideQuestionButton side={side} />}
               {activeResolution && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -1938,7 +1941,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 )}
               </div>
             </ScrollArea>
-            {isMain ? (
+            {auth.isIntegrated() ? <LegacyNotice /> : isMain ? (
               <div className="border-t p-3">
                 {attachments.length > 0 && (
                   <div className="mb-2 flex flex-wrap gap-1.5">

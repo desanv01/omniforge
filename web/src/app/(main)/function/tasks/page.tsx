@@ -1,5 +1,7 @@
 "use client";
 
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import Link from "next/link";
@@ -247,6 +249,7 @@ const PAUSABLE_STATUSES = new Set<TaskStatus>(["created", "queued", "running"]);
 const ARCHIVABLE_STATUSES = new Set<TaskStatus>(["paused", "done", "failed", "timeout"]);
 
 function taskControlAction(status: TaskStatus): "pause" | "resume" | null {
+  if (auth.isIntegrated()) return null;
   if (status === "paused") return "resume";
   if (PAUSABLE_STATUSES.has(status)) return "pause";
   return null;
@@ -3253,7 +3256,7 @@ function CreateTaskSheet({
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button size="sm">
+        <Button size="sm" disabled={auth.isIntegrated()}>
           <PlusIcon /> {t("create.newTask")}
         </Button>
       </SheetTrigger>
@@ -3452,7 +3455,7 @@ function CreateTaskSheet({
           <SheetClose asChild>
             <Button variant="outline">{t("create.cancel")}</Button>
           </SheetClose>
-          <Button onClick={createTask} disabled={creating || uploading}>
+          <Button onClick={createTask} disabled={creating || uploading || auth.isIntegrated()}>
             {creating && <Spinner data-icon="inline-start" />}
             {creating ? t("create.creating") : t("create.create")}
           </Button>

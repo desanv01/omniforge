@@ -1,5 +1,7 @@
 "use client";
 
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import Link from "next/link";
@@ -368,7 +370,7 @@ function TaskDetailInner() {
             {task.id}
           </code>
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
-          <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+          {!auth.isIntegrated() && <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />}
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
           {canArchive ? (
             <AlertDialog>
@@ -392,7 +394,7 @@ function TaskDetailInner() {
               <TooltipContent>{archiveDisabledReason}</TooltipContent>
             </Tooltip>
           )}
-          <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
+          <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal || auth.isIntegrated()}>
             {controlIcon}
             {controlLabel}
           </Button>

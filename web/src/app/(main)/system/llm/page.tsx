@@ -1,5 +1,8 @@
 "use client";
 
+import { PersonalAI } from "@/features/investigations/pages";
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import {
@@ -723,6 +726,10 @@ function ProfileSheet({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function LLMPage() {
+  return auth.isIntegrated() ? <PersonalAI settings /> : <LegacyLLMPage />;
+}
+
+function LegacyLLMPage() {
   const t = useTranslations("llmPage");
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [pool, setPool] = React.useState<LLMPoolStatus | null>(null);

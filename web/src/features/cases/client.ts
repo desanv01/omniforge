@@ -128,6 +128,25 @@ export class CaseError extends Error {
 }
 
 function problem(status: number, code?: unknown) {
+  if (code === "sensitive_content")
+    return new CaseError("Remove credentials from your selection and question before preparing a request.", status);
+  if (code === "ai_budget")
+    return new CaseError("This request exceeds the current budget. Check usage and outstanding holds.", status);
+  if (code === "ai_expired" || code === "ai_stale" || code === "case_changed" || code === "stale_selection")
+    return new CaseError("The reviewed context is no longer current. Refresh and prepare a new preview.", status);
+  if (code === "ai_busy")
+    return new CaseError("Another request is still active. Check history before trying again.", status);
+  if (code === "credential_unavailable")
+    return new CaseError("Check the current credential in AI & privacy before sending.", status);
+  if (code === "ai_dependent_branch")
+    return new CaseError("Review and remove dependent side threads before deleting their parent.", status);
+  if (code === "ai_conflict")
+    return new CaseError(
+      "This operation conflicts with the latest saved state. Refresh history before continuing.",
+      status,
+    );
+  if (code === "context_too_large" || code === "invalid_context")
+    return new CaseError("Choose shorter passages with complete UTF-8 byte boundaries.", status);
   if (code === "case_not_portable")
     return new CaseError(
       "Export requires complete originals, supported metadata and resolved citations within the package limits.",
@@ -160,7 +179,7 @@ function problem(status: number, code?: unknown) {
   return new CaseError(messages[status] ?? "The service could not complete this request.", status);
 }
 
-function verify(ok: unknown): asserts ok {
+export function verify(ok: unknown): asserts ok {
   if (!ok) throw new CaseError("The returned record did not match the request. Refresh and check the original.");
 }
 
@@ -214,12 +233,12 @@ export function getSession(signal: AbortSignal) {
   return transport(null).read(signal, "/api/auth/session", session);
 }
 
-async function digest(bytes: ArrayBuffer) {
+export async function digest(bytes: ArrayBuffer) {
   const sum = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function json(body: unknown, key?: string): RequestInit {
+export function json(body: unknown, key?: string): RequestInit {
   const headers = new Headers({ "Content-Type": "application/json" });
   if (key) headers.set("Idempotency-Key", key);
   return { method: "POST", body: JSON.stringify(body), headers };
@@ -295,6 +314,19 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
   };
   return {
     signal,
+    ai: {
+      read<T>(path: string, schema: z.ZodType<T>, init?: RequestInit) {
+        verify(path.startsWith("/") && !path.includes(".."));
+        return read(signal, "/api/v1/ai" + path, schema, init);
+      },
+      async report(operationId: string) {
+        const response = await request(signal, "/api/v1/ai/operations/" + id.parse(operationId) + "/report.md");
+        const blob = await response.blob();
+        signal.throwIfAborted();
+        verify(blob.size > 0 && !blob.type.includes("text/html"));
+        saveFile(blob, "investigation-" + operationId + ".md");
+      },
+    },
     getCase,
     getArtifact,
     capabilities: () => read(signal, "/api/v1/capabilities", capabilities),
@@ -479,7 +511,11 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         return saved;
       });
     },
-    async download(caseId: string, kind: "package" | "report.md" | "historical", version?: number) {
+    async download(
+      caseId: string,
+      kind: "package" | "investigation-package" | "report.md" | "historical",
+      version?: number,
+    ) {
       const historic = kind === "historical";
       const path = historic
         ? `${old}/${encodeURIComponent(caseId)}/export`
@@ -491,12 +527,8 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       if (!historic)
         verify(response.headers.get("X-OmniForge-Package-SHA256") === (await digest(await blob.arrayBuffer())));
       signal.throwIfAborted();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = (historic ? "defensive-case-" : "case-") + caseId + (kind === "report.md" ? ".md" : ".json");
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      const prefix = historic ? "defensive-case-" : kind === "investigation-package" ? "investigations-" : "case-";
+      saveFile(blob, prefix + caseId + (kind === "report.md" ? ".md" : ".json"));
     },
     async preview(file: File) {
       if (file.size === 0 || file.size > packageMax) throw new CaseError("Choose a case package of up to 96 MiB.");
@@ -527,3 +559,12 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
   };
 }
 export type Client = ReturnType<typeof client>;
+
+function saveFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}

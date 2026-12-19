@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { BookOpen, Download, FileDown, NotebookPen, RefreshCw, Search } from "lucide-react";
+import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Investigation } from "@/features/investigations/investigation";
 
 import {
   type Artifact,
@@ -69,6 +71,8 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
 }
 
 export function Workspace(props: WorkspaceProps & { id: string }) {
+  const t = useTranslations("flashInvestigation");
+  const [investigate, setInvestigate] = useState(false);
   const { id } = props;
   const work = useWork(props);
   const { run, setMessage } = work;
@@ -246,237 +250,271 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
       )}
       {pending && <Notice>{pending}</Notice>}
       <Feedback work={work} />
-      <div className="grid min-w-0 gap-5 border-t pt-5 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
-        <Origins
-          limit={limit}
+      <fieldset className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1" aria-label={t("workspace")}>
+        <Button
+          variant={!investigate ? "outline" : "ghost"}
+          aria-pressed={!investigate}
+          disabled={busy}
+          onClick={() => setInvestigate(false)}
+        >
+          {t("notes")}
+        </Button>
+        <Button
+          variant={investigate ? "outline" : "ghost"}
+          aria-pressed={investigate}
+          disabled={busy}
+          onClick={() => setInvestigate(true)}
+        >
+          {t("investigate")}
+        </Button>
+      </fieldset>
+      {investigate ? (
+        <Investigation
+          key={item.id + "/" + item.revision}
+          api={props.api}
+          deny={props.deny}
+          item={item}
           origins={origins}
-          files={files}
-          selected={selected}
-          disabled={blocked}
-          choose={(value) => {
-            setFiles(value);
-            work.clear();
-          }}
-          toggle={(a) => {
-            setResult(undefined);
-            setUnchecked((ids) => (ids.includes(a.id) ? ids.filter((v) => v !== a.id) : [...ids, a.id]));
-          }}
-          upload={upload}
-          read={read}
+          passage={passage}
         />
-        <div className="min-w-0 space-y-5 lg:border-l lg:pl-5">
-          <section className="space-y-3">
-            <h3 className="font-semibold text-base">Find a passage</h3>
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                search(null);
-              }}
-            >
-              <Input
-                type="search"
-                className="h-9 min-w-0 flex-1"
-                aria-label="Literal search"
-                placeholder="Search exact text"
-                maxLength={256}
-                disabled={blocked || !selected.length}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setResult(undefined);
+      ) : (
+        <div className="grid min-w-0 gap-5 border-t pt-5 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
+          <Origins
+            limit={limit}
+            origins={origins}
+            files={files}
+            selected={selected}
+            disabled={blocked}
+            choose={(value) => {
+              setFiles(value);
+              work.clear();
+            }}
+            toggle={(a) => {
+              setResult(undefined);
+              setUnchecked((ids) => (ids.includes(a.id) ? ids.filter((v) => v !== a.id) : [...ids, a.id]));
+            }}
+            upload={upload}
+            read={read}
+          />
+          <div className="min-w-0 space-y-5 lg:border-l lg:pl-5">
+            <section className="space-y-3">
+              <h3 className="font-semibold text-base">Find a passage</h3>
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  search(null);
                 }}
-              />
-              <Button type="submit" size="lg" disabled={blocked || !query.trim() || !selected.length}>
-                <Search />
-                Search
-              </Button>
-            </form>
-            <p className="text-muted-foreground text-xs">
-              {selected.length} selected · Case-sensitive · 32 files, 128 KiB each, 1 MiB combined
-            </p>
-            {result && (
-              <div className="rounded-lg border">
-                <p role="status" className="bg-muted/50 px-3 py-2 text-sm">
-                  {result.matches.length} of {result.total_matches} matches in selected evidence
-                  {result.has_more ? " · More available" : ""}
-                </p>
-                <ol className="max-h-64 divide-y overflow-y-auto">
-                  {result.matches.map((match, i) => {
-                    const a = selected.find((origin) => origin.id === match.association_id);
-                    if (!a) return null;
-                    return (
-                      <li key={match.location_id}>
-                        <button
-                          type="button"
-                          className="flex w-full flex-wrap items-center gap-2 p-3 text-left hover:bg-muted focus-visible:outline-offset-[-3px]"
-                          disabled={blocked}
-                          onClick={() => read(a, match.start, match.end, { text: query })}
-                        >
-                          <span className="min-w-0 flex-1 basis-32">
-                            <span className="font-medium">{a.original_name}</span>
-                            <span className="mt-1 block font-mono text-muted-foreground text-xs">
-                              {a.id.slice(0, 8)} · bytes [{match.start}, {match.end})
-                            </span>
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 text-sm">
-                            <BookOpen className="size-4" aria-hidden />
-                            Open match {i + 1}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ol>
-                {result.has_more && (
-                  <Button variant="ghost" disabled={blocked} onClick={() => search(result.next_cursor)}>
-                    More matches
-                  </Button>
-                )}
-              </div>
-            )}
-          </section>
-          {!passage && draft && !busy && (
-            <section aria-label="Unresolved draft" className="space-y-3 rounded-xl border p-4">
-              <h3 className="font-semibold">Draft retained for its original citation</h3>
-              <p className="font-mono text-muted-foreground text-xs">
-                Association {draft.origin.id} · revision {draft.origin.revision} · bytes [{draft.start}, {draft.end})
-              </p>
-              <p className="whitespace-pre-wrap">{draft.text}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={blocked}
-                  onClick={() => read(draft.origin, draft.start, draft.end, { digest: draft.digest })}
-                >
-                  Retry original citation
-                </Button>
-                <Button variant="outline" onClick={discard}>
-                  Discard draft
-                </Button>
-              </div>
-            </section>
-          )}
-          {passage && (
-            <ScrollTarget key={`${passage.origin.id}/${passage.start}/${passage.end}`}>
-              <section aria-label="Selected passage" className="space-y-3 rounded-xl border bg-card p-4">
-                <div className="space-y-1">
-                  <h3 className="font-semibold">{passage.origin.original_name}</h3>
-                  <p className="font-mono text-muted-foreground text-xs">
-                    Bytes [{passage.start}, {passage.end}) · end excluded · origin {passage.origin.id.slice(0, 8)}
-                  </p>
-                </div>
-                <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed [overflow-wrap:anywhere]">
-                  {passage.before}
-                  <mark className="bg-yellow-200 text-zinc-950">{passage.text}</mark>
-                  {passage.after}
-                </pre>
-                <details>
-                  <summary className="cursor-pointer text-muted-foreground text-xs">Citation details</summary>
-                  <div className="mt-2 space-y-1 font-mono text-xs">
-                    <p>
-                      Association {passage.origin.id} · revision {passage.origin.revision}
-                    </p>
-                    <p>File SHA-256 {passage.origin.sha256}</p>
-                    <p>Passage SHA-256 {passage.digest}</p>
-                  </div>
-                </details>
-                <form
-                  className="grid gap-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    save(passage);
+              >
+                <Input
+                  type="search"
+                  className="h-9 min-w-0 flex-1"
+                  aria-label="Literal search"
+                  placeholder="Search exact text"
+                  maxLength={256}
+                  disabled={blocked || !selected.length}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setResult(undefined);
                   }}
-                >
-                  <label htmlFor="case-note" className="grid gap-1.5 font-medium">
-                    Note text
-                    <Textarea
-                      id="case-note"
-                      disabled={blocked}
-                      maxLength={4000}
-                      required
-                      value={draft?.text ?? ""}
-                      className="min-h-20 font-normal"
-                      placeholder="What does this passage show?"
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setDraft((previous) => editDraft(previous, passage, value));
-                      }}
-                    />
-                  </label>
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
-                      {draft ? "Discard draft" : "Close passage"}
+                />
+                <Button type="submit" size="lg" disabled={blocked || !query.trim() || !selected.length}>
+                  <Search />
+                  Search
+                </Button>
+              </form>
+              <p className="text-muted-foreground text-xs">
+                {selected.length} selected · Case-sensitive · 32 files, 128 KiB each, 1 MiB combined
+              </p>
+              {result && (
+                <div className="rounded-lg border">
+                  <p role="status" className="bg-muted/50 px-3 py-2 text-sm">
+                    {result.matches.length} of {result.total_matches} matches in selected evidence
+                    {result.has_more ? " · More available" : ""}
+                  </p>
+                  <ol className="max-h-64 divide-y overflow-y-auto">
+                    {result.matches.map((match, i) => {
+                      const a = selected.find((origin) => origin.id === match.association_id);
+                      if (!a) return null;
+                      return (
+                        <li key={match.location_id}>
+                          <button
+                            type="button"
+                            className="flex w-full flex-wrap items-center gap-2 p-3 text-left hover:bg-muted focus-visible:outline-offset-[-3px]"
+                            disabled={blocked}
+                            onClick={() => read(a, match.start, match.end, { text: query })}
+                          >
+                            <span className="min-w-0 flex-1 basis-32">
+                              <span className="font-medium">{a.original_name}</span>
+                              <span className="mt-1 block font-mono text-muted-foreground text-xs">
+                                {a.id.slice(0, 8)} · bytes [{match.start}, {match.end})
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-sm">
+                              <BookOpen className="size-4" aria-hidden />
+                              Open match {i + 1}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {result.has_more && (
+                    <Button variant="ghost" disabled={blocked} onClick={() => search(result.next_cursor)}>
+                      More matches
                     </Button>
-                    <Button disabled={blocked || !draft?.text.trim() || notes.length >= 128} type="submit">
-                      <NotebookPen />
-                      Save note
-                    </Button>
-                  </div>
-                </form>
+                  )}
+                </div>
+              )}
+            </section>
+            {!passage && draft && !busy && (
+              <section aria-label="Unresolved draft" className="space-y-3 rounded-xl border p-4">
+                <h3 className="font-semibold">Draft retained for its original citation</h3>
+                <p className="font-mono text-muted-foreground text-xs">
+                  Association {draft.origin.id} · revision {draft.origin.revision} · bytes [{draft.start}, {draft.end})
+                </p>
+                <p className="whitespace-pre-wrap">{draft.text}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={blocked}
+                    onClick={() => read(draft.origin, draft.start, draft.end, { digest: draft.digest })}
+                  >
+                    Retry original citation
+                  </Button>
+                  <Button variant="outline" onClick={discard}>
+                    Discard draft
+                  </Button>
+                </div>
               </section>
-            </ScrollTarget>
-          )}
-          <section className="space-y-3 border-t pt-4">
-            <h3 className="font-semibold text-base">
-              Saved notes <span className="font-normal text-muted-foreground">{notes.length}</span>
-            </h3>
-            {!notes.length && (
-              <p className="text-muted-foreground">Open a match or a byte range to write your first cited note.</p>
             )}
-            <div className="divide-y">
-              {notes.map((n) => (
-                <article key={n.id} className="space-y-2 py-3 first:pt-0">
-                  <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-                    <span className="rounded bg-muted px-2 py-1 font-medium text-foreground">Unverified</span>
-                    <span>
-                      {n.author} · {date(n.created_at)} · case revision {n.case_revision}
-                    </span>
+            {passage && (
+              <ScrollTarget key={`${passage.origin.id}/${passage.start}/${passage.end}`}>
+                <section aria-label="Selected passage" className="space-y-3 rounded-xl border bg-card p-4">
+                  <div className="space-y-1">
+                    <h3 className="font-semibold">{passage.origin.original_name}</h3>
+                    <p className="font-mono text-muted-foreground text-xs">
+                      Bytes [{passage.start}, {passage.end}) · end excluded · origin {passage.origin.id.slice(0, 8)}
+                    </p>
                   </div>
-                  <p className="whitespace-pre-wrap">{n.text}</p>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1 basis-40">
-                      <p className="text-sm">{origins.find((a) => a.id === n.association_id)?.original_name}</p>
-                      <p className="font-mono text-muted-foreground text-xs">
-                        {n.association_id.slice(0, 8)} · bytes [{n.start_byte}, {n.end_byte})
-                      </p>
-                    </div>
-                    {n.resolved ? (
-                      <Button
-                        variant="outline"
-                        disabled={blocked}
-                        onClick={() =>
-                          read(
-                            { id: n.association_id, revision: n.association_revision, sha256: n.sha256 },
-                            n.start_byte,
-                            n.end_byte,
-                            { digest: n.passage_sha256 },
-                          )
-                        }
-                      >
-                        <BookOpen />
-                        Reopen citation
-                      </Button>
-                    ) : (
-                      <span className="font-medium text-amber-700 dark:text-amber-300">Unresolved citation</span>
-                    )}
-                  </div>
-                  <details className="text-muted-foreground text-xs">
-                    <summary className="cursor-pointer">Note details</summary>
-                    <div className="mt-2 space-y-1 font-mono">
-                      <p>Note {n.id}</p>
+                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {passage.before}
+                    <mark className="bg-yellow-200 text-zinc-950">{passage.text}</mark>
+                    {passage.after}
+                  </pre>
+                  <details>
+                    <summary className="cursor-pointer text-muted-foreground text-xs">Citation details</summary>
+                    <div className="mt-2 space-y-1 font-mono text-xs">
                       <p>
-                        Association {n.association_id} · revision {n.association_revision}
+                        Association {passage.origin.id} · revision {passage.origin.revision}
                       </p>
-                      <p>File SHA-256 {n.sha256}</p>
-                      <p>Passage SHA-256 {n.passage_sha256}</p>
+                      <p>File SHA-256 {passage.origin.sha256}</p>
+                      <p>Passage SHA-256 {passage.digest}</p>
                     </div>
                   </details>
-                </article>
-              ))}
-            </div>
-          </section>
+                  {passage.end - passage.start <= 4096 && (
+                    <Button type="button" variant="outline" disabled={busy} onClick={() => setInvestigate(true)}>
+                      {t("usePassage")}
+                    </Button>
+                  )}
+                  <form
+                    className="grid gap-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      save(passage);
+                    }}
+                  >
+                    <label htmlFor="case-note" className="grid gap-1.5 font-medium">
+                      Note text
+                      <Textarea
+                        id="case-note"
+                        disabled={blocked}
+                        maxLength={4000}
+                        required
+                        value={draft?.text ?? ""}
+                        className="min-h-20 font-normal"
+                        placeholder="What does this passage show?"
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          setDraft((previous) => editDraft(previous, passage, value));
+                        }}
+                      />
+                    </label>
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
+                        {draft ? "Discard draft" : "Close passage"}
+                      </Button>
+                      <Button disabled={blocked || !draft?.text.trim() || notes.length >= 128} type="submit">
+                        <NotebookPen />
+                        Save note
+                      </Button>
+                    </div>
+                  </form>
+                </section>
+              </ScrollTarget>
+            )}
+            <section className="space-y-3 border-t pt-4">
+              <h3 className="font-semibold text-base">
+                Saved notes <span className="font-normal text-muted-foreground">{notes.length}</span>
+              </h3>
+              {!notes.length && (
+                <p className="text-muted-foreground">Open a match or a byte range to write your first cited note.</p>
+              )}
+              <div className="divide-y">
+                {notes.map((n) => (
+                  <article key={n.id} className="space-y-2 py-3 first:pt-0">
+                    <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                      <span className="rounded bg-muted px-2 py-1 font-medium text-foreground">Unverified</span>
+                      <span>
+                        {n.author} · {date(n.created_at)} · case revision {n.case_revision}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap">{n.text}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1 basis-40">
+                        <p className="text-sm">{origins.find((a) => a.id === n.association_id)?.original_name}</p>
+                        <p className="font-mono text-muted-foreground text-xs">
+                          {n.association_id.slice(0, 8)} · bytes [{n.start_byte}, {n.end_byte})
+                        </p>
+                      </div>
+                      {n.resolved ? (
+                        <Button
+                          variant="outline"
+                          disabled={blocked}
+                          onClick={() =>
+                            read(
+                              { id: n.association_id, revision: n.association_revision, sha256: n.sha256 },
+                              n.start_byte,
+                              n.end_byte,
+                              { digest: n.passage_sha256 },
+                            )
+                          }
+                        >
+                          <BookOpen />
+                          Reopen citation
+                        </Button>
+                      ) : (
+                        <span className="font-medium text-amber-700 dark:text-amber-300">Unresolved citation</span>
+                      )}
+                    </div>
+                    <details className="text-muted-foreground text-xs">
+                      <summary className="cursor-pointer">Note details</summary>
+                      <div className="mt-2 space-y-1 font-mono">
+                        <p>Note {n.id}</p>
+                        <p>
+                          Association {n.association_id} · revision {n.association_revision}
+                        </p>
+                        <p>File SHA-256 {n.sha256}</p>
+                        <p>Passage SHA-256 {n.passage_sha256}</p>
+                      </div>
+                    </details>
+                  </article>
+                ))}
+              </div>
+            </section>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

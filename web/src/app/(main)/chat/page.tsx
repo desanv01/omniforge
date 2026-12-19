@@ -1,5 +1,8 @@
 "use client";
 
+import { PersonalAI } from "@/features/investigations/pages";
+import { auth } from "@/lib/auth";
+
 import * as React from "react";
 
 import {
@@ -1082,6 +1085,10 @@ function AgentGroupHeader({
 }
 
 export default function ChatPage() {
+  return auth.isIntegrated() ? <PersonalAI /> : <LegacyChatPage />;
+}
+
+function LegacyChatPage() {
   const t = useTranslations("chat");
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
