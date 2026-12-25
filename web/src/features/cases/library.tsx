@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { ArchiveRestore, ChevronRight, Folder, FolderOpen, Plus, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+import { currentLibraryPage } from "./access";
 import type { Capabilities, CaseRecord, Preview } from "./client";
 import { date, Feedback, Notice, path, size, useWork, type WorkspaceProps } from "./common";
 
@@ -37,13 +38,21 @@ function Services({ caps }: { caps: Capabilities }) {
 
 type Mode = "library" | "create" | "restore";
 
-export function Library(props: WorkspaceProps) {
+export function Library(props: WorkspaceProps & { accessVersion?: number }) {
+  const accessVersion = props.accessVersion ?? 0;
+  const detection = useSearchParams().get("view") === "detection";
+  const openPath = (id: string) => path(false, id) + (detection ? "&view=detection" : "");
   const t = useTranslations("flashInvestigation");
   const router = useRouter();
   const work = useWork(props);
   const { run } = work;
   const [caps, setCaps] = useState<Capabilities>();
-  const [records, setRecords] = useState<{ items: CaseRecord[]; next_cursor: string | null }>();
+  const [page, setPage] = useState<{
+    accessVersion: number;
+    data: { items: CaseRecord[]; next_cursor: string | null };
+  }>();
+  const records = currentLibraryPage(page, accessVersion);
+  const lastStarted = useRef<number | undefined>(undefined);
   const [cursors, setCursors] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>("library");
   const [file, setFile] = useState<File>();
@@ -54,20 +63,27 @@ export function Library(props: WorkspaceProps) {
   const load = useCallback(
     (stack: string[]) =>
       run("Checking workspace…", async (api) => {
+        lastStarted.current = accessVersion;
         const state = await api.capabilities();
         setCaps(state);
         if (state.features.cases?.status !== "available") {
-          setRecords(undefined);
+          setPage(undefined);
           return;
         }
         const result = await api.list(stack.at(-1));
-        setRecords(result);
+        setPage({ accessVersion, data: result });
         setCursors(stack);
       }),
-    [run],
+    [run, accessVersion],
   );
-  useEffect(() => load([]), [load]);
-  const ready = caps?.features.cases?.status === "available" && !!records;
+  // Wait out an earlier request. Drafts and file selection retain independent
+  // state and refresh the list on return, before any rows can reappear.
+  useEffect(() => {
+    if (mode === "library" && !work.busy && lastStarted.current !== accessVersion) load(cursors);
+  }, [accessVersion, cursors, load, mode, work.busy]);
+  // Creating a case needs the current session and storage, independent of
+  // permission to list any existing case. A refreshed page gates list actions.
+  const ready = caps?.features.cases?.status === "available" && (mode !== "library" || !!records);
   const files = caps?.features.artifacts?.status === "available";
   const busy = !!work.busy;
   function change(next: Mode) {
@@ -81,9 +97,11 @@ export function Library(props: WorkspaceProps) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-xl tracking-tight">Case library</h2>
+          <h2 className="font-semibold text-xl tracking-tight">{detection ? "Detection" : "Case library"}</h2>
           <p className="mt-1 text-muted-foreground">
-            Keep originals and cited notes together. No AI connection required.
+            {detection
+              ? "Choose a case to reopen saved comparisons or compare two rules offline."
+              : "Keep originals and cited notes together. No AI connection required."}
           </p>
         </div>
         {mode === "library" && (
@@ -123,7 +141,7 @@ export function Library(props: WorkspaceProps) {
             event.preventDefault();
             run("Creating case…", async (api) => {
               const saved = await api.create(title.trim(), objective.trim());
-              if (!api.signal.aborted) router.push(path(false, saved.id));
+              if (!api.signal.aborted) router.push(openPath(saved.id));
             });
           }}
         >
@@ -260,7 +278,7 @@ export function Library(props: WorkspaceProps) {
               <div className="divide-y">
                 {records.items.map((row) => (
                   <Link
-                    href={path(false, row.id)}
+                    href={openPath(row.id)}
                     key={row.id}
                     className="group flex items-center gap-4 p-4 hover:bg-muted/60 focus-visible:outline-offset-[-3px]"
                   >

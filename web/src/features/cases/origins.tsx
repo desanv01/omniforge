@@ -13,6 +13,7 @@ export function searchable(a: Artifact) {
 }
 
 type EvidenceProps = {
+  canWrite: boolean;
   origins: Artifact[];
   limit: number;
   files: File[];
@@ -24,7 +25,18 @@ type EvidenceProps = {
   read: (origin: Artifact, start: number, end: number) => void;
 };
 
-export function Origins({ origins, limit, files, disabled, selected, toggle, choose, upload, read }: EvidenceProps) {
+export function Origins({
+  canWrite,
+  origins,
+  limit,
+  files,
+  disabled,
+  selected,
+  toggle,
+  choose,
+  upload,
+  read,
+}: EvidenceProps) {
   const over = files.some((file) => file.size > limit);
   return (
     <section aria-label="Evidence" className="min-w-0 space-y-4">
@@ -32,49 +44,51 @@ export function Origins({ origins, limit, files, disabled, selected, toggle, cho
         <h3 className="font-semibold text-base">Evidence</h3>
         <p className="text-muted-foreground text-xs">{origins.length} origins</p>
       </div>
-      <div className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
-        <label htmlFor="evidence-files" className="grid gap-2 font-medium">
-          Choose evidence files
-          <Input
-            id="evidence-files"
-            type="file"
-            multiple
-            disabled={disabled}
-            accept=".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
-            className="h-10 bg-background font-normal"
-            onChange={(event) => {
-              choose(Array.from(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
-        </label>
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          UTF-8 text or JSONL · {size(limit)} per file. Capture time remains unknown. Each upload creates a distinct
-          origin.
-        </p>
-        {!!files.length && (
-          <>
-            <ul className="max-h-44 space-y-1 overflow-auto text-xs">
-              {files.map((file) => (
-                <li className="flex gap-2" key={[file.name, file.size, file.lastModified].join("-")}>
-                  <span className="min-w-0 flex-1">{file.name}</span>
-                  <span className={file.size > limit ? "text-destructive" : ""}>{size(file.size)}</span>
-                </li>
-              ))}
-            </ul>
-            {over && <p role="alert">Select files within the upload limit.</p>}
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" disabled={disabled || over} onClick={upload}>
-                <Upload />
-                Upload evidence
-              </Button>
-              <Button type="button" variant="ghost" disabled={disabled} onClick={() => choose([])}>
-                Clear
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
+      {canWrite && (
+        <div className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
+          <label htmlFor="evidence-files" className="grid gap-2 font-medium">
+            Choose evidence files
+            <Input
+              id="evidence-files"
+              type="file"
+              multiple
+              disabled={disabled}
+              accept=".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
+              className="h-10 bg-background font-normal"
+              onChange={(event) => {
+                choose(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }}
+            />
+          </label>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            UTF-8 text or JSONL · {size(limit)} per file. Capture time remains unknown. Each upload creates a distinct
+            origin.
+          </p>
+          {!!files.length && (
+            <>
+              <ul className="max-h-44 space-y-1 overflow-auto text-xs">
+                {files.map((file) => (
+                  <li className="flex gap-2" key={[file.name, file.size, file.lastModified].join("-")}>
+                    <span className="min-w-0 flex-1">{file.name}</span>
+                    <span className={file.size > limit ? "text-destructive" : ""}>{size(file.size)}</span>
+                  </li>
+                ))}
+              </ul>
+              {over && <p role="alert">Select files within the upload limit.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={disabled || over} onClick={upload}>
+                  <Upload />
+                  Upload evidence
+                </Button>
+                <Button type="button" variant="ghost" disabled={disabled} onClick={() => choose([])}>
+                  Clear
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {origins.length > 0 && (
         <div className="space-y-2">
           <p className="text-muted-foreground text-xs">

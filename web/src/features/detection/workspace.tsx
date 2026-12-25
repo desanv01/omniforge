@@ -1,0 +1,621 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  Check,
+  Download,
+  FilePlus2,
+  FlaskConical,
+  GitCompareArrows,
+  History,
+  RotateCw,
+  ShieldCheck,
+  Square,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { type Artifact, CaseError, type CaseRecord, type Client } from "@/features/cases/client";
+import { date, Notice, type useWork } from "@/features/cases/common";
+
+import {
+  type Comparison,
+  type Decision,
+  detection,
+  matchesSource,
+  type Overview,
+  type Range,
+  type Result,
+  type Selection,
+  sourceRef,
+} from "./api";
+import { draft, Rules, Source, sample } from "./editor";
+import { type Citation, Events, MetricsReview, Quality, tradeoff } from "./results";
+
+type Props = {
+  canWrite: boolean;
+  item: CaseRecord;
+  origins: Artifact[];
+  limit: number;
+  work: ReturnType<typeof useWork>;
+  update: (record: CaseRecord, origin: Artifact) => void;
+};
+const decisions = {
+  keep_baseline: "Keep baseline",
+  needs_evidence: "Needs evidence",
+  accept_candidate: "Prefer candidate",
+};
+
+function DecisionForm({
+  saved,
+  record,
+  canEdit,
+}: {
+  saved: Comparison;
+  record: (choice: Decision, reason: string) => void;
+  canEdit: boolean;
+}) {
+  const [choice, setChoice] = useState<Decision>("keep_baseline");
+  const [reason, setReason] = useState("");
+  return (
+    <div className="space-y-4 border-t pt-4">
+      <h4 className="font-semibold text-base">Review decision</h4>
+      {!!saved.decisions.length && (
+        <ol className="divide-y">
+          {saved.decisions.map((d) => (
+            <li key={d.created_at} className="space-y-1 py-2">
+              <p className="font-medium">
+                {decisions[d.decision]} · {d.author}
+              </p>
+              <p className="text-muted-foreground text-xs">
+                {date(d.created_at)} · {d.created_at}
+              </p>
+              <p className="whitespace-pre-wrap">{d.reason}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+      {canEdit && (
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (reason.trim()) record(choice, reason.trim());
+          }}
+        >
+          <fieldset className="flex flex-wrap gap-3">
+            <legend className="sr-only">Preference for future comparisons</legend>
+            {(Object.keys(decisions) as Decision[]).map((key) => (
+              <label key={key} className="inline-flex items-center gap-2 font-medium">
+                <input
+                  type="radio"
+                  name="decision"
+                  checked={choice === key}
+                  disabled={key === "accept_candidate" && !saved.result.comparable}
+                  onChange={() => setChoice(key)}
+                />
+                {decisions[key]}
+              </label>
+            ))}
+          </fieldset>
+          <p className="text-muted-foreground text-xs">
+            This preference stays in the case. It never deploys a rule. A new decision keeps the previous reasons in
+            history.
+          </p>
+          <label htmlFor="detection-reason" className="grid gap-1.5">
+            Reason
+            <Textarea
+              id="detection-reason"
+              required
+              maxLength={2000}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Which changes and missing evidence influenced this decision?"
+            />
+          </label>
+          <Button type="submit" disabled={!reason.trim()}>
+            <Check />
+            Record decision
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Provenance({ saved }: { saved: Comparison }) {
+  return (
+    <details>
+      <summary className="cursor-pointer font-medium">Frozen rules, source and reproducibility</summary>
+      <div className="mt-3 space-y-3">
+        <div className="grid gap-3 @3xl:grid-cols-2">
+          {(["baseline", "candidate"] as const).map((side) => (
+            <div key={side} className="min-w-0 space-y-2">
+              <p className="font-semibold capitalize">
+                {side} · {saved[side].name}
+              </p>
+              {saved[side].any.map((group, i) => (
+                <p key={"group" + i} className="font-mono text-sm">
+                  {i > 0 ? "OR " : ""}
+                  {group.all
+                    .map(
+                      (c) =>
+                        c.field +
+                        " " +
+                        c.op +
+                        " " +
+                        JSON.stringify(c.value) +
+                        (c.case_sensitive ? " (match case)" : ""),
+                    )
+                    .join(" AND ")}
+                </p>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="space-y-1 font-mono text-xs">
+          <p>
+            Comparison {saved.id} · revision {saved.revision}
+          </p>
+          <p>
+            Saved {date(saved.created_at)} · {saved.created_at}
+          </p>
+          <p>
+            Origin {saved.association_id} · revision {saved.association_revision}
+          </p>
+          <p>Source SHA-256 {saved.sha256}</p>
+          {saved.tuning_association_id && (
+            <p>
+              Tuning origin {saved.tuning_association_id} · revision {saved.tuning_association_revision} · SHA-256{" "}
+              {saved.tuning_sha256}
+            </p>
+          )}
+          <p>Selection {JSON.stringify(saved.options)}</p>
+          <p>Mapping SHA-256 {saved.result.mapping_sha256}</p>
+          <p>Dataset SHA-256 {saved.result.dataset_sha256}</p>
+          <p>Baseline SHA-256 {saved.result.baseline_rule_sha256}</p>
+          <p>Candidate SHA-256 {saved.result.candidate_rule_sha256}</p>
+          <p>Evaluator {saved.result.engine}</p>
+          <p>Result digest {saved.digest}</p>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+type Mode = "edit" | "result" | "history";
+
+export function Detection({ item, origins, limit, work, update, canWrite }: Props) {
+  const { run, clear, setMessage } = work;
+  const { id } = item;
+  const [overview, setOverview] = useState<Overview>();
+  const [saved, setSaved] = useState<Comparison>();
+  const [preview, setPreview] = useState<Result>();
+  const [accepted, setAccepted] = useState(false);
+  const [mode, setMode] = useState<Mode>(canWrite ? "edit" : "history");
+  const [value, setValue] = useState<Selection>(() => draft(origins.find((o) => o.publication_status === "committed")));
+  const [citation, setCitation] = useState<Citation>();
+  const [operation, setOperation] = useState<AbortController>();
+  const status = useRef<HTMLHeadingElement>(null);
+  const busy = !!work.busy;
+  const canEdit = !!limit && canWrite && overview?.can_write === true;
+  const ready = origins.some((o) => matchesSource(value, o));
+  const loaded = overview !== undefined;
+  const load = useCallback(() => {
+    run("Checking comparison history…", async (api) => {
+      const response = await detection(api, id).overview();
+      if (!api.signal.aborted) {
+        setOverview(response);
+        if (!response.can_write) setMode("history");
+      }
+    });
+  }, [id, run]);
+  useEffect(load, [load]);
+  useLayoutEffect(() => {
+    if (mode === "result" && saved) status.current?.focus({ preventScroll: false });
+  }, [mode, saved]);
+
+  function change(next: Selection) {
+    setValue(next);
+    setPreview(undefined);
+    setAccepted(false);
+    setCitation(undefined);
+    clear();
+  }
+  function show(next: Mode) {
+    clear();
+    setCitation(undefined);
+    setMode(next);
+  }
+  function attach(file: File, example = false) {
+    if (!canEdit) return;
+    run("Attaching evidence…", async (api) => {
+      const { record, origin } = await api.upload(item, file, limit);
+      if (api.signal.aborted) return;
+      update(record, origin);
+      if (origin.publication_status !== "committed")
+        throw new CaseError("Attachment is pending. Refresh the case before using it.");
+      change(
+        example
+          ? draft(origin)
+          : { ...value, association_id: origin.id, association_revision: origin.revision, sha256: origin.sha256 },
+      );
+      setMessage(
+        example
+          ? "Eight invented service events attached. Review the two example rules."
+          : "File attached. Select its format and review the rules.",
+      );
+    });
+  }
+  function action(
+    label: string,
+    task: (service: ReturnType<typeof detection>, api: Client, signal: AbortSignal) => Promise<void>,
+  ) {
+    run(label, async (api) => {
+      const controller = new AbortController();
+      setOperation(controller);
+      const signal = AbortSignal.any([controller.signal, api.signal]);
+      try {
+        await task(detection(api, id, signal), api, signal);
+      } catch (e) {
+        if (!signal.aborted) throw e;
+        if (!api.signal.aborted) setMessage("Stopped waiting. Check history before repeating a save.");
+      } finally {
+        setOperation(undefined);
+      }
+    });
+  }
+  function display(c: Comparison) {
+    setOverview((prev) => prev && { ...prev, comparisons: [c, ...prev.comparisons.filter((p) => p.id !== c.id)] });
+    show("result");
+    setSaved(c);
+  }
+  function openRow(selection: Selection, row: Range) {
+    run("Verifying original bytes…", async (api) => {
+      const passage = await api.passage(id, sourceRef(selection), row.start, row.end, { digest: row.sha256 });
+      if (!api.signal.aborted) setCitation({ row, passage });
+    });
+  }
+  function fork(c: Comparison) {
+    const {
+      title,
+      options,
+      association_id,
+      association_revision,
+      sha256,
+      tuning_association_id,
+      tuning_association_revision,
+      tuning_sha256,
+      baseline,
+      candidate,
+    } = c;
+    change({
+      title,
+      options,
+      association_id,
+      association_revision,
+      sha256,
+      tuning_association_id,
+      tuning_association_revision,
+      tuning_sha256,
+      baseline,
+      candidate,
+    });
+    show("edit");
+  }
+  function submit(freeze: boolean) {
+    const input = { ...value, title: value.title.trim() };
+    if (!input.title || !ready || !canEdit) return;
+    if (freeze && (!preview || (preview.excluded.length > 0 && !accepted))) return;
+    if (freeze)
+      action("Freezing and comparing rules…", async (service, _, signal) => {
+        const c = await service.compare(input, item.revision, accepted && !!preview?.excluded.length);
+        signal.throwIfAborted();
+        display(c);
+        setMessage("Comparison saved.");
+      });
+    else
+      action("Checking data quality…", async (service, _, signal) => {
+        const result = await service.preview(input, item.revision);
+        signal.throwIfAborted();
+        setPreview(result);
+        setAccepted(false);
+        setCitation(undefined);
+        setMessage("Preview ready. Review source quality before freezing both rules.");
+      });
+  }
+  return (
+    <section className="@container min-w-0 space-y-4 border-t pt-4" aria-label="Detection workspace">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <fieldset className="flex min-w-0 flex-wrap gap-1.5" aria-label="Detection views">
+          <Button
+            variant={mode === "edit" ? "secondary" : "ghost"}
+            aria-pressed={mode === "edit"}
+            disabled={busy || !canEdit}
+            onClick={() => show("edit")}
+          >
+            <GitCompareArrows />
+            Compare
+          </Button>
+          {saved && (
+            <Button
+              variant={mode === "result" ? "secondary" : "ghost"}
+              aria-pressed={mode === "result"}
+              disabled={busy}
+              onClick={() => show("result")}
+            >
+              Saved result
+            </Button>
+          )}
+          <Button
+            variant={mode === "history" ? "secondary" : "ghost"}
+            aria-pressed={mode === "history"}
+            disabled={busy}
+            onClick={() => {
+              show("history");
+              load();
+            }}
+          >
+            <History />
+            History {overview?.comparisons.length}
+          </Button>
+        </fieldset>
+        {operation ? (
+          <Button variant="outline" onClick={() => operation.abort()}>
+            <Square />
+            Stop waiting
+          </Button>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
+            <ShieldCheck className="size-4" aria-hidden />
+            Offline · case files only
+          </span>
+        )}
+      </div>
+      {!loaded && !busy && <Notice retry={load}>Comparison history unavailable. Check the local service.</Notice>}
+      <fieldset disabled={busy || !loaded} className="min-w-0 space-y-4">
+        {mode === "edit" && canEdit && (
+          <>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-xl tracking-tight">Compare detection rules</h3>
+                <p className="mt-1 text-muted-foreground">Test both rules against the same frozen events.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={!canEdit} onClick={() => attach(sample(), true)}>
+                  <FlaskConical />
+                  Attach 8-event sample
+                </Button>
+                <Button type="button" variant="outline" asChild>
+                  <label className="relative cursor-pointer focus-within:ring-2 focus-within:ring-ring">
+                    <FilePlus2 />
+                    Attach file
+                    <input
+                      className="absolute inset-0 w-full cursor-pointer opacity-0"
+                      type="file"
+                      aria-label="Attach file"
+                      disabled={!canEdit}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) attach(file);
+                      }}
+                    />
+                  </label>
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-3 rounded-xl border p-4">
+              <Source origins={origins} value={value} onChange={change} />
+              <details className="text-muted-foreground text-xs">
+                <summary className="cursor-pointer">
+                  File format and limits · UTF-8, 2 MiB and 1,000 events combined
+                </summary>
+                <p className="my-2">
+                  JSON lines use one event per line. JSON arrays use the same objects. Each needs event_id and fields.
+                  Optional labels are attack, benign, unknown and disputed. CSV uses event_id, optional label and
+                  timestamp columns, plus a column per field.
+                </p>
+                <code className="block rounded bg-muted p-2 text-foreground">
+                  {'{"event_id":"P1","label":"attack","fields":{"service":"svc-P1","action":"start","approved":false}}'}
+                </code>
+                <p className="mt-2">
+                  Use occurred_at with a UTC offset for time filtering. Sysmon requires one Event 1 version 5 XML
+                  document and a known ingest time.
+                </p>
+              </details>
+            </div>
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const button = (e.nativeEvent as SubmitEvent).submitter;
+                submit(button?.getAttribute("value") === "freeze");
+              }}
+            >
+              <label className="grid gap-1.5 font-medium" htmlFor="detection-title">
+                Comparison title
+                <Input
+                  id="detection-title"
+                  required
+                  maxLength={160}
+                  value={value.title}
+                  onChange={(e) => change({ ...value, title: e.target.value })}
+                />
+              </label>
+              <Rules value={value} onChange={change} />
+              {!preview && (
+                <p className="text-sm text-muted-foreground">
+                  Preview reveals evaluation label information. Treat these events as reviewed from then on. Use a fresh
+                  held-out set for independent evaluation.
+                </p>
+              )}
+              {preview && (
+                <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
+                  <Quality result={preview} />
+                  {!!preview.excluded.length && (
+                    <>
+                      <details>
+                        <summary className="cursor-pointer font-medium">
+                          Inspect exclusions ({preview.excluded.length})
+                        </summary>
+                        <ol className="mt-2 max-h-56 divide-y overflow-y-auto">
+                          {preview.excluded.map((row) => (
+                            <li key={row.start} className="py-1.5 text-sm">
+                              {row.event_id} · {row.reason.replaceAll("_", " ")} · bytes [{row.start}, {row.end})
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />I
+                        reviewed the exclusions and want to use this subset.
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {!ready && (
+                  <p className="mr-auto text-muted-foreground text-xs">
+                    Attach an event file or try the eight-event sample.
+                  </p>
+                )}
+                <Button
+                  type="submit"
+                  variant="outline"
+                  value="preview"
+                  size="lg"
+                  disabled={!canEdit || !ready || !value.title.trim()}
+                >
+                  Preview data quality
+                </Button>
+                <Button
+                  type="submit"
+                  value="freeze"
+                  size="lg"
+                  disabled={
+                    !ready || !canEdit || !value.title.trim() || !preview || (!accepted && !!preview.excluded.length)
+                  }
+                >
+                  <GitCompareArrows />
+                  Freeze and compare
+                </Button>
+              </div>
+            </form>
+          </>
+        )}
+        {mode === "history" && (
+          <section aria-label="Comparison history" className="space-y-3">
+            <h3 className="font-semibold text-lg">Saved comparisons</h3>
+            {!overview?.comparisons.length && (
+              <p>No comparisons saved for this case.{canEdit && " Open Compare to freeze your first pair."}</p>
+            )}
+            <ol className="divide-y">
+              {overview?.comparisons.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <h4 className="font-medium">{c.title}</h4>
+                    <p className="text-muted-foreground text-xs">
+                      {date(c.created_at)} · {c.created_at} · revision {c.revision} · {c.id.slice(0, 8)}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label={"Reopen " + c.title}
+                    onClick={() =>
+                      action("Opening saved comparison…", async (service, _, signal) => {
+                        const opened = await service.open(c.id);
+                        signal.throwIfAborted();
+                        display(opened);
+                      })
+                    }
+                  >
+                    <History />
+                    Reopen
+                  </Button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+        {mode === "result" && saved && (
+          <>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="scroll-mt-20 font-semibold text-lg" tabIndex={-1} ref={status}>
+                  {saved.title}
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" disabled={!canEdit} onClick={() => fork(saved)}>
+                    Edit as new
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={!canEdit}
+                    onClick={() =>
+                      action("Rerunning frozen inputs…", async (service, _, signal) => {
+                        const replay = await service.rerun(saved);
+                        signal.throwIfAborted();
+                        display(replay);
+                        setMessage(
+                          replay.digest === saved.digest
+                            ? "Reproduced the saved result. Digests match."
+                            : "Result changed. Review both digests before recording a decision.",
+                        );
+                      })
+                    }
+                  >
+                    <RotateCw />
+                    Rerun
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => action("Preparing Markdown…", (service) => service.report(saved.id))}
+                  >
+                    <Download />
+                    Export report
+                  </Button>
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                {origins.find((o) => matchesSource(saved, o))?.original_name ?? "Saved original"} ·{" "}
+                {saved.options.start ? saved.options.start + " through " + saved.options.end : "Entire file"} · saved{" "}
+                {date(saved.created_at)}
+              </p>
+              <p className="text-pretty font-medium text-xl tracking-tight">{tradeoff(saved.result)}</p>
+            </div>
+            <div className="grid min-w-0 gap-5 @4xl:grid-cols-[minmax(0,1fr)_minmax(320px,36%)]">
+              <MetricsReview result={saved.result} />
+              <div className="min-w-0 @4xl:border-l @4xl:pl-5">
+                <Events
+                  key={saved.id}
+                  result={saved.result}
+                  citation={citation}
+                  open={(row) => openRow(saved, row)}
+                  clear={() => setCitation(undefined)}
+                />
+              </div>
+            </div>
+            <Quality result={saved.result} />
+            <Provenance saved={saved} />
+            <DecisionForm
+              canEdit={canEdit}
+              key={saved.id + "/" + saved.revision}
+              saved={saved}
+              record={(choice, reason) =>
+                action("Recording decision…", async (service, _, signal) => {
+                  const current = await service.record(saved, choice, reason);
+                  signal.throwIfAborted();
+                  display(current);
+                  setMessage("Decision recorded.");
+                })
+              }
+            />
+          </>
+        )}
+      </fieldset>
+    </section>
+  );
+}
