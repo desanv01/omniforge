@@ -145,7 +145,11 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 503, errMgmtPGUnavailable)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"initialized": hash != "", "integrated": true})
+		status := map[string]any{"initialized": hash != "", "integrated": true}
+		if s.owner.defense {
+			status["defense"] = true
+		}
+		writeJSON(w, 200, status)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"initialized": hash != ""})

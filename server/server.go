@@ -214,6 +214,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
+	if defenseRequested() {
+		// Keep an empty engine for historical status projections. Do not
+		// restore task or provider state, or start any legacy workers.
+		return &Server{m: m, engine: NewEngine(m), ctx: ctx, jwtKey: key,
+			owner: newOwnerSessions(os.Getenv("OMNIFORGE_CORE_PAIRING_FILE"))}
+	}
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
@@ -734,6 +740,15 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 }
 
 func (s *Server) Handler() http.Handler {
+	if defenseRequested() || s.owner != nil && s.owner.defense {
+		if !defenseProfile() || s.owner == nil || !s.owner.defense || !defensePairingAllowed(s.owner.profile, s.owner.pair) {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "private, no-store")
+				coreError(w, 503, "pairing_required", "unsupported", "Invalid defense profile")
+			})
+		}
+		return s.integratedHandler(s.defenseHistoryRoutes(), s.webuiHandler())
+	}
 	mux := http.NewServeMux()
 	s.registerSideRoutes(mux)
 

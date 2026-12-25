@@ -28,7 +28,10 @@ func ownerProof(token, purpose, binding, nonce string) string {
 func (s *Server) confirmCoreSession(w http.ResponseWriter, r *http.Request) {
 	pair := s.owner.pair
 	b, n, proof := r.Header.Get("X-Binding"), r.Header.Get("X-Nonce"), r.Header.Get("X-Proof")
-	if r.Method != "GET" || len(b) != 64 || len(n) != 64 || !pair.current(s.owner.profile) ||
+	if r.Method != "GET" || len(b) != 64 || len(n) != 64 ||
+		s.owner.defense && (r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("X-Binding")) != 1 ||
+			len(r.Header.Values("X-Nonce")) != 1 || len(r.Header.Values("X-Proof")) != 1) ||
+		!pair.current(s.owner.profile) ||
 		!hmac.Equal([]byte(proof), []byte(ownerProof(pair.token, "ask", b, n))) {
 		w.WriteHeader(403)
 		return
@@ -42,7 +45,8 @@ func (s *Server) confirmCoreSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stored, ok, err := s.m.pg.GetSetting(authPassKey)
-	if err != nil || !ok || sha256.Sum256([]byte(stored)) != session.passwordHash || session.ctx.Err() != nil {
+	if err != nil || !ok || sha256.Sum256([]byte(stored)) != session.passwordHash || session.ctx.Err() != nil ||
+		s.owner.defense && (!pair.current(s.owner.profile) || !time.Now().Before(session.expires)) {
 		w.WriteHeader(403)
 		return
 	}
