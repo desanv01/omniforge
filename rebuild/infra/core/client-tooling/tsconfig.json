@@ -10,6 +10,7 @@
   },
   "include": [
     "../../../packages/contracts/generated/**/*.ts",
-    "../../../packages/contracts/generated-investigator/**/*.ts"
+    "../../../packages/contracts/generated-investigator/**/*.ts",
+    "../../../packages/contracts/generated-defense/**/*.ts"
   ]
 }

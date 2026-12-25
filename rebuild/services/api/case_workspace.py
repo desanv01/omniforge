@@ -119,6 +119,9 @@ async def _package(request, expected=None, *, allow_history=False):
         package = await run_in_threadpool(archive.decode, data, allow_history=allow_history)
     except (ValueError, TypeError, OverflowError, RecursionError, KeyError):
         raise Problem(422, "invalid_package", "validation", "Package is incomplete, changed or unsupported") from None
+    check = getattr(request.state, "check_defense_owner", None)
+    if check is not None:
+        await run_in_threadpool(check)
     return package, fingerprint
 
 
