@@ -27,16 +27,19 @@ func (s *Server) coreRoutes() http.Handler {
 	mux := http.NewServeMux()
 	register := func(pattern string, query ...string) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) {
+			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) ||
+				strings.Contains(pattern, "{comparison}") && !canonicalID(r.PathValue("comparison")) ||
+				strings.Contains(pattern, "{filename}") && !defenseReportName(r.PathValue("filename")) {
 				coreError(w, 422, "invalid_request", "validation", "Invalid record ID")
 				return
 			}
 			params, err := url.ParseQuery(r.URL.RawQuery)
-			if err != nil || !permittedCoreQuery(params, query) {
+			if err != nil || !permittedCoreQuery(params, query) ||
+				strings.Contains(pattern, "/defense/") && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 				coreError(w, 422, "invalid_request", "validation", "Invalid query")
 				return
 			}
-			s.forwardCore(w, r, params)
+			s.forwardCore(w, r, params, strings.Contains(pattern, "/defense/"))
 		})
 	}
 	register("GET /api/v1/system/health")
@@ -55,7 +58,16 @@ func (s *Server) coreRoutes() http.Handler {
 	register("GET /api/v1/cases/{id}/report.md", "expected_revision")
 	register("POST /api/v1/cases/restore/preview")
 	register("POST /api/v1/cases/restore")
-	if personalInvestigations() {
+	if s.owner.defense {
+		const root = "/api/v1/cases/{id}/defense/"
+		register("GET " + root + "overview")
+		register("GET " + root + "comparisons/{comparison}")
+		register("POST " + root + "comparisons")
+		register("POST " + root + "comparisons/{comparison}/decisions")
+		register("POST " + root + "comparisons/{comparison}/rerun")
+		register("POST " + root + "selections/preview")
+		register("GET " + root + "reports/{filename}")
+	} else if personalInvestigations() {
 		register("GET /api/v1/ai/status")
 		register("POST /api/v1/ai/previews")
 		register("POST /api/v1/ai/previews/{id}/approve")
@@ -104,7 +116,12 @@ func permittedCoreQuery(params url.Values, allowed []string) bool {
 	return true
 }
 
-func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.Values) {
+const (
+	defenseRequestLimit  = 2 << 20
+	defenseResponseLimit = 16 << 20
+)
+
+func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.Values, defense bool) {
 	session := r.Context().Value(ownerSessionKey{}).(*ownerSession)
 	pair := s.owner.pair
 	if !session.paired || pair == nil {
@@ -115,13 +132,36 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		coreError(w, 400, "invalid_request", "validation", "Unexpected request body")
 		return
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, pair.base+r.URL.Path, r.Body)
+	var body io.Reader = r.Body
+	size := r.ContentLength
+	if defense && r.Method == http.MethodPost {
+		// Reject an oversized chunked body before sending even its prefix.
+		if size > defenseRequestLimit {
+			coreError(w, 413, "payload_too_large", "validation", "Request too large")
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(r.Body, defenseRequestLimit+1))
+		if len(data) > defenseRequestLimit {
+			coreError(w, 413, "payload_too_large", "validation", "Request too large")
+			return
+		}
+		if err != nil || size >= 0 && int64(len(data)) != size {
+			coreError(w, 400, "invalid_request", "validation", "Invalid request body")
+			return
+		}
+		body, size = bytes.NewReader(data), int64(len(data))
+		if s.authenticatedOwner(r) != session {
+			coreError(w, 401, "session_changed", "unauthenticated", "Refresh the application session")
+			return
+		}
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, pair.base+r.URL.Path, body)
 	if err != nil {
 		coreError(w, 400, "invalid_request", "validation", "Invalid request")
 		return
 	}
 	req.URL.RawQuery = params.Encode()
-	req.ContentLength = r.ContentLength
+	req.ContentLength = size
 	// Construct the outgoing headers from scratch. Cookies, proxy/forwarding
 	// metadata and caller-supplied credentials never cross this boundary.
 	for _, key := range []string{"Content-Type", "Idempotency-Key", "X-OmniForge-Package-SHA256"} {
@@ -134,7 +174,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	}
 	req.Header.Set("Authorization", "Bearer "+pair.token)
 	req.Header.Set("X-OmniForge-Principal", pair.principal)
-	if personalInvestigations() {
+	if s.owner.defense || personalInvestigations() {
 		req.Header.Set("X-OmniForge-Owner-Binding", sessionBinding(session))
 	}
 	resp, err := pair.client.Do(req)
@@ -170,7 +210,19 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		}
 		source = bytes.NewReader(data)
 	}
-	if session.ctx.Err() != nil || !pair.current(s.owner.profile) {
+	if defense {
+		// A bounded result lets us check the generation after receiving the
+		// complete response, before releasing any rows or download headers.
+		data, err := io.ReadAll(io.LimitReader(source, defenseResponseLimit+1))
+		if err != nil || len(data) > defenseResponseLimit ||
+			resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
+			coreError(w, 502, "core_response_rejected", "internal", "Unexpected core response")
+			return
+		}
+		source = bytes.NewReader(data)
+	}
+	if session.ctx.Err() != nil || !pair.current(s.owner.profile) ||
+		s.owner.defense && s.authenticatedOwner(r) != session {
 		s.owner.revoke(session)
 		coreError(w, 401, "authentication_required", "unauthenticated", authErrUnauthorized)
 		return

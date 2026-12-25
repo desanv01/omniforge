@@ -10,6 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { api } from "@/lib/api";
+import { auth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 import { AccountSwitcher } from "./sidebar/account-switcher";
@@ -65,7 +66,7 @@ export function MainContent({ children }: { children: ReactNode }) {
               orientation="vertical"
               className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
             />
-            <SearchDialog />
+            {auth.isDefense() ? <span className="text-sm font-medium">Offline review</span> : <SearchDialog />}
           </div>
           <div className="flex items-center gap-2">
             {version && (
@@ -73,7 +74,7 @@ export function MainContent({ children }: { children: ReactNode }) {
                 {t("version", { version })}
               </span>
             )}
-            <UpdateBadge />
+            {!auth.isDefense() && <UpdateBadge />}
             <LayoutControls />
             <ThemeSwitcher />
             <AccountSwitcher users={[currentUser]} />

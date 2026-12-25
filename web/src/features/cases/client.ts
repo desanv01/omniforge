@@ -300,8 +300,15 @@ function decode(bytes: Uint8Array) {
   }
 }
 
-export function client(signal: AbortSignal, { owner_scope: owner, session_id }: Session) {
+type CaseGrant = { writable: boolean; permit: (signal: AbortSignal) => Promise<boolean> };
+export function client(signal: AbortSignal, { owner_scope: owner, session_id }: Session, grant?: CaseGrant) {
   const { read, request } = transport(session_id);
+  async function requireWrite() {
+    if (grant && (!grant.writable || !(await grant.permit(signal)))) {
+      throw new CaseError("Case write access is unavailable. Reopen this case and check permissions.", 403);
+    }
+    signal.throwIfAborted();
+  }
   const getCase = async (caseId: string) => {
     const item = await read(signal, `${base}/${id.parse(caseId)}`, record);
     verify(item.id === caseId);
@@ -314,6 +321,34 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
   };
   return {
     signal,
+    canWrite: grant?.writable ?? true,
+    // Use the same session generation, expiry and retry custody as case writes.
+    defense(caseId: string, stop?: AbortSignal) {
+      const current = stop ? AbortSignal.any([signal, stop]) : signal;
+      const root = `${base}/${id.parse(caseId)}/defense/`;
+      const endpoint = (path: string) => {
+        verify(/^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(path));
+        return root + path;
+      };
+      return {
+        get<T>(path: string, schema: z.ZodType<T>) {
+          return read(current, endpoint(path), schema);
+        },
+        post<T>(path: string, body: unknown, schema: z.ZodType<T>) {
+          return write(current, owner, endpoint(path), body, 0, async (key) => {
+            await requireWrite();
+            return read(current, endpoint(path), schema, json(body, key));
+          });
+        },
+        async report(comparisonId: string) {
+          const response = await request(current, root + "reports/" + id.parse(comparisonId) + ".md");
+          const blob = await response.blob();
+          current.throwIfAborted();
+          verify(blob.size > 0 && !blob.type.includes("text/html"));
+          saveFile(blob, "detection-" + comparisonId + ".md");
+        },
+      };
+    },
     ai: {
       read<T>(path: string, schema: z.ZodType<T>, init?: RequestInit) {
         verify(path.startsWith("/") && !path.includes(".."));
@@ -379,6 +414,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         [file.name, file.type, sha],
         item.revision,
         async (key, expected) => {
+          await requireWrite();
           const body = new FormData();
           body.append("file", file);
           const staged = await read(signal, `${base}/${item.id}/artifacts?expected_revision=${expected}`, artifact, {
@@ -500,6 +536,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         text,
       };
       return write(signal, owner, `note/${item.id}`, body, item.revision, async (key, expected_revision) => {
+        await requireWrite();
         const saved = await read(signal, `${base}/${item.id}/notes`, note, json({ ...body, expected_revision }, key));
         verify(
           saved.case_id === item.id &&

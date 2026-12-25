@@ -1,16 +1,18 @@
 "use client";
 
-import { type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { FolderKanban, History } from "lucide-react";
 
+import { detection } from "@/features/detection/api";
 import { auth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
-import { CaseError, type Client, caseIdentifier, client, getSession } from "./client";
+import { caseAccess } from "./access";
+import { CaseError, type Client, caseIdentifier, client, getSession, type Session } from "./client";
 import { Notice, path, type WorkspaceProps } from "./common";
 import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
@@ -23,68 +25,100 @@ export function SessionView({
   children,
 }: Partial<View> & { children?: (props: WorkspaceProps) => ReactNode }) {
   const [api, setApi] = useState<Client>();
+  const [checking, setChecking] = useState(true);
+  const [version, setVersion] = useState(0);
+  const [libraryCheck, setLibraryCheck] = useState(0);
+  const content = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
+  const standalone = !children;
   const deny = useCallback((reason: string) => setError(reason), []);
   useLayoutEffect(() => {
     if (error || !auth.isIntegrated()) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
     let timer: number | undefined;
     const stop = (reason: string) => {
-      if (signal.aborted) return;
-      controller.abort();
+      access.close();
+      if (content.current) content.current.hidden = true;
       setApi(undefined);
       deny(reason);
     };
     const expire = () => {
       stop("Your session has ended. Sign in again.");
     };
-    let current = "";
-    let checking = false;
-    async function check() {
-      if (signal.aborted || checking) return;
-      checking = true;
-      try {
+    let current: Session | undefined;
+    const defenseWorkspace = auth.isDefense() && !historical && standalone;
+    const defenseCase = defenseWorkspace && id;
+    const access = caseAccess<Session & { can_write: boolean }>({
+      async observe(signal) {
         const session = await getSession(signal);
-        if (signal.aborted) return;
-        if (current && session.session_id !== current) {
-          window.dispatchEvent(new Event("omniforge:auth-lost"));
-          return;
+        signal.throwIfAborted();
+        if (current && (session.session_id !== current.session_id || session.owner_scope !== current.owner_scope)) {
+          throw new CaseError("The owner session changed. Sign in again.", 401);
         }
         if (!historical && !session.paired)
-          return stop("Pair this owner with a workspace before opening new cases. Historical cases remain available.");
+          throw new CaseError(
+            "Pair this owner with a workspace before opening new cases. Historical cases remain available.",
+          );
+        current = session;
+        let can_write = true;
+        if (defenseCase) {
+          const probe = client(signal, session);
+          await probe.getCase(defenseCase);
+          can_write = (await detection(probe, defenseCase).overview()).can_write;
+        }
+        signal.throwIfAborted();
         const until = Date.parse(String(session.expires_at)) - Date.now();
-        if (!Number.isFinite(until) || until <= 0) return expire();
+        if (!Number.isFinite(until) || until <= 0) throw new CaseError("Your session has ended. Sign in again.", 401);
         window.clearTimeout(timer);
         timer = window.setTimeout(expire, Math.min(until, 2147483647));
-        if (!current) {
-          current = session.session_id;
-          setApi(client(signal, session));
-        }
-      } catch (err) {
+        return { ...session, can_write };
+      },
+      hide() {
+        if (content.current) content.current.hidden = true;
+        setChecking(true);
+      },
+      admit(session, signal, sequence) {
+        setApi(
+          client(signal, session, defenseCase ? { writable: session.can_write, permit: access.permit } : undefined),
+        );
+        setVersion(sequence);
+      },
+      show() {
+        if (defenseWorkspace && !id) setLibraryCheck((value) => value + 1);
+        setChecking(false);
+      },
+      deny(err) {
+        if (err instanceof CaseError && err.status === 401) window.dispatchEvent(new Event("omniforge:auth-lost"));
         stop(err instanceof CaseError ? err.message : "The local session could not be verified.");
-      } finally {
-        checking = false;
-      }
-    }
+      },
+    });
     const recheck = () => {
-      void check();
+      if (document.hidden && defenseWorkspace) access.suspend();
+      else void access.refresh();
     };
-    const pageHide = () => stop("Reopen this page to check your session.");
+    const pageHide = () => (defenseWorkspace ? access.suspend() : stop("Reopen this page to check your session."));
     window.addEventListener("omniforge:auth-lost", expire);
     window.addEventListener("omniforge:signing-out", expire);
     window.addEventListener("focus", recheck);
     window.addEventListener("pagehide", pageHide);
+    if (defenseWorkspace) {
+      window.addEventListener("pageshow", recheck);
+      document.addEventListener("visibilitychange", recheck);
+    }
     recheck();
     return () => {
-      controller.abort();
+      access.close();
       window.clearTimeout(timer);
       window.removeEventListener("omniforge:auth-lost", expire);
       window.removeEventListener("omniforge:signing-out", expire);
       window.removeEventListener("focus", recheck);
       window.removeEventListener("pagehide", pageHide);
+      window.removeEventListener("pageshow", recheck);
+      document.removeEventListener("visibilitychange", recheck);
     };
-  }, [historical, deny, error]);
+  }, [historical, id, deny, error, standalone]);
+  useLayoutEffect(() => {
+    if (content.current) content.current.hidden = checking;
+  });
 
   if (!auth.isIntegrated())
     return (
@@ -116,7 +150,19 @@ export function SessionView({
   if (children) return children({ api, deny });
   if (historical)
     return id ? <HistoricalDetail api={api} deny={deny} id={id} /> : <HistoricalList api={api} deny={deny} />;
-  return id ? <Workspace api={api} deny={deny} id={id} /> : <Library api={api} deny={deny} />;
+  if (!id && !auth.isDefense()) return <Library api={api} deny={deny} />;
+  return (
+    <>
+      {checking && <p role="status">Checking case access…</p>}
+      <div ref={content} hidden={checking}>
+        {id ? (
+          <Workspace key={version} api={api} deny={deny} id={id} />
+        ) : (
+          <Library api={api} deny={deny} accessVersion={libraryCheck} />
+        )}
+      </div>
+    </>
+  );
 }
 
 export function Cases() {

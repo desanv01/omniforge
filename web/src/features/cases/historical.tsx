@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUpRight, ChevronRight, Download, LockKeyhole } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { auth } from "@/lib/auth";
 import type { DefensiveCase } from "@/lib/defensive-api";
 
 import type { HistoryPage } from "./client";
@@ -37,12 +38,14 @@ export function HistoricalList(props: WorkspaceProps) {
             Read-only records from Defensive. Original files stay with each investigation.
           </p>
         </div>
-        <Button variant="outline" asChild>
-          <Link href="/defensive/">
-            Open Defensive
-            <ArrowUpRight />
-          </Link>
-        </Button>
+        {!auth.isDefense() && (
+          <Button variant="outline" asChild>
+            <Link href="/defensive/">
+              Open Defensive
+              <ArrowUpRight />
+            </Link>
+          </Button>
+        )}
       </div>
       <Feedback work={work} />
       {work.error && (
@@ -119,12 +122,14 @@ export function HistoricalDetail(props: WorkspaceProps & { id: string }) {
               <h2 className="font-semibold text-2xl">{row.title}</h2>
               <p className="mt-1 whitespace-pre-wrap">{row.question}</p>
             </div>
-            <Button variant="outline" asChild>
-              <Link href={`/defensive/?case=${id}`}>
-                Open original
-                <ArrowUpRight />
-              </Link>
-            </Button>
+            {!auth.isDefense() && (
+              <Button variant="outline" asChild>
+                <Link href={`/defensive/?case=${id}`}>
+                  Open original
+                  <ArrowUpRight />
+                </Link>
+              </Button>
+            )}
             <Button
               disabled={!!work.busy}
               onClick={() => run("Preparing original export…", (api) => api.download(id, "historical"))}

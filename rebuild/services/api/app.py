@@ -18,6 +18,7 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.pool import QueuePool
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from services.api import evidence
 from services.api.evidence_import import ImportService, build_router as import_router
@@ -71,13 +72,18 @@ def _investigator_sources(settings, resolver):
 
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
                runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
-               group1_principal_id=None, investigation_runtime=None):
+               group1_principal_id=None, investigation_runtime=None, defense_owner=None):
     expected_migration = expected_schema(expected_migration)
-    from services.api.db import GROUP2_MIGRATION
+    from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION
     investigations = expected_migration == GROUP2_MIGRATION
     if investigations != (investigation_runtime is not None) or (investigations and investigator_resolver is not None):
         raise ValueError("Require the explicit supervised investigation runtime and schema together")
-    integrated = investigations or expected_migration == GROUP1_MIGRATION
+    defense = expected_migration == GROUP3_MIGRATION
+    if defense != (defense_owner is not None) or defense and (
+            not callable(defense_owner) or investigator_resolver is not None or source_preview_catalog_root is not None
+            or import_fixture_manifest is not None):
+        raise ValueError("Require an isolated defense schema and paired session together")
+    integrated = defense or investigations or expected_migration == GROUP1_MIGRATION
     if integrated:
         if type(group1_principal_id) is not UUID or not group1_principal_id.int:
             raise ValueError("Group 1 requires an explicit paired principal")
@@ -224,6 +230,16 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             if (context.principal_id != group1_principal_id or
                     request.headers.getlist("x-omniforge-principal") != [str(group1_principal_id)]):
                 raise Problem(403, "pairing_mismatch", "forbidden", "Core pairing does not match")
+            if defense:
+                bindings = request.headers.getlist("x-omniforge-owner-binding")
+
+                def recheck():
+                    if (len(bindings) != 1 or not re.fullmatch("[0-9a-f]{64}", bindings[0])
+                            or defense_owner(bindings[0]) is not True):
+                        raise Problem(401, "defense_session", "unauthenticated", "Sign in again to continue.")
+
+                recheck()
+                request.state.check_defense_owner = recheck
             return context
         event_principal = paired_principal
 
@@ -306,6 +322,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 features["personal_investigations"] = Capability(
                     status="available" if available else "unverified",
                     reason="Local disclosure preview and journal. An active credential and approval are required to send.")
+            if defense:
+                features["defense"] = Capability(
+                    status="available" if available else "unverified",
+                    reason="Compare local case evidence. No provider or connected source is required.")
             return case_workspace.WorkspaceCapabilities(features=features, upload_limit=settings.upload_limit)
         return Capabilities(features=features)
 
@@ -314,6 +334,9 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         if investigations:
             from services.api import ai_routes
             options["ai_journal"] = ai_routes.mount(app, engine, settings.artifact_root, event_principal, investigation_runtime)
+        if defense:
+            from services.api.defense import routes
+            routes.mount(app, engine, settings.artifact_root, event_principal, defense_owner)
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
@@ -403,6 +426,13 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         upload = case_workspace.WorkspaceUpload if integrated else evidence.Upload
         item = upload(settings.artifact_root, request.headers.get("content-type", ""), settings.upload_limit)
         await item.receive(request)
+        if defense:
+            try:
+                await run_in_threadpool(request.state.check_defense_owner)
+            except Problem:
+                # No reservation exists for this newly staged upload.
+                (settings.artifact_root / "staging" / item.name).unlink(missing_ok=True)
+                raise
         fingerprint = digest({"hash": item.hash.hexdigest(), "bytes": item.size, "name": item.original_name,
                               "mime": item.media_type, "captured_at": captured_at,
                               "expected_revision": expected_revision})
@@ -430,6 +460,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             result = ArtifactAssociation.model_validate(evidence.association(conn, association_id)).model_dump(mode="json")
             save_idem(conn, principal_id, operation, key, fingerprint, result, 202)
         publication_admitted = not integrated
+        if defense:
+            await run_in_threadpool(request.state.check_defense_owner)
         try:
             with engine().begin() as conn:
                 if integrated:
@@ -474,11 +506,12 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     from services.api.runs.repository import read_stream_page
     app.state.event_streams = StreamService(engine, read_stream_page, policy=stream_policy)
     app.state.imports = ImportService(settings, engine)
-    app.include_router(build_router(RunBindings(engine, principal, require_grant, idem, save_idem,
-                                               event_principal=event_principal,
-                                               stream_events=app.state.event_streams.open)))
-    app.include_router(profile_router(ProfileBindings(engine, principal, idem, save_idem)))
-    app.include_router(import_router(app.state.imports, event_principal))
+    if not defense:
+        app.include_router(build_router(RunBindings(engine, principal, require_grant, idem, save_idem,
+                                                   event_principal=event_principal,
+                                                   stream_events=app.state.event_streams.open)))
+        app.include_router(profile_router(ProfileBindings(engine, principal, idem, save_idem)))
+        app.include_router(import_router(app.state.imports, event_principal))
     app.include_router(search_router(SearchBindings(engine, event_principal,
                                                    settings.artifact_root if settings else None)))
     if investigator_resolver is not None:

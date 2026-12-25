@@ -60,6 +60,13 @@ func run() int {
 	server.BuildVersion = version
 
 	managed := os.Getenv("OMNIFORGE_CORE_PAIRING_FILE") != "" && os.Getenv("OMNIFORGE_OWNER_PIPE") == "1"
+	_, defense := os.LookupEnv("OMNIFORGE_DEFENSE")
+	_, historyOnly := os.LookupEnv("OMNIFORGE_DEFENSE_HISTORY_ONLY")
+	defense = defense || historyOnly
+	if defense && (!managed || !server.ValidDefenseLaunch(*addr, *proxy)) {
+		log.Print("Invalid defense launch configuration")
+		return 1
+	}
 	if !managed {
 		printBanner(*addr)
 	}
@@ -72,10 +79,12 @@ func run() int {
 	// attempt and roll back if the new build keeps dying. Must run before we open
 	// the stores or bind a port — this may end with "exit and let the start script
 	// relaunch me", and there is no point paying for either first.
-	action, upState := selfupdate.Bootstrap()
-	server.SetBootUpdateState(upState)
-	if action == selfupdate.Restart {
-		return selfupdate.ExitRestart
+	if !defense {
+		action, upState := selfupdate.Bootstrap()
+		server.SetBootUpdateState(upState)
+		if action == selfupdate.Restart {
+			return selfupdate.ExitRestart
+		}
 	}
 
 	// surface which config file the binary reads (absolute, so `go run`'s relative
@@ -114,8 +123,10 @@ func run() int {
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot
 	// increments the count and a build that keeps dying gets rolled back.
-	settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
-	defer settle.Stop()
+	if !defense {
+		settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
+		defer settle.Stop()
+	}
 
 	skillDir := config.SkillDir()
 	if abs, err := filepath.Abs(skillDir); err == nil {
@@ -127,6 +138,9 @@ func run() int {
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if defense {
+		httpSrv.ReadTimeout = 2 * time.Minute
 	}
 
 	listener, err := net.Listen("tcp", *addr)

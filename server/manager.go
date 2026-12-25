@@ -349,6 +349,9 @@ func (m *Manager) Enrich() *enrich.Engine { return m.enrich }
 // NewManager connects to PostgreSQL and, if proxyAddr is non-empty, starts the
 // traffic-recording proxy. PostgreSQL is required (it is the single data source).
 func NewManager(dir, proxyAddr string) (*Manager, error) {
+	if defenseRequested() && (!defenseProfile() || proxyAddr != "" || !defenseHistoryDSN()) {
+		return nil, errors.New("defense requires an isolated history database, exclusive owner profile and disabled proxy")
+	}
 	// Resolve the data dir to an ABSOLUTE path up front. Every data path derives
 	// from it — notably the MITM CA cert, whose path is injected into worker shells
 	// (SSL_CERT_FILE/CURL_CA_BUNDLE) and read by WebFetch. A relative path (the
@@ -369,6 +372,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	pg, err := pgdb.Open(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if defenseRequested() {
+		// The historical reader needs only local records. Do not recover active
+		// tasks, read search credentials, start proxies or launch enrichment.
+		return &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}}, nil
 	}
 	if err := pg.RecoverFindingRetests(); err != nil {
 		pg.Close()

@@ -1,7 +1,7 @@
 # Windows browser editions. Run from PowerShell 7.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','Run','HistoryOnly')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','PrepareDefense','Run','HistoryOnly','RunDefense','DefenseHistoryOnly')][string]$Action,
     [Parameter(Mandatory)][string]$ProfileRoot,
     [ValidateRange(1024,65535)][int]$Port=8787
 )
@@ -16,7 +16,11 @@ function Assert-PersonalCommand([string]$Operation) {
 }
 
 if (-not [IO.Path]::IsPathFullyQualified($ProfileRoot)) { throw 'Choose an absolute private profile path.' }
-$preparing = $Action -in @('Prepare','PrepareInvestigations')
+$preparing = $Action -in @('Prepare','PrepareInvestigations','PrepareDefense')
+if ($Action -in @('RunDefense','DefenseHistoryOnly')) {
+    if (!$PSBoundParameters.ContainsKey('Port')) { $Port=8807 }
+    if ($Port -in @(8787,8797)) { throw 'Choose a separate browser origin for Defense.' }
+}
 if ($preparing) {
     if (Test-Path -LiteralPath $ProfileRoot) { throw 'Prepare requires a new directory.' }
     Push-Location -LiteralPath (Join-Path $repository 'web')
@@ -75,13 +79,23 @@ if ($preparing) {
 Push-Location -LiteralPath $core
 try {
     if ($preparing) {
-        $setup = if ($Action -eq 'PrepareInvestigations') { 'prepare-investigations' } else { 'prepare' }
+        $setup = switch ($Action) {
+            'PrepareInvestigations' { 'prepare-investigations' }
+            'PrepareDefense' { 'prepare-defense' }
+            default { 'prepare' }
+        }
         & $python -B -m infra.core.personal $setup $ProfileRoot
         Assert-PersonalCommand 'Prepare the new profile'
         [IO.File]::Copy((Join-Path $build 'omniforge.exe'), $binary, $false)
-        Write-Host 'Prepared. Run the same command with -Action Run. Use setup-code.txt only at first setup.'
+        $start = if ($Action -eq 'PrepareDefense') { 'RunDefense' } else { 'Run' }
+        Write-Host "Prepared. Run the same command with -Action $start. Use setup-code.txt only at first setup."
     } else {
-        $mode = if ($Action -eq 'HistoryOnly') { 'history-only' } else { 'run' }
+        $mode = switch ($Action) {
+            'HistoryOnly' { 'history-only' }
+            'DefenseHistoryOnly' { 'defense-history-only' }
+            'RunDefense' { 'run-defense' }
+            default { 'run' }
+        }
         & $python -B -m infra.core.personal $mode $ProfileRoot --port $Port
         Assert-PersonalCommand 'Personal session'
     }

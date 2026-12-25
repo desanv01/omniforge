@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ const (
 // EventSource requests and cancels in-flight calls to the private core.
 type ownerSessions struct {
 	mu        sync.Mutex
+	defense   bool
 	active    *ownerSession
 	profile   string
 	pair      *corePairing
@@ -46,7 +48,7 @@ type ownerSession struct {
 type ownerSessionKey struct{}
 
 func newOwnerSessions(profile string) *ownerSessions {
-	o := &ownerSessions{profile: profile, pair: loadCorePairing(profile)}
+	o := &ownerSessions{profile: profile, pair: loadCorePairing(profile), defense: defenseRequested()}
 	value := os.Getenv("OMNIFORGE_SETUP_SHA256")
 	if digest, err := hex.DecodeString(value); err == nil && len(digest) == sha256.Size && value == hex.EncodeToString(digest) {
 		o.setupHash = digest
@@ -91,6 +93,21 @@ func ownerSessionCookie(r *http.Request, value string) *http.Cookie {
 	return c
 }
 
+// Cookies share a host across ports. Never overwrite or authenticate with an
+// earlier installation's cookie when the defense application starts or stops.
+func (o *ownerSessions) cookieName() string {
+	if o.defense {
+		return "omniforge_defense_session"
+	}
+	return ownerCookie
+}
+
+func (o *ownerSessions) setCookie(w http.ResponseWriter, r *http.Request, value string) {
+	c := ownerSessionCookie(r, value)
+	c.Name = o.cookieName()
+	http.SetCookie(w, c)
+}
+
 func (session *ownerSession) describe(w http.ResponseWriter) {
 	writeJSON(w, 200, map[string]any{
 		"authenticated": true, "session_id": session.id, "owner_scope": session.scope,
@@ -128,12 +145,12 @@ func (s *Server) issueOwnerSession(w http.ResponseWriter, r *http.Request, verif
 		secretHash: sha256.Sum256([]byte(secret)), passwordHash: sha256.Sum256([]byte(verified)),
 		expires: expires, ctx: ctx, cancel: cancel,
 	}
-	http.SetCookie(w, ownerSessionCookie(r, secret))
+	o.setCookie(w, r, secret)
 	o.active.describe(w)
 }
 
 func (s *Server) authenticatedOwner(r *http.Request) *ownerSession {
-	cookies := r.CookiesNamed(ownerCookie)
+	cookies := r.CookiesNamed(s.owner.cookieName())
 	if len(cookies) != 1 || len(cookies[0].Value) != 43 {
 		return nil
 	}
@@ -171,7 +188,7 @@ func (s *Server) ownerLogout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, authErrUnauthorized)
 		return
 	}
-	http.SetCookie(w, ownerSessionCookie(r, ""))
+	s.owner.setCookie(w, r, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -189,7 +206,7 @@ func (s *Server) changeOwnerPassword(w http.ResponseWriter, r *http.Request, old
 		replacement, authPassKey, old)
 	// Even an ambiguous update invalidates the old generation.
 	o.clearLocked()
-	http.SetCookie(w, ownerSessionCookie(r, ""))
+	o.setCookie(w, r, "")
 	if err != nil {
 		writeErr(w, 503, errMgmtPGUnavailable)
 		return
@@ -234,16 +251,30 @@ func localOwnerRequest(r *http.Request) bool {
 // No standalone CORS, JWT, URL-token or prototype credential fallback here.
 func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 	core := s.coreRoutes()
+	defense := s.owner.defense
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		if p != "/api" && !strings.HasPrefix(p, "/api/") {
+			if defense && r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.NotFound(w, r)
+				return
+			}
 			web.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
+		if defense && (r.URL.RawPath != "" || path.Clean(p) != p ||
+			r.Method == http.MethodGet && (r.ContentLength != 0 || len(r.TransferEncoding) != 0)) {
+			coreError(w, 400, "invalid_request", "validation", "Invalid request")
+			return
+		}
+		if defense && r.Method != http.MethodGet && r.Method != http.MethodPost {
+			coreError(w, 405, "method_not_allowed", "method_not_allowed", "Method not allowed")
+			return
+		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		if !localOwnerRequest(r) || err != nil || query.Has("token") ||
 			len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("X-OmniForge-Principal")) != 0 {
@@ -253,7 +284,7 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		if strings.HasPrefix(p, "/api/auth/") {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		}
-		if personalInvestigations() && p == "/api/internal/owner-check" {
+		if (defense || personalInvestigations()) && p == "/api/internal/owner-check" {
 			s.confirmCoreSession(w, r)
 			return
 		}
@@ -267,7 +298,7 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 			coreError(w, 401, "authentication_required", "unauthenticated", authErrUnauthorized)
 			return
 		}
-		if personalInvestigations() && r.Method != http.MethodGet && r.Method != http.MethodHead &&
+		if !defense && personalInvestigations() && r.Method != http.MethodGet && r.Method != http.MethodHead &&
 			(strings.HasPrefix(p, "/api/llm") || strings.HasPrefix(p, "/api/model") ||
 				strings.HasSuffix(p, "/llm") || strings.HasSuffix(p, "/profile")) {
 			coreError(w, 403, "personal_ai_only", "forbidden", "Use AI and privacy in the personal workspace")
@@ -279,7 +310,7 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		isCore := p == "/api/v1" || strings.HasPrefix(p, "/api/v1/")
 		isHistorical := p == "/api/defensive/cases" || strings.HasPrefix(p, "/api/defensive/cases/")
 		generation := r.Header.Values("X-OmniForge-Session")
-		if (isCore || isHistorical && len(generation) != 0) &&
+		if (isCore || defense && !strings.HasPrefix(p, "/api/auth/") || isHistorical && len(generation) != 0) &&
 			(len(generation) != 1 || generation[0] != session.id) {
 			coreError(w, 401, "session_changed", "unauthenticated", "Refresh the application session")
 			return

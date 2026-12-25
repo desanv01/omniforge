@@ -3,8 +3,11 @@
 import type { ReactNode } from "react";
 import * as React from "react";
 
+import { usePathname } from "next/navigation";
+
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { historicalDestination } from "@/features/cases/access";
 import { auth } from "@/lib/auth";
 import { getClientCookie } from "@/lib/cookie.client";
 import {
@@ -29,6 +32,7 @@ function readPref<T extends string>(key: string, allowed: readonly T[], fallback
 }
 
 export default function Layout({ children }: Readonly<{ children: ReactNode }>) {
+  const pathname = usePathname();
   const [state, setState] = React.useState<"checking" | "ready" | "failed" | "logout-failed">("checking");
   React.useEffect(() => {
     const controller = new AbortController();
@@ -105,6 +109,7 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
     </main>;
   }
   if (state !== "ready") return null;
+  if (auth.isDefense() && pathname.replace(/\/+$/, "") === "/defensive") return <HistoricalRedirect />;
 
   return (
     <SidebarProvider
@@ -130,4 +135,11 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
       </SidebarInset>
     </SidebarProvider>
   );
+}
+
+function HistoricalRedirect() {
+  React.useEffect(() => {
+    window.location.replace(historicalDestination(window.location.search));
+  }, []);
+  return <p role="status">Opening historical cases…</p>;
 }
