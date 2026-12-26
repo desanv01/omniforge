@@ -21,7 +21,7 @@ from services.api import db
 from services.api.ai_routes import _contract
 from services.api.defense.routes import KEY, body
 from services.api.errors import Problem
-from . import access, health
+from . import access, health, release
 
 MAX_BYTES = 16 * 1024
 TTL = 90
@@ -225,7 +225,7 @@ class _Desk:
         return item.content
 
 
-def mount(app, engine, root, principal, backup=None, previous_stop=None):
+def mount(app, engine, root, principal, backup=None, previous_stop=None, comparison=None):
     desk = _Desk()
     router = APIRouter(prefix="/api/v1/workbench", tags=["Workbench operations"])
 
@@ -252,6 +252,15 @@ def mount(app, engine, root, principal, backup=None, previous_stop=None):
         sample = _sample(engine, root, actor[0], backup, previous_stop)
         verify()
         return desk.report(actor, sample)
+
+    @router.get("/release", operation_id="workbench_release", response_model=release.ReleaseStatus)
+    def release_status(allowed=Depends(admission)):
+        actor, verify = allowed
+        now = _now()
+        result = release.project(_date(previous_stop, now), _backup(backup, now),
+                                 _storage(root), comparison, actor[0])
+        verify()
+        return result
 
     @router.get("/diagnostics", operation_id="workbench_diagnostics")
     def diagnostics(allowed=Depends(admission)):

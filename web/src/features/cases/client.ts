@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { recoveryDetails, workbenchDetails } from "@/features/review/reports-data";
 import { workbenchStatus } from "@/features/workbench/health/status";
+import { releaseStatus } from "@/features/workbench/release";
 import { auth } from "@/lib/auth";
 import type { DefensiveCase, DefensiveCaseSummary } from "@/lib/defensive-api";
 
@@ -526,6 +527,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     getCase,
     getArtifact,
     capabilities: () => read(signal, "/api/v1/capabilities", capabilities),
+    releaseStatus: () => read(signal, "/api/v1/workbench/release", releaseStatus),
     workbenchStatus: () => read(signal, "/api/v1/workbench/status", workbenchStatus),
     list: (next?: string) =>
       read(signal, base + query(20, next), z.object({ items: z.array(record), next_cursor: cursor })),

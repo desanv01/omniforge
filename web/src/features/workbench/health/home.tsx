@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { CaseError, type CaseRecord } from "@/features/cases/client";
 import { date, Notice, path, type WorkspaceProps } from "@/features/cases/common";
 import { AccessSettings } from "@/features/workbench/recovery/access";
+import { ReleasePanel, type ReleaseStatus, ReleaseSummary } from "@/features/workbench/release";
 import { SessionRecovery } from "@/features/workbench/tasks/recovery";
 
 import { Operations } from "./operations";
@@ -126,6 +127,41 @@ function Cleanup({ api, item }: Pick<WorkspaceProps, "api"> & { item: { id: stri
 }
 
 export function Home({ api, deny }: WorkspaceProps) {
+  const [release, setRelease] = useState<ReleaseStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!loading) return;
+    let active = true;
+    async function load() {
+      try {
+        const value = await api.releaseStatus();
+        if (active && !api.signal.aborted) setRelease(value);
+      } catch (failure) {
+        if (!active || api.signal.aborted) return;
+        if (failure instanceof CaseError && [401, 403].includes(failure.status)) return deny(failure.message);
+        setProblem("Release status unavailable. Check the local controller and try again.");
+      } finally {
+        if (active && !api.signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [loading, api, deny]);
+  function reload() {
+    setRelease(null);
+    setProblem(null);
+    setLoading(true);
+  }
+  const releaseProps = { status: release, error: problem, loading, reload };
+  function reveal() {
+    setOpen(true);
+    requestAnimationFrame(() => panel.current?.focus());
+  }
   const [checking, setChecking] = useState(true);
   const [status, setStatus] = useState<WorkbenchStatus>();
   const [recent, setRecent] = useState<{ items: CaseRecord[]; partial: boolean }>();
@@ -241,9 +277,19 @@ export function Home({ api, deny }: WorkspaceProps) {
             ))}
           </ul>
         </section>
+        <ReleaseSummary {...releaseProps} onOpen={reveal} />
         <Operations api={api} />
         <Interrupted api={api} />
         <AccessSettings session={api.sessionId} signal={api.signal} />
+        <div ref={panel} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:ring-2">
+          {open ? (
+            <ReleasePanel {...releaseProps} />
+          ) : (
+            <Button variant="outline" onClick={reveal}>
+              Show release and recovery settings
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
