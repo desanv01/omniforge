@@ -140,6 +140,26 @@ test("linked passages survive a lost list response and a cold restart", async ({
     await button(page, "Save review").click();
   }
   await expect(page.getByText(reviewReason, {exact:false}).first()).toBeVisible();
+  await tab("Source").click();
+  await button(page, "Open member").click();
+  if (!reopen) {
+    await button(page, "Prepare copy").click();
+    const editor = page.getByLabel("Edited source");
+    await editor.fill((await editor.inputValue()).replace("import *", "import sqrt"));
+    await page.getByLabel("Change reason").fill("Name the dependency.");
+    await button(page, "Save draft").click();
+    await button(page, "Resume draft").click();
+    await expect(editor).toHaveValue(/from math import sqrt/);
+    await button(page, "Preview copy").click();
+    await button(page, "Publish copy").click();
+    await expect(button(page, "Open revision 1")).toBeVisible();
+    await button(page, "Prepare copy").click();
+    await page.getByLabel("Change reason").fill("Return the training copy to its original wording.");
+    await button(page, "Preview rollback").click();
+    await button(page, "Confirm rollback").click();
+  }
+  await expect(button(page, "Open revision 2")).toBeVisible();
+  await expect(button(page, "Open revision 1")).toBeVisible();
   expect(errors).toEqual([]);
   expect(external.size).toBe(0);
 });

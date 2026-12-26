@@ -19,6 +19,7 @@ import {
   scan,
   snapshot,
 } from "./contracts";
+import { type DraftMemory, Editor } from "./editor";
 import { MemberInfo, Reader, readSource } from "./reader";
 
 export function CoverageSummary({ value }: { value: Coverage }) {
@@ -249,9 +250,14 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
   );
 }
 
-export function Source({ stage, origins }: { stage: Stage; origins: Artifact[] }) {
+export function Source({
+  stage,
+  origins,
+  scratch,
+  changeScratch,
+}: DraftMemory & { stage: Stage; origins: Artifact[] }) {
   const snapshots = records(stage.data.items, "snapshot", snapshot);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(scratch?.snapshot_id);
   const [filter, setFilter] = useState("");
   const [opened, setOpened] = useState<{ member: Member; initial?: Passage }>();
   const returnTo = useRef<string | undefined>(undefined);
@@ -280,18 +286,27 @@ export function Source({ stage, origins }: { stage: Stage; origins: Artifact[] }
   }
   if (opened && current)
     return (
-      <Reader
-        stage={stage}
-        snapshotId={current.id}
-        member={opened.member}
-        initial={opened.initial}
-        scan={review?.data}
-        close={() => {
-          if (stage.busy) return;
-          returnTo.current = opened.member.id;
-          setOpened(undefined);
-        }}
-      />
+      <>
+        <Reader
+          stage={stage}
+          snapshotId={current.id}
+          member={opened.member}
+          initial={opened.initial}
+          scan={review?.data}
+          close={() => {
+            if (stage.busy) return;
+            returnTo.current = opened.member.id;
+            setOpened(undefined);
+          }}
+        />
+        <Editor
+          stage={stage}
+          snapshotId={current.id}
+          member={opened.member}
+          scratch={scratch}
+          changeScratch={changeScratch}
+        />
+      </>
     );
   const members = current?.data.members.filter(
     (member) => member.path.toLowerCase().includes(filter.toLowerCase()) || member.id === filter,
@@ -299,6 +314,9 @@ export function Source({ stage, origins }: { stage: Stage; origins: Artifact[] }
   return (
     <div className="min-w-0 space-y-4">
       {!current && <p>No source snapshots in this case.</p>}
+      {scratch && (
+        <Notice>Unsaved changes remain in memory. Reopen the edited member to resume, save or discard them.</Notice>
+      )}
       {current && (
         <>
           <label className="grid min-w-0 gap-1">
@@ -338,6 +356,7 @@ export function Source({ stage, origins }: { stage: Stage; origins: Artifact[] }
                 <li key={member.id} className="flex min-w-0 flex-wrap items-center gap-3 py-3">
                   <div className="min-w-0 flex-1 basis-52">
                     <MemberInfo member={member} />
+                    {scratch?.snapshot_id === current.id && scratch.member_id === member.id && <p>Unsaved changes</p>}
                     {result && (
                       <p className="mt-1 text-xs">
                         Python · {result.outcome.replaceAll("_", " ")} {result.reason?.replaceAll("_", " ")}

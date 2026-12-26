@@ -8,6 +8,7 @@ import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common
 
 import { Browser } from "./browser";
 import { Source } from "./source/catalog";
+import type { DraftMemory } from "./source/editor";
 import { Findings, type ReviewDraft } from "./source/findings";
 import { activityPage, type Stage, useStage } from "./stage-client";
 
@@ -109,18 +110,19 @@ function Activity({ stage }: { stage: Stage }) {
   );
 }
 
-type StageProps = WorkspaceProps & {
-  item: CaseRecord;
-  origins: Artifact[];
-  draft?: ReviewDraft;
-  changeDraft: (value?: ReviewDraft) => void;
-  accessRevision: string;
-  stage: Exclude<StageName, "Linked evidence">;
-  recording?: File;
-  setRecording: (file?: File) => void;
-  close: () => void;
-  refreshAccess: () => void;
-};
+type StageProps = WorkspaceProps &
+  DraftMemory & {
+    item: CaseRecord;
+    origins: Artifact[];
+    draft?: ReviewDraft;
+    changeDraft: (value?: ReviewDraft) => void;
+    accessRevision: string;
+    stage: Exclude<StageName, "Linked evidence">;
+    recording?: File;
+    setRecording: (file?: File) => void;
+    close: () => void;
+    refreshAccess: () => void;
+  };
 export function ReviewStage(props: StageProps) {
   const work = useStage(props);
   const { data, busy, error, status, observing, canceling, refresh } = work;
@@ -156,7 +158,14 @@ export function ReviewStage(props: StageProps) {
       {data && stage === "Browser" && (
         <Browser stage={{ ...work, data }} recording={recording} setRecording={setRecording} />
       )}
-      {data && stage === "Source" && <Source stage={{ ...work, data }} origins={props.origins} />}
+      {data && stage === "Source" && (
+        <Source
+          stage={{ ...work, data }}
+          origins={props.origins}
+          scratch={props.scratch}
+          changeScratch={props.changeScratch}
+        />
+      )}
       {data && stage === "Findings" && (
         <Findings stage={{ ...work, data }} draft={props.draft} change={props.changeDraft} />
       )}

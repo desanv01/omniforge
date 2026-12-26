@@ -10,6 +10,7 @@ import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
 import { trainingFiles, trainingSelection } from "./passages";
+import type { Scratch } from "./source/changes";
 import type { ReviewDraft } from "./source/findings";
 import { ReviewStage, type StageName, StageTabs } from "./stage";
 
@@ -33,6 +34,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   const [stage, setStage] = useState<StageName>("Linked evidence");
   const [recording, setRecording] = useState<File>();
   const [draft, changeDraft] = useState<ReviewDraft>();
+  const [scratch, changeScratch] = useState<Scratch>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -52,11 +54,16 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   }, [busy, detail, entries]);
 
   useLayoutEffect(() => {
-    unsaved.current = !!reason.trim() || !!draft;
+    unsaved.current = !!reason.trim() || !!draft || !!scratch;
+    function warn(event: BeforeUnloadEvent) {
+      if (unsaved.current) event.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
     return () => {
       unsaved.current = false;
+      window.removeEventListener("beforeunload", warn);
     };
-  }, [unsaved, reason, draft]);
+  }, [unsaved, reason, draft, scratch]);
 
   const run = useCallback(
     (label: string, action: (signal: AbortSignal) => Promise<void>) => {
@@ -101,6 +108,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
       const changed = priorGrant.current !== undefined && priorGrant.current !== accessRevision;
       priorGrant.current = accessRevision;
       if (changed) {
+        changeScratch(undefined);
         setRecording(undefined);
         changeDraft(undefined);
         setLeft(undefined);
@@ -265,6 +273,8 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
             item={item}
             origins={origins}
             draft={draft}
+            scratch={scratch}
+            changeScratch={changeScratch}
             changeDraft={changeDraft}
             stage={stage}
             accessRevision={list.accessRevision}
