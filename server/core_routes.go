@@ -99,6 +99,7 @@ func (s *Server) coreRoutes() http.Handler {
 			register("GET " + links)
 			register("GET " + links + "/{record}")
 			register("POST " + links)
+			register("POST /api/v1/cases/{id}/review/work")
 		}
 		register("GET /api/v1/cases/{id}/recovery-review", "expected_revision")
 		register("GET /api/v1/cases/{id}/recovery-package", "expected_revision")
@@ -197,12 +198,16 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	size := r.ContentLength
 	if bounded && r.Method == http.MethodPost {
 		// Reject an oversized chunked body before sending even its prefix.
-		if size > defenseRequestLimit {
+		limit := defenseRequestLimit
+		if s.owner.review && strings.HasSuffix(r.URL.Path, "/review/work") {
+			limit = 14 << 20
+		}
+		if size > int64(limit) {
 			coreError(w, 413, "payload_too_large", "validation", "Request too large")
 			return
 		}
-		data, err := io.ReadAll(io.LimitReader(r.Body, defenseRequestLimit+1))
-		if len(data) > defenseRequestLimit {
+		data, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
+		if len(data) > limit {
 			coreError(w, 413, "payload_too_large", "validation", "Request too large")
 			return
 		}
@@ -274,6 +279,9 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	recovery := s.owner.defense && strings.HasSuffix(r.URL.Path, "/recovery-package")
 	if bounded || recovery {
 		limit := int64(defenseResponseLimit)
+		if s.owner.review && strings.HasSuffix(r.URL.Path, "/review/work") {
+			limit = 20 << 20
+		}
 		if recovery {
 			limit = recoveryPackageLimit
 		}

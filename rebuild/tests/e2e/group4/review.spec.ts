@@ -83,6 +83,37 @@ test("linked passages survive a lost list response and a cold restart", async ({
   await expect(detail).toContainText("bytes [85, 97)");
   await page.keyboard.press("Escape");
   await expect(button(page, "Open link")).toBeFocused();
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await tab("Browser").click();
+  if (!reopen) {
+    await button(page, "Load training HAR").click();
+    await button(page, "Preview import").click();
+    await button(page, "Decline").click();
+    await expect(page.getByText("No active recordings in this case.")).toBeVisible();
+    await button(page, "Load training HAR").click();
+    await button(page, "Preview import").click();
+    await button(page, "Admit recording").click();
+    const download = page.waitForEvent("download");
+    await button(page, "Download redacted HAR").click();
+    const har = JSON.parse(await readFile(await (await download).path(), "utf8"));
+    expect(har.log.entries.map((entry: any) => entry.response.status)).toEqual([302, 200]);
+    for (const entry of har.log.entries) expect(entry.response.content.text).toBeUndefined();
+    await button(page, "Back to recordings").click();
+    if (process.env.OF_ISOLATED_EXAMPLE === "yes") {
+      await button(page, "Preview example").click();
+      await button(page, "Approve once").click();
+      await expect(page.getByText(/Cleanup confirmed/)).toBeVisible({ timeout: 25000 });
+      await button(page, "Back to recordings").click();
+      await button(page, "Preview example").click();
+      await button(page, "Approve once").click();
+      await button(page, "Cancel observation").click();
+      await expect(button(page, "Cancel observation")).toHaveCount(0, {timeout: 20000});
+      await tab("Activity").click();
+      await expect(page.getByText(/observe · canceled/).first()).toBeVisible();
+      await tab("Browser").click();
+    }
+  }
+  await expect(button(page, "Open recording")).toHaveCount(process.env.OF_ISOLATED_EXAMPLE === "yes" ? 2 : 1);
   expect(errors).toEqual([]);
   expect(external.size).toBe(0);
 });

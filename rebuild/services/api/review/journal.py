@@ -1,0 +1,394 @@
+"""Paired case journal. A case lock serializes revision checks and publication."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+
+from services.api import db
+from services.api.errors import Problem
+from . import browser_import
+from .contracts import WorkResult
+from .store import unavailable
+
+CAP = 16 << 20
+COUNT = 512
+READ = {"state", "activity", "redacted"}
+LIMIT = 9007199254740991
+
+
+def invalid():
+    raise Problem(422, "review_request", "validation", "Check the selected fields and try again.")
+
+
+def stale():
+    raise Problem(409, "review_changed", "conflict", "Review changed. Refresh before continuing.")
+
+
+def full():
+    raise Problem(413, "review_capacity", "validation", "There is insufficient recovery space. Use another case.")
+
+
+def fields(value, *keys):
+    if type(value) is not dict or set(value) != set(keys):
+        invalid()
+
+
+def identifier(value):
+    try:
+        if type(value) is str and str(UUID(value)) == value:
+            return UUID(value)
+    except ValueError:
+        pass
+    invalid()
+
+
+def instant(value):
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def encoded(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+class Journal:
+    def __init__(self, links):
+        self.links = links
+        self.version = self.sql("SELECT version FROM review_versions WHERE case_id=:case").scalar_one_or_none() or 0
+
+    def sql(self, sql, **params):
+        return self.links.conn.execute(text(sql), {**self.links.scope, **params})
+
+    def current(self, request):
+        self.links.require_access(request.access_revision)
+        if self.links.revision != request.expected_revision or self.version != request.version:
+            stale()
+
+    def bump(self):
+        self.version = self.sql("""INSERT INTO review_versions(case_id,version) VALUES (:case,1)
+            ON CONFLICT (case_id) DO UPDATE SET version=review_versions.version+1 RETURNING version""").scalar_one()
+        if self.version > LIMIT:
+            full()
+
+    def records(self, *, record_id=None, kind=None):
+        rows = self.sql("""SELECT r.* FROM review_records r JOIN review_locations loc
+            ON (r.case_id,r.id,r.owner_id)=(loc.case_id,loc.record_id,loc.owner_id)
+            WHERE r.case_id=:case AND r.owner_id=:owner AND r.kind <> 'removed'
+            AND (CAST(:record AS uuid) IS NULL OR r.id=:record)
+            AND (CAST(:kind AS text) IS NULL OR r.kind=:kind)
+            ORDER BY r.seq,r.id FOR SHARE OF loc""", record=record_id, kind=kind).mappings()
+        entries = []
+        for row in rows:
+            if db.digest(row["data"]) != row["digest"]:
+                unavailable()
+            entries.append(dict(id=str(row["id"]), kind=row["kind"], at=instant(row["at"]),
+                                seq=row["seq"], archived=row["archived"], data=row["data"]))
+        return entries
+
+    def get(self, record_id, kind=None):
+        rows = self.records(record_id=identifier(record_id), kind=kind)
+        if not rows:
+            unavailable()
+        return rows[0]
+
+    def add(self, kind, data, record_id=None):
+        identity = record_id or uuid4()
+        self.sql("""INSERT INTO review_records (case_id,owner_id,id,seq,kind,data,digest)
+            SELECT :case,:owner,:id,COALESCE(max(seq),0)+1,:kind,CAST(:data AS jsonb),:digest
+            FROM review_records WHERE case_id=:case""", id=identity, kind=kind, data=encoded(data),
+                 digest=db.digest(data))
+        self.sql("""INSERT INTO review_locations(case_id,owner_id,record_id)
+            VALUES (:case,:owner,:record)""", record=identity)
+        return str(identity)
+
+    def remaining(self):
+        # Bound the exact UTF-8 JSON documents and reserve identity, flags and receipt fields.
+        size, count = self.sql("""SELECT COALESCE(sum(octet_length(data::text)+512),0),count(*)
+            FROM review_records WHERE case_id=:case AND kind<>'removed'""").one()
+        # The linked-evidence writer has its own independent ceiling of 32.
+        return CAP - int(size) - (32 * 17408) - (512 << 10), COUNT - count - 32
+
+    def visible_capacity(self, items):
+        used = sum(len(encoded(row["data"]).encode()) + 512 for row in items)
+        return max(0, CAP - used - 32 * 17408 - (512 << 10)), max(0, COUNT - len(items) - 32)
+
+    def action(self, id):
+        row = self.sql("""SELECT *, deadline>clock_timestamp() AS fresh FROM review_actions
+            WHERE case_id=:case AND owner_id=:owner AND id=:id FOR UPDATE""", id=id).mappings().one_or_none()
+        if not row:
+            unavailable()
+        return row
+
+    def activity(self, before=None):
+        rows = self.sql("""SELECT id,action,status,token,at,seq,deadline<=clock_timestamp() AS expired
+            FROM review_actions WHERE case_id=:case AND owner_id=:owner
+            AND grant_id=:grant AND (CAST(:before AS bigint) IS NULL OR seq<:before) ORDER BY seq DESC,id DESC LIMIT 26""",
+                        before=before, grant=self.links.access_revision).mappings().all()
+        values = [dict(id=str(r["id"]), action=("approval" if r["token"] and r["status"] == "committed" else r["action"]),
+                       at=instant(r["at"]),
+                       status="interrupted" if r["expired"] and r["status"] in ("running", "planned")
+                       else r["status"]) for r in rows[:25]]
+        return values, rows[24]["seq"] if len(rows) > 25 else None
+
+    def respond(self, result):
+        return WorkResult(version=self.version, access_revision=self.links.access_revision,
+                          case_revision=self.links.revision, result=result)
+
+    def receipt(self, key, fingerprint, action, binding, result, *, status="committed", token=None, id=None):
+        self.sql("""INSERT INTO review_actions
+            (case_id,owner_id,id,action,status,key_hash,request_hash,grant_id,binding,base_version,result,token,deadline)
+            VALUES (:case,:owner,:id,:action,:status,:key,:fp,:grant,:binding,:version,CAST(:result AS jsonb),:token,
+            CASE WHEN CAST(:status AS varchar)='planned' THEN clock_timestamp()+interval '60 seconds' END)""",
+                 id=id or uuid4(), key=key, fp=fingerprint, grant=self.links.access_revision, binding=binding,
+                 action=action, status=status, version=self.version, result=encoded(result), token=token)
+
+    def require_slot(self):
+        # Leave space for every live preview to be declined, canceled or settled.
+        total, pending = self.sql("""SELECT count(*),count(*) FILTER
+            (WHERE status IN ('planned','running','cancel_requested') AND deadline>clock_timestamp())
+            FROM review_actions WHERE case_id=:case""").one()
+        if total + pending >= 1022 or pending >= 32:
+            full()
+
+    def previous(self, key, fingerprint, binding):
+        row = self.sql("""SELECT * FROM review_actions WHERE case_id=:case AND owner_id=:owner AND key_hash=:key""",
+                       key=key).mappings().one_or_none()
+        if row and (row["request_hash"] != fingerprint or row["grant_id"] != self.links.access_revision
+                    or row["binding"] != binding):
+            stale()
+        return row
+
+
+def example_preview():
+    from . import example
+    return {"kind": "example", "name": "Training handbook", "method": "GET", "url": example.URL,
+            "version": example.VERSION, "limit_seconds": 15, "retention": "case until removed",
+            "sha256": sha256(example.PAGE).hexdigest()}
+
+
+def observation(receipt):
+    from . import example
+    if (receipt["clean"] is not True or receipt["sha256"] != example.SHA256
+            or receipt["version"] != example.VERSION):
+        stale()
+    digest = sha256(example.PAGE).hexdigest()
+    entry = dict(sequence=1, occurrence=1, method="GET", resource=example.URL, status=200,
+                 started_at=receipt["started_at"], duration_ms=receipt["duration_ms"], mime="text/html",
+                 redirect=None, redirect_sequence=None, body=example.PAGE.decode(), body_sha256=digest,
+                 body_bytes=len(example.PAGE), omissions=[], path="log.entries[0]")
+    return dict(schema_version=1, kind="example", name="Training handbook", origin="controlled", original="exact",
+                time_basis="observed", sha256=digest, bytes=len(example.PAGE), input_sha256=digest,
+                input_bytes=len(example.PAGE), retain_bodies=True, omissions=[], text=None, start_byte=None,
+                end_byte=None, exchanges=[entry], receipt=receipt)
+
+
+def preview_data(submission):
+    if submission == {"kind": "example"}:
+        return example_preview()
+    return browser_import.parse_submission(submission)
+
+
+def seal(j, preview, binding, approval):
+    return db.digest([str(j.links.case_id), str(j.links.owner_id), str(j.links.access_revision),
+                      j.version, j.links.revision, preview, binding, str(approval)])
+
+
+def preview(j, request, key, fingerprint, binding, previous):
+    j.current(request)
+    data = preview_data(request.payload)
+    id = previous["id"] if previous else uuid4()
+    token = seal(j, data, binding, id)
+    if not previous:
+        j.require_slot()
+        action = "observe" if data["kind"] == "example" else "admit"
+        j.receipt(key, fingerprint, action, binding, {}, id=id, token=token, status="planned")
+    pending = j.action(id)
+    if not pending["fresh"] or pending["status"] != "planned" or pending["token"] != token:
+        stale()
+    return j.respond(dict(approval_id=str(id), digest=token, expires_at=instant(pending["deadline"]), preview=data))
+
+
+def approved(j, request, binding):
+    payload = request.payload
+    id = identifier(payload.get("approval_id"))
+    row = j.action(id)
+    if row["grant_id"] != j.links.access_revision or row["binding"] != binding:
+        stale()
+    if request.action in ("cancel", "decline"):
+        fields(payload, "approval_id")
+        if not row["fresh"] or row["status"] not in ("planned", "running") or (
+                request.action == "decline" and row["status"] != "planned"):
+            stale()
+        status = "declined" if request.action == "decline" else (
+            "cancel_requested" if row["status"] == "running" else "canceled")
+        j.sql("UPDATE review_actions SET status=:status WHERE case_id=:case AND id=:id", status=status, id=id)
+        return dict(id=str(id))
+    fields(payload, "approval_id", "digest", *([] if request.action == "observe" else ["submission"]))
+    if (not row["fresh"] or row["status"] != "planned" or row["action"] != request.action
+            or row["token"] != payload["digest"] or row["base_version"] != j.version):
+        stale()
+    data = preview_data(payload.get("submission", {"kind": "example"}))
+    if seal(j, data, binding, id) != row["token"]:
+        stale()
+    if request.action == "observe":
+        from . import example
+        if j.sql("""SELECT EXISTS (SELECT FROM review_actions WHERE case_id=:case
+                   AND status IN ('running','cancel_requested','cleanup_pending')
+                   AND deadline<=clock_timestamp())""").scalar_one() and example.confirm_idle():
+            j.sql("""UPDATE review_actions SET status='interrupted' WHERE case_id=:case
+                  AND status IN ('running','cancel_requested','cleanup_pending') AND deadline<=clock_timestamp()""")
+        if j.sql("""SELECT EXISTS (SELECT FROM review_actions WHERE case_id=:case AND
+                    status IN ('cleanup_pending','running','cancel_requested'))""").scalar_one():
+            stale()
+        j.sql("""UPDATE review_actions SET status='running',deadline=clock_timestamp()+interval '25 seconds'
+                 WHERE case_id=:case AND id=:id""", id=id)
+        return None
+    j.sql("UPDATE review_actions SET status='committed' WHERE case_id=:case AND id=:id", id=id)
+    return dict(id=j.add("browser", data))
+
+def page(j, cursor=None):
+    before = None
+    context = [str(j.links.case_id), str(j.links.owner_id), str(j.links.access_revision), j.version]
+    if cursor is not None:
+        if not isinstance(cursor, str) or len(cursor) > 96:
+            stale()
+        value, _, digest = cursor.partition(".")
+        if not value.isascii() or not value.isdigit() or len(value) > 18 or db.digest([context, value]) != digest:
+            stale()
+        before = int(value)
+    values, next_seq = j.activity(before)
+    next_cursor = None
+    if next_seq is not None:
+        value = str(next_seq)
+        next_cursor = value + "." + db.digest([context, value])
+    return dict(activity=values, next_cursor=next_cursor)
+
+
+def read_action(j, request, available):
+    payload = request.payload
+    if request.action == "state":
+        fields(payload)
+        items = j.records()
+        for index, item in enumerate(items, 1):
+            item["seq"] = index
+        remaining, count = j.visible_capacity(items)
+        return dict(items=items, **page(j), remaining_bytes=max(0, remaining),
+                    remaining_records=max(0, count), example_available=available)
+    j.current(request)
+    if request.action == "activity":
+        fields(payload, "cursor")
+        return page(j, payload["cursor"])
+    fields(payload, "id")
+    item = j.get(payload["id"], "browser")
+    if item["archived"]:
+        stale()
+    return {"har": browser_import.redacted_har(item["data"])}
+
+
+def change(j, action, payload):
+    fields(payload, "id")
+    item = j.get(payload["id"], "browser")
+    record = identifier(item["id"])
+    if action == "remove":
+        # The tombstone retains sequence and identity only. It carries no submitted bytes.
+        j.sql("""UPDATE review_records SET kind='removed',data='{}',digest=:digest
+                 WHERE case_id=:case AND id=:id""", id=record, digest=db.digest({}))
+    else:
+        j.sql("UPDATE review_records SET archived=:archived WHERE case_id=:case AND id=:id",
+              id=record, archived=action == "archive")
+    return {"id": item["id"]}
+
+
+def finish(j, request, key, fingerprint, binding, result):
+    if request.action not in {"decline","cancel","remove"} and min(j.remaining()) < 0:
+        full()
+    j.bump()
+    j.receipt(key, fingerprint, request.action, binding, result)
+    return j.respond(result)
+
+
+def run_example(transaction, request, key, fingerprint, binding, cleanup):
+    from . import example
+    approval = identifier(request.payload["approval_id"])
+
+    def canceled():
+        try:
+            with transaction() as links:
+                j = Journal(links)
+                j.current(request)
+                row = j.action(approval)
+                return row["status"] != "running" or not row["fresh"]
+        except Exception:
+            return True
+
+    try:
+        receipt = example.run(approval, canceled)
+        with transaction(write=True) as links:
+            j = Journal(links)
+            j.current(request)
+            row = j.action(approval)
+            if row["status"] != "running" or not row["fresh"]:
+                stale()
+            j.sql("UPDATE review_actions SET status='committed' WHERE case_id=:case AND id=:id", id=approval)
+            return finish(j, request, key, fingerprint, binding,
+                          {"id": j.add("browser", observation(receipt))})
+    except Exception as exc:
+        status = "cleanup_pending" if getattr(exc, "code", "") == "example_unsettled" else "failed"
+        # A revoked session cannot publish. It also cannot suppress the runner's
+        # final settlement receipt. The callback only settles this pinned operation.
+        cleanup(approval, request.access_revision, binding, status)
+        if isinstance(exc, Problem):
+            raise
+        raise Problem(503, "example_unavailable", "storage", "The isolated example could not finish.") from None
+
+
+@contextmanager
+def admission(tx, request, binding, cleanup):
+    started = []
+    try:
+        with tx as links:
+            yield links, started
+    except Exception:
+        if started:
+            cleanup(started[0], request.access_revision, binding, "failed")
+        raise
+
+
+def execute(transaction, request, key, binding, cleanup):
+    from . import example
+    action = request.action
+    key = sha256(key.encode("ascii")).hexdigest()
+    fingerprint = db.digest(request.model_dump(mode="json"))
+    available = example.available() if action == "state" else False
+    observed = []
+    tx = transaction(write=action not in READ, observed=observed)
+    with admission(tx, request, binding, cleanup) as (links, started):
+        links.require_access(request.access_revision)
+        if links.revision != request.expected_revision and action in READ:
+            stale()
+        j = Journal(links)
+        if action in READ:
+            observed.append(j.version)
+            return j.respond(read_action(j, request, available))
+        previous = j.previous(key, fingerprint, binding)
+        if action == "preview":
+            return preview(j, request, key, fingerprint, binding, previous)
+        if previous:
+            if action in {"admit", "observe", "archive", "unarchive"}:
+                j.get(previous["result"]["id"], "browser")
+            return j.respond(previous["result"])
+        if action not in {"cancel", "decline"}:
+            j.current(request)
+        if action not in {"observe", "admit", "cancel", "decline", "remove"}:
+            j.require_slot()
+        if action in {"archive", "unarchive", "remove"}:
+            result = change(j, action, request.payload)
+        else:
+            result = approved(j, request, binding)
+        if result is not None:
+            return finish(j, request, key, fingerprint, binding, result)
+        started.append(identifier(request.payload["approval_id"]))
+    # Never run or wait for the example process under the case lock.
+    return run_example(transaction, request, key, fingerprint, binding, cleanup)

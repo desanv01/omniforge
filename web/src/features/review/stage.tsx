@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+
+import { Activity as ActivityIcon, AppWindow, Link2, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import type { CaseRecord } from "@/features/cases/client";
+import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common";
+
+import { Browser } from "./browser";
+import { activityPage, type Stage, useStage } from "./stage-client";
+
+const stages = ["Linked evidence", "Browser", "Activity"] as const;
+const icons = [Link2, AppWindow, ActivityIcon];
+export type StageName = (typeof stages)[number];
+export function StageTabs({ active, change }: { active: StageName; change: (name: StageName) => void }) {
+  return (
+    <div role="tablist" aria-label="Review tools" className="flex flex-wrap gap-1 border-b pb-2">
+      {stages.map((name, index) => {
+        const Icon = icons[index];
+        return (
+          <Button
+            role="tab"
+            id={`review-tab-${index}`}
+            aria-controls="review-panel"
+            aria-selected={active === name}
+            tabIndex={active === name ? 0 : -1}
+            key={name}
+            variant={active === name ? "secondary" : "ghost"}
+            onClick={() => change(name)}
+            onKeyDown={(event) => {
+              const options: Record<string, number> = {
+                ArrowRight: (index + 1) % stages.length,
+                ArrowLeft: (index + stages.length - 1) % stages.length,
+                Home: 0,
+                End: stages.length - 1,
+              };
+              const target = options[event.key];
+              if (target === undefined) return;
+              event.preventDefault();
+              change(stages[target]);
+              document.getElementById(`review-tab-${target}`)?.focus();
+            }}
+          >
+            <Icon aria-hidden /> {name}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Activity({ stage }: { stage: Stage }) {
+  const [rows, setRows] = useState(stage.data.activity);
+  const [cursor, setCursor] = useState(stage.data.next_cursor);
+  function more() {
+    stage.inspect("Checking more activity…", async (request, signal) => {
+      const page = await request("activity", { cursor }, activityPage);
+      signal.throwIfAborted();
+      setRows([...rows, ...page.activity]);
+      setCursor(page.next_cursor);
+    });
+  }
+  return (
+    <section aria-label="Review activity" className="space-y-3">
+      <p className="text-muted-foreground">
+        Closing a view stops the display. Check the latest receipt to confirm whether a task finished or stopped.
+      </p>
+      {rows.length === 0 && <p>No Review activity recorded.</p>}
+      <ol className="divide-y">
+        {rows.map((row) => (
+          <li key={`${row.id}/${row.status}/${row.at}`} className="flex flex-wrap items-center gap-3 py-3">
+            <div className="min-w-0 flex-1 basis-52">
+              <p className="font-medium capitalize">
+                {row.action.replaceAll("_", " ")} · {row.status.replaceAll("_", " ")}
+              </p>
+              <p className="text-muted-foreground text-xs">
+                {date(row.at)} · {row.id.slice(0, 8)}
+              </p>
+            </div>
+            {stage.canWrite && row.status === "planned" && ["admit", "observe"].includes(row.action) && (
+              <Button
+                variant="outline"
+                disabled={!!stage.busy}
+                onClick={() => stage.commit("decline", { approval_id: row.id }, "Declining preview…")}
+              >
+                Decline
+              </Button>
+            )}
+            {stage.canWrite && row.status === "running" && row.action === "observe" && !stage.observing && (
+              <Button
+                variant="outline"
+                disabled={!!stage.busy}
+                onClick={() => stage.commit("cancel", { approval_id: row.id }, "Requesting cancellation…")}
+              >
+                Cancel observation
+              </Button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {cursor && (
+        <Button variant="outline" disabled={!!stage.busy} onClick={more}>
+          Show more activity
+        </Button>
+      )}
+    </section>
+  );
+}
+
+type StageProps = WorkspaceProps & {
+  item: CaseRecord;
+  accessRevision: string;
+  stage: Exclude<StageName, "Linked evidence">;
+  recording?: File;
+  setRecording: (file?: File) => void;
+  close: () => void;
+  refreshAccess: () => void;
+};
+export function ReviewStage(props: StageProps) {
+  const work = useStage(props);
+  const { data, busy, error, status, observing, canceling, refresh } = work;
+  const { stage, recording, setRecording, close } = props;
+  useEffect(() => {
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) close();
+    }
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [close]);
+  return (
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {data && (
+          <span className="text-muted-foreground text-xs">
+            Remaining capacity · {size(data.remaining_bytes)} · {data.remaining_records} records
+          </span>
+        )}
+        <Button disabled={!!busy} variant="outline" onClick={error ? props.refreshAccess : refresh}>
+          <RefreshCw /> Refresh review
+        </Button>
+      </div>
+      <p role="status" className="text-muted-foreground empty:hidden">
+        {busy || status}
+      </p>
+      {observing && (
+        <Button variant="outline" disabled={canceling} onClick={work.cancel}>
+          Cancel observation
+        </Button>
+      )}
+      {error && <Notice>{error}</Notice>}
+      {data && stage === "Browser" && (
+        <Browser stage={{ ...work, data }} recording={recording} setRecording={setRecording} />
+      )}
+      {data && stage === "Activity" && <Activity key={data.version} stage={{ ...work, data }} />}
+    </div>
+  );
+}

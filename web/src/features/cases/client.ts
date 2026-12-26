@@ -389,6 +389,9 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       const current = AbortSignal.any([signal, stop]);
       const root = `${base}/${id.parse(caseId)}/review/links`;
       return {
+        work<T>(body: unknown, schema: z.ZodType<T>, key: string = crypto.randomUUID()) {
+          return read(current, `${base}/${id.parse(caseId)}/review/work`, schema, json(body, key));
+        },
         links<T>(schema: z.ZodType<T>) {
           return read(current, root, schema);
         },

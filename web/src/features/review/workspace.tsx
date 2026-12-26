@@ -10,6 +10,7 @@ import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
 import { trainingFiles, trainingSelection } from "./passages";
+import { ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
   item: CaseRecord;
@@ -28,6 +29,8 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   const [left, setLeft] = useState<Preview>();
   const [right, setRight] = useState<Preview>();
   const [reason, setReason] = useState("");
+  const [stage, setStage] = useState<StageName>("Linked evidence");
+  const [recording, setRecording] = useState<File>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -96,6 +99,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
       const changed = priorGrant.current !== undefined && priorGrant.current !== accessRevision;
       priorGrant.current = accessRevision;
       if (changed) {
+        setRecording(undefined);
         setLeft(undefined);
         setRight(undefined);
         setReason("");
@@ -140,11 +144,12 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   }, [close, detail]);
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) dismiss();
+      if (stage === "Linked evidence" && event.key === "Escape" && !event.defaultPrevented && !event.isComposing)
+        dismiss();
     }
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
-  }, [dismiss]);
+  }, [dismiss, stage]);
 
   async function preview(origin: Artifact, signal: AbortSignal, sample = false): Promise<Preview> {
     const value = await api.passage(item.id, origin, 0, origin.bytes, { digest: origin.sha256 });
@@ -226,118 +231,146 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
     <section aria-label="Review" className="min-w-0 space-y-4 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-lg tracking-tight" tabIndex={-1} ref={heading}>
-          Linked evidence
+          {stage}
         </h3>
         <Button variant="ghost" onClick={close}>
           <X /> Close Review
         </Button>
       </div>
-      <p role="status" className="text-muted-foreground text-sm empty:hidden">
-        {busy || message}
-      </p>
-      {error && <Notice retry={refresh}>{error}</Notice>}
-      {detail && <Inspector link={detail} close={dismiss} />}
-      {entries && !detail && (
-        <>
-          <section aria-label="Saved links" className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-medium">Saved links · {entries.length} of 32</h4>
-              <Button variant="ghost" size="sm" disabled={!!busy} onClick={refresh}>
-                <RefreshCw /> Refresh links
-              </Button>
-            </div>
-            {!entries.length && <p className="text-muted-foreground">No saved links to show.</p>}
-            {!!entries.length && (
-              <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border">
-                {entries.map((entry) => (
-                  <li key={entry.id} className="flex flex-wrap items-center gap-3 p-3">
-                    <div className="min-w-0 flex-1 basis-60 space-y-1">
-                      <p className="font-medium">
-                        {entry.page.original_name} → {entry.member.original_name}
-                      </p>
-                      <p>{entry.reason}</p>
-                      <p className="text-muted-foreground text-xs">{date(entry.created_at)}</p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      id={`open-link-${entry.id}`}
-                      disabled={!!busy}
-                      onClick={() => open(entry.id)}
-                    >
-                      Open link
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          {api.canWrite && (
-            <section aria-label="New link" className="min-w-0 space-y-4 border-t pt-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 basis-72 space-y-1">
-                  <h4 className="font-semibold text-base">Link two passages</h4>
-                  <p className="text-muted-foreground">
-                    Choose a committed HTML or text page and a Python file, up to 1 MiB each. Select text in both with
-                    the mouse or Shift and arrow keys.
-                  </p>
+      <StageTabs
+        active={stage}
+        change={(next) => {
+          if (next === stage) return;
+          if (stage === "Linked evidence" && busy) return;
+          setOpened(undefined);
+          setMessage("");
+          setRecording(undefined);
+          setStage(next);
+          if (next === "Linked evidence") refresh();
+        }}
+      />
+      <div id="review-panel" role="tabpanel" aria-label={stage} className="min-w-0 space-y-4">
+        <p role="status" className="text-muted-foreground text-sm empty:hidden">
+          {busy || message}
+        </p>
+        {error && <Notice retry={refresh}>{error}</Notice>}
+        {stage !== "Linked evidence" && list?.version === accessVersion && (
+          <ReviewStage
+            key={`${stage}/${list.accessRevision}/${accessVersion}`}
+            api={api}
+            deny={deny}
+            item={item}
+            stage={stage}
+            accessRevision={list.accessRevision}
+            recording={recording}
+            setRecording={setRecording}
+            close={close}
+            refreshAccess={refresh}
+          />
+        )}
+        {stage === "Linked evidence" && detail && <Inspector link={detail} close={dismiss} />}
+        {stage === "Linked evidence" && entries && !detail && (
+          <>
+            <section aria-label="Saved links" className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-medium">Saved links · {entries.length} of 32</h4>
+                <Button variant="ghost" size="sm" disabled={!!busy} onClick={refresh}>
+                  <RefreshCw /> Refresh links
+                </Button>
+              </div>
+              {!entries.length && <p className="text-muted-foreground">No saved links to show.</p>}
+              {!!entries.length && (
+                <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border">
+                  {entries.map((entry) => (
+                    <li key={entry.id} className="flex flex-wrap items-center gap-3 p-3">
+                      <div className="min-w-0 flex-1 basis-60 space-y-1">
+                        <p className="font-medium">
+                          {entry.page.original_name} → {entry.member.original_name}
+                        </p>
+                        <p>{entry.reason}</p>
+                        <p className="text-muted-foreground text-xs">{date(entry.created_at)}</p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        id={`open-link-${entry.id}`}
+                        disabled={!!busy}
+                        onClick={() => open(entry.id)}
+                      >
+                        Open link
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            {api.canWrite && (
+              <section aria-label="New link" className="min-w-0 space-y-4 border-t pt-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 basis-72 space-y-1">
+                    <h4 className="font-semibold text-base">Link two passages</h4>
+                    <p className="text-muted-foreground">
+                      Choose a committed HTML or text page and a Python file, up to 1 MiB each. Select text in both with
+                      the mouse or Shift and arrow keys.
+                    </p>
+                    <p className="text-muted-foreground text-xs">
+                      Training files add a sample page and source to this case. Review displays both as plain text.
+                    </p>
+                  </div>
+                  <Button variant="outline" disabled={!!busy || !limit} onClick={attach}>
+                    <FilePlus2 /> Attach training files
+                  </Button>
+                </div>
+                <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+                  <Picker
+                    kind="Page"
+                    origins={origins}
+                    preview={left}
+                    disabled={!!busy}
+                    choose={(origin) => choose("Page", origin)}
+                    change={setLeft}
+                  />
+                  <Picker
+                    kind="Source"
+                    origins={origins}
+                    preview={right}
+                    disabled={!!busy}
+                    choose={(origin) => choose("Source", origin)}
+                    change={setRight}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label htmlFor="link-reason" className="font-medium">
+                    Reason for linking
+                  </label>
+                  <Input
+                    id="link-reason"
+                    value={reason}
+                    disabled={!!busy}
+                    maxLength={500}
+                    onChange={(event) => setReason(event.target.value)}
+                    placeholder="Describe what the two passages have in common"
+                  />
                   <p className="text-muted-foreground text-xs">
-                    Training files add a sample page and source to this case. Review displays both as plain text.
+                    Up to 500 characters. Omit private paths, addresses and secrets.
                   </p>
                 </div>
-                <Button variant="outline" disabled={!!busy || !limit} onClick={attach}>
-                  <FilePlus2 /> Attach training files
-                </Button>
-              </div>
-              <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-                <Picker
-                  kind="Page"
-                  origins={origins}
-                  preview={left}
-                  disabled={!!busy}
-                  choose={(origin) => choose("Page", origin)}
-                  change={setLeft}
-                />
-                <Picker
-                  kind="Source"
-                  origins={origins}
-                  preview={right}
-                  disabled={!!busy}
-                  choose={(origin) => choose("Source", origin)}
-                  change={setRight}
-                />
-              </div>
-              <div className="grid gap-2">
-                <label htmlFor="link-reason" className="font-medium">
-                  Reason for linking
-                </label>
-                <Input
-                  id="link-reason"
-                  value={reason}
-                  disabled={!!busy}
-                  maxLength={500}
-                  onChange={(event) => setReason(event.target.value)}
-                  placeholder="Describe what the two passages have in common"
-                />
-                <p className="text-muted-foreground text-xs">
-                  Up to 500 characters. Omit private paths, addresses and secrets.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="min-w-0 flex-1 basis-64 text-muted-foreground text-xs">
-                  Links stay in this local preview profile. Saving a link blocks both v1 case packages and v3 recovery
-                  packages for this case.
-                </p>
-                <Button
-                  disabled={!!busy || !left?.selection || !right?.selection || !reason.trim() || entries.length >= 32}
-                  onClick={save}
-                >
-                  <Link2 /> Save link
-                </Button>
-              </div>
-            </section>
-          )}
-        </>
-      )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 flex-1 basis-64 text-muted-foreground text-xs">
+                    Links stay in this local preview profile. Saving a link blocks both v1 case packages and v3 recovery
+                    packages for this case.
+                  </p>
+                  <Button
+                    disabled={!!busy || !left?.selection || !right?.selection || !reason.trim() || entries.length >= 32}
+                    onClick={save}
+                  >
+                    <Link2 /> Save link
+                  </Button>
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }

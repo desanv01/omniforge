@@ -171,7 +171,7 @@ class LinkTests(TestCase):
         self.conn.execute.return_value.scalar_one.return_value = ACCESS
         revoked = Problem(401, "review_session", "unauthenticated", "Session expired.")
         check = Mock(side_effect=[None, revoked])
-        with patch.object(routes.db, "migration_at", return_value="0014_case_review") as migration, \
+        with patch.object(routes.db, "migration_at", return_value="0015_review_journal") as migration, \
                 patch.object(routes.case_restore, "current_case", return_value=Mock(id=CASE, revision=3)) as current:
             with self.assertRaises(Problem) as caught:
                 with routes._transaction(engine, self.root, context, CASE, check, write=True) as links:

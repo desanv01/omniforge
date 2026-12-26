@@ -9,7 +9,7 @@ OWNER_BINDING_MIGRATION = "0010_owner_oidc_binding"
 GROUP1_MIGRATION = "0011_case_notes"
 GROUP2_MIGRATION = "0012_ai_journal"
 GROUP3_MIGRATION = "0013_defense_workspace"
-GROUP4_MIGRATION = "0014_case_review"
+GROUP4_MIGRATION = "0015_review_journal"
 
 
 def expected_schema(value=MIGRATION):
