@@ -45,7 +45,8 @@ def rows(*items):
 def projection(origins, notes=(), history=None):
     return [rows(case(1 + len(origins) + len(notes)).model_dump()),
             rows() if history is None else rows({"history": history}),
-            rows(*(a.model_dump() for a in origins)), rows(*(n.model_dump() for n in notes))]
+            rows(*(a.model_dump() for a in origins)), rows(*(n.model_dump() for n in notes)),
+            rows(db.GROUP3_MIGRATION)]
 
 
 def retained(origin):
@@ -92,6 +93,20 @@ class BaseCapacityTests(TestCase):
         self.check(originals + [item(4, distinct=1, size=25 << 20, pending=True)])
         self.check(originals + [item(4, pending=True)], refused=True)
         self.check(originals + [item(4, distinct=1, size=1)], refused=True)
+
+    def test_review_reservation_at_limit_and_one_byte_over(self):
+        from services.api.review import capacity
+
+        for excess in (0, 1):
+            conn = Mock()
+            budget = capacity.budget(conn, CASE, OWNER, base_bytes=4096)
+            # Production reserves room for the complete link and receipt catalogs.
+            used = budget - (32 * 17408 + (512 << 10)) + excess
+            conn.execute.side_effect = [*projection([item(1)])[:-1], rows(db.GROUP4_MIGRATION), rows((used, 1))]
+            with self.assertRaises(Problem) if excess else nullcontext() as failure:
+                base_capacity.preflight(conn, CASE, OWNER, 1)
+            if excess:
+                self.assertEqual(failure.exception.code, "defense_capacity")
 
     def test_projection_matches_actual_canonical_wire_and_exact_package_limit(self):
         pending = item(2, pending=True, size=2).model_copy(update={"sha256": sha256(b"ab").hexdigest(),
