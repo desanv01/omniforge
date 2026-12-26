@@ -18,13 +18,14 @@ export function blankStage(stages: Stage[]): Stage {
 export function newDefinition(seed?: AdvisorySeed): Definition {
   return {
     title: seed
-      ? Array.from(seed.id + " · " + seed.title)
+      ? Array.from(seed.review.id + " · " + seed.title)
           .slice(0, 160)
           .join("")
       : "",
-    question: seed ? "What evidence supports or contradicts the relevance of " + seed.id + "?" : "",
+    question: seed ? "What evidence supports or contradicts the relevance of " + seed.review.id + "?" : "",
     basis: seed ? "advisory" : "case",
-    basis_citation: seed?.citation ?? null,
+    basis_citation: seed ? { ...seed.citation } : null,
+    ...(seed ? { advisory: { ...seed.review } } : {}),
     comparison_id: null,
     comparison_revision: null,
     equipment: null,
@@ -43,6 +44,8 @@ export function canDefine(value: Definition) {
     !!value.title.trim() &&
     !!value.question.trim() &&
     needsCitation(value.basis) === !!value.basis_citation &&
+    (!value.advisory || value.basis === "advisory") &&
+    (!value.basis_citation || value.basis_citation.end <= (value.advisory ? 25 * 1024 * 1024 : 2097152)) &&
     (value.basis === "comparison") === !!value.comparison_id &&
     (value.basis === "comparison") === !!value.comparison_revision &&
     value.stages.length > 0 &&

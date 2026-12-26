@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-import { type Client, caseIdentifier as id, verify } from "@/features/cases/client";
+import { type Client, digest, caseIdentifier as id, verify } from "@/features/cases/client";
 
 import { comparison, type Selection } from "./api";
-import { count, hash, origin, rev, timestamp } from "./research-contracts";
+import { count, hash, type Origin, origin, rev, timestamp } from "./research-contracts";
 import { sameData, sourceOf } from "./revisions-state";
 
 const clause = z.object({
@@ -57,6 +57,41 @@ const spec = z.discriminatedUnion("kind", [
   }),
 ]);
 const span = z.object({ start: count, end: rev, sha256: hash });
+const omission = span
+  .extend({
+    event_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+    split: z.enum(["evaluation", "tuning"]),
+    reason: z.enum(["duplicate", "missing_time", "out_of_window"]),
+  })
+  .strict()
+  .refine((r) => r.start < r.end && r.end <= 2097152);
+const exclusionReview = z.strictObject({
+  case_id: id,
+  case_revision: rev,
+  profile: version.strict(),
+  origin: origin.strict(),
+  tuning: origin.strict().nullable(),
+  mapping_sha256: hash,
+  split_sha256: hash,
+  excluded: z.array(omission).max(1000),
+  review_sha256: hash,
+});
+export type ExclusionReview = z.infer<typeof exclusionReview>;
+
+async function verifyReview({ review_sha256, ...body }: ExclusionReview) {
+  // All wire keys and IDs here are ASCII. Match the canonical server digest
+  // before displaying any rows or offering the acknowledgment.
+  const canonical = JSON.stringify(["defense-exclusion-review-v1", body], (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
+      : value,
+  );
+  verify((await digest(new TextEncoder().encode(canonical).buffer)) === review_sha256);
+}
 const quality = z.record(z.string(), count);
 const member = span.extend({
   projection_sha256: hash,
@@ -226,7 +261,34 @@ export type Spec = z.infer<typeof spec>;
 export type Source = Extract<Spec, { kind: "profile" }>;
 export type Fix = z.infer<typeof fix>;
 export type Filters = z.infer<typeof query>;
-export type Analysis = z.infer<typeof analysis>;
+const unknownRow = z.strictObject({
+  start: count,
+  end: rev.max(2097152),
+  sha256: hash,
+  event_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/),
+  missing: z.array(z.string().min(1).max(256)).min(1).max(12),
+});
+const unknownPage = z.strictObject({
+  case_id: id,
+  case_revision: rev,
+  origin: origin.strict(),
+  replay: version.strict().nullable(),
+  result_sha256: hash,
+  page: rev.max(10),
+  total: count.max(1000),
+  rows: z.array(unknownRow).max(100),
+});
+export type UnknownPage = z.infer<typeof unknownPage>;
+// Client-local request context only. Never send the returned analysis itself.
+export type Analysis = z.infer<typeof analysis> & {
+  anchor: {
+    caseId: string;
+    revision: number;
+    query: Filters;
+    replay?: Version;
+    preview?: { profile: Source; query: Filters; expected_case_revision: number; observed_at?: string };
+  };
+};
 export type Numeric = z.infer<typeof numeric>;
 export type Recommendation = z.infer<typeof recommendation>;
 export function same(a: Version, b: Version) {
@@ -250,13 +312,39 @@ export function revisions(api: Client, caseId: string, revision: number) {
         root(p.id) + "/versions/" + rev.max(256).parse(p.revision),
         scoped.refine((e) => same(p, e)),
       ),
-    save: (name: string, reason: string, value: Spec, parent?: Version) =>
+    async exclusions(profile: Entry, tuning: Origin | null) {
+      verify(profile.spec.kind === "profile" && profile.snapshot.kind === "profile");
+      const result = await http.post(
+        "library/exclusions",
+        { expected_case_revision: revision, profile: ref(profile), tuning },
+        exclusionReview,
+      );
+      verify(
+        result.case_id === caseId &&
+          result.case_revision === revision &&
+          same(profile, result.profile) &&
+          sameData(result.origin, profile.spec.origin) &&
+          sameData(result.tuning, tuning) &&
+          result.mapping_sha256 === profile.snapshot.receipt.mapping_sha256 &&
+          result.excluded.filter((r) => r.split === "evaluation").length ===
+            profile.snapshot.total - profile.snapshot.accepted,
+      );
+      const last = { evaluation: 0, tuning: 0 };
+      for (const r of result.excluded) {
+        verify(r.start >= last[r.split] && (r.split === "evaluation" ? !last.tuning : !!tuning));
+        last[r.split] = r.end;
+      }
+      await verifyReview(result);
+      return result;
+    },
+    save: (name: string, reason: string, value: Spec, parent?: Version, review?: string) =>
       http.post(
         parent ? root(parent.id) + "/revisions" : "library",
         {
           title: name,
           reason,
           spec: value,
+          ...(review ? { exclusion_review_sha256: review } : {}),
           ...(parent ? { expected_revision: parent.revision } : { expected_case_revision: revision }),
         },
         scoped.refine(
@@ -281,12 +369,18 @@ export function revisions(api: Client, caseId: string, revision: number) {
             same(e.restored_from, from),
         ),
       ),
-    replay: (value: Version) =>
-      http.post(
+    async replay(value: Entry) {
+      verify(value.spec.kind === "filter" && value.snapshot.kind === "filter" && value.case_id === caseId);
+      const replay = ref(value);
+      const query = structuredClone(value.spec.query);
+      const response = await http.post(
         root(value.id) + "/replay",
         { expected_revision: value.revision },
-        z.object({ item: version, preview: analysis }).refine((r) => same(value, r.item)),
-      ),
+        z.object({ item: version, preview: analysis }).refine((r) => same(replay, r.item)),
+      );
+      verify(response.preview.receipt.result_sha256 === value.snapshot.receipt.result_sha256);
+      return { item: response.item, preview: { ...response.preview, anchor: { caseId, revision, replay, query } } };
+    },
     async inspect(profile: Source, query: Filters, observed_at?: string) {
       const preview = structuredClone({
         profile,
@@ -301,7 +395,54 @@ export function revisions(api: Client, caseId: string, revision: number) {
           (v) => v.source_sha256 === preview.profile.origin.sha256 && v.observed_at === (preview.observed_at ?? null),
         ),
       );
-      return { engine: "aggregate" as const, caseId, preview, result };
+      const anchor = { caseId, revision, preview, query: preview.query };
+      return { engine: "aggregate" as const, caseId, preview, result: { ...result, anchor } };
+    },
+    async unknowns(result: Analysis, source: Origin, page: number) {
+      const { anchor } = result;
+      const offset = (page - 1) * 100;
+      verify(
+        anchor.caseId === caseId &&
+          anchor.revision === revision &&
+          source.sha256 === result.source_sha256 &&
+          (!anchor.preview || sameData(anchor.preview.profile.origin, source)) &&
+          Number.isInteger(page) &&
+          page >= 1 &&
+          page <= 10 &&
+          offset < result.unknown,
+      );
+      const result_sha256 = result.receipt.result_sha256;
+      const target = anchor.replay ? { replay: anchor.replay } : { preview: anchor.preview };
+      const response = await http.post(
+        "analyses/unknowns",
+        { ...target, result_sha256, expected_case_revision: revision, page },
+        unknownPage,
+      );
+      verify(
+        response.case_id === caseId &&
+          response.case_revision === revision &&
+          sameData(response.origin, source) &&
+          sameData(response.replay, anchor.replay ?? null) &&
+          response.result_sha256 === result_sha256 &&
+          response.page === page &&
+          response.total === result.unknown &&
+          response.rows.length === Math.min(100, result.unknown - offset),
+      );
+      const fields = new Set(anchor.query.filters.map((c) => c.field));
+      const seen = new Set(result.rows.map((row) => row.event_id));
+      const offsets = new Set([...result.rows, ...result.excluded].map((row) => row.start));
+      for (const row of response.rows) {
+        verify(
+          !seen.has(row.event_id) &&
+            !offsets.has(row.start) &&
+            row.start < row.end &&
+            new Set(row.missing).size === row.missing.length &&
+            row.missing.every((field) => fields.has(field)),
+        );
+        seen.add(row.event_id);
+        offsets.add(row.start);
+      }
+      return response;
     },
     async numeric(profile: Source, rule_source: string) {
       verify(profile.options.ingested_at);

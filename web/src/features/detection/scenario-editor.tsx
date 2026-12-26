@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Notice } from "@/features/cases/common";
 
+import { ReviewHandoff } from "./advisories";
+import { advisory, type Detail } from "./advisories-api";
 import { selectClass } from "./editor";
 import { Choice, CitationLink, CitationPicker, Field, type ResearchProps } from "./research";
 import type { AdvisorySeed } from "./research-contracts";
@@ -28,9 +30,11 @@ export function DefinitionEditor({
 }) {
   const current = prior?.history.at(-1);
   const [value, set] = useState<Definition>(() => current?.definition ?? newDefinition(seed));
-  const [digest, setDigest] = useState(current?.basis_sha256 ?? seed?.digest);
+  const [digest, setDigest] = useState(current?.basis_sha256 ?? seed?.review.passage_sha256);
+  const [latest, setLatest] = useState<Detail>();
   const [reason, setReason] = useState("");
-  const ready = canDefine(value) && (!prior || !!reason.trim());
+  const retired = prior?.stale && value.advisory && value.advisory.decision_id === prior.advisory?.decision_id;
+  const ready = canDefine(value) && !retired && (!prior || !!reason.trim());
   function stage(id: string, changes: Partial<Stage>) {
     set({ ...value, stages: value.stages.map((s) => (s.id === id ? { ...s, ...changes } : s)) });
   }
@@ -61,11 +65,6 @@ export function DefinitionEditor({
           citations.
         </Notice>
       )}
-      {seed && (
-        <p>
-          Started from {seed.id} · advisory review {seed.decision}. The saved basis is the selected source passage.
-        </p>
-      )}
       <Field name="Title">
         <Input
           required
@@ -89,39 +88,90 @@ export function DefinitionEditor({
         values={["case", "manual", "finding", "history", "asset", "advisory", "comparison"] as const}
         value={value.basis}
         change={(basis) => {
-          set({ ...value, basis, basis_citation: null, comparison_id: null, comparison_revision: null });
+          set({
+            ...value,
+            basis,
+            basis_citation: null,
+            advisory: undefined,
+            comparison_id: null,
+            comparison_revision: null,
+          });
           setDigest(undefined);
+          setLatest(undefined);
         }}
       />
-      {needsCitation(value.basis) && (
-        <div className="space-y-3">
-          <p className="text-muted-foreground text-sm">
-            Cite an attached original for this basis. The passage is evidence of the selected record only.
+      {value.advisory && value.basis_citation ? (
+        <div className="space-y-2">
+          <p>
+            Started from {value.advisory.id} · item v{value.advisory.item_revision} · catalog v
+            {value.advisory.snapshot_revision} · review v{value.advisory.decision_revision}
           </p>
-          {value.basis_citation ? (
-            <>
-              <CitationLink reader={props} citation={value.basis_citation} digest={digest} />
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  set({ ...value, basis_citation: null });
-                  setDigest(undefined);
-                }}
-              >
-                Replace citation
-              </Button>
-            </>
-          ) : (
-            <CitationPicker
+          <CitationLink reader={props} citation={value.basis_citation} digest={digest} />
+          {retired && <Notice>This decision is historical. Verify a current review or choose another basis.</Notice>}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              const id = value.advisory?.id;
+              if (!id || !props.canEdit) return;
+              setLatest(undefined);
+              props.work.run("Checking advisory review…", async (api) => {
+                const selected = await advisory(api, props.item.id).item(id);
+                api.signal.throwIfAborted();
+                setLatest(selected);
+              });
+            }}
+          >
+            Check current advisory
+          </Button>
+          {latest && latest.item.id === value.advisory.id && (
+            <ReviewHandoff
+              detail={latest}
               reader={props}
-              accept={(c, d) => {
-                set({ ...value, basis_citation: c });
-                setDigest(d);
+              accept={(next) => {
+                set({ ...value, advisory: next.review, basis_citation: next.citation });
+                setDigest(next.review.passage_sha256);
+                setLatest(undefined);
               }}
             />
           )}
         </div>
+      ) : (
+        needsCitation(value.basis) && (
+          <div className="space-y-3">
+            {value.basis === "advisory" && (
+              <Notice>
+                A manual citation does not verify a review. Start from Advisories to save an exact decision.
+              </Notice>
+            )}
+            <p className="text-muted-foreground text-sm">
+              Cite an attached original for this basis. The passage is evidence of the selected record only.
+            </p>
+            {value.basis_citation ? (
+              <>
+                <CitationLink reader={props} citation={value.basis_citation} digest={digest} />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    set({ ...value, basis_citation: null });
+                    setDigest(undefined);
+                  }}
+                >
+                  Replace citation
+                </Button>
+              </>
+            ) : (
+              <CitationPicker
+                reader={props}
+                accept={(c, d) => {
+                  set({ ...value, basis_citation: c });
+                  setDigest(d);
+                }}
+              />
+            )}
+          </div>
+        )
       )}
       {value.basis === "comparison" && (
         <label className="grid min-w-0 gap-1.5">

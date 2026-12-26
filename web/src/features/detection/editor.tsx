@@ -6,6 +6,7 @@ import type { Artifact } from "@/features/cases/client";
 import { size } from "@/features/cases/common";
 
 import type { Condition, Options, Rule, Selection } from "./api";
+import { ruleChanges } from "./rule-changes";
 
 export const selectClass =
   "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring";
@@ -187,6 +188,52 @@ function RuleEditor({
   );
 }
 
+function clauseText(clause: Condition) {
+  const field = clause.field || "(empty field)";
+  const sensitivity = clause.case_sensitive ? "match case" : "ignore case";
+  return `${field} ${clause.op} ${JSON.stringify(clause.value)} · ${sensitivity}`;
+}
+
+export function RuleChanges({ baseline, candidate }: Pick<Selection, "baseline" | "candidate">) {
+  const changes = ruleChanges(baseline, candidate);
+  return (
+    <details className="min-w-0 border-y py-3 text-sm [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer font-medium">
+        Rule changes ·{" "}
+        {changes.length ? `${changes.length} condition ${changes.length === 1 ? "edit" : "edits"}` : "Same conditions"}
+      </summary>
+      <p className="mt-2 text-muted-foreground">
+        Groups are alternatives. All conditions within a group must hold. This view compares groups in order and ignores
+        rule names.
+      </p>
+      <ul className="mt-2 divide-y">
+        {changes.map(({ group, before, after }, index) => (
+          <li
+            className="grid min-w-0 items-start gap-1 py-2 @xl:grid-cols-[9rem_minmax(0,1fr)]"
+            key={`${group}-${index}`}
+          >
+            <span className="font-medium">
+              Group {group} · {before ? (after ? "Changed" : "Removed") : "Added"}
+            </span>
+            <div className="min-w-0 space-y-1">
+              {before && (
+                <p>
+                  Baseline · <code>{clauseText(before)}</code>
+                </p>
+              )}
+              {after && (
+                <p>
+                  Candidate · <code>{clauseText(after)}</code>
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function Rules({ value, onChange }: { value: Selection; onChange: (v: Selection) => void }) {
   return (
     <div className="grid min-w-0 gap-4 @3xl:grid-cols-2">
@@ -197,6 +244,9 @@ export function Rules({ value, onChange }: { value: Selection; onChange: (v: Sel
         copy={() => onChange({ ...value, candidate: { ...value.baseline, name: value.candidate.name } })}
         onChange={(candidate) => onChange({ ...value, candidate })}
       />
+      <div className="col-span-full min-w-0">
+        <RuleChanges baseline={value.baseline} candidate={value.candidate} />
+      </div>
     </div>
   );
 }

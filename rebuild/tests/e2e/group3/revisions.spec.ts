@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const combo = (page: Page, name: string) => page.getByRole("combobox", { name, exact: true });
 const field = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
-function fixture(name: string, rows: string[][]) {
+function fixture(name: string, rows: string[][], duplicateFirst = false) {
   const raw =
     rows
       .map(([event_id, label, operation], i) =>
@@ -16,7 +16,8 @@ function fixture(name: string, rows: string[][]) {
         }),
       )
       .join("\n") + "\n";
-  return { name, mimeType: "application/x-ndjson", buffer: Buffer.from(raw) };
+  const repeated = duplicateFirst ? raw.slice(0, raw.indexOf("\n") + 1) : "";
+  return { name, mimeType: "application/x-ndjson", buffer: Buffer.from(raw + repeated) };
 }
 async function selectFile(page: Page, control: string, name: string) {
   const input = combo(page, control);
@@ -50,6 +51,22 @@ async function save(page: Page, slot: string, parent?: string) {
   return item;
 }
 
+async function reviewOmissions(page: Page) {
+  const panel = page.getByRole("region", { name: "Dataset exclusions" });
+  const check = panel.getByRole("checkbox");
+  await expect(check).toHaveCount(0);
+  const result = await post(page, "library/exclusions", "Review exclusions");
+  expect(result.excluded).toEqual([expect.objectContaining({ event_id: "E1", split: "evaluation", reason: "duplicate" })]);
+  expect(Object.keys(result.excluded[0]).sort()).toEqual(["end", "event_id", "reason", "sha256", "split", "start"]);
+  expect(JSON.stringify(result)).not.toMatch(/"label|projection_sha256|private_field|svc-|"(E2|E3|benign|attack|unknown)"/);
+  await expect(panel.getByRole("listitem")).toContainText("E1 · Duplicate event");
+  await expect(panel.getByRole("listitem")).toContainText("Evaluation · bytes [");
+  await expect(check).not.toBeChecked();
+  await check.press("Space");
+  await expect(check).toBeChecked();
+  return result;
+}
+
 test("Evidence lab preserves corrected labels, replay and historical versions", async ({ page, baseURL }) => {
   const password = process.env.OF_GROUP3_PASSWORD;
   if (!password || !baseURL || process.env.OF_DISPOSABLE_FIXTURE !== "yes")
@@ -80,9 +97,9 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await page.locator("#evidence-files").setInputFiles([
       fixture("held.jsonl", [
         ["E1", "unknown", "start"],
-        ["E2", "benign", "idle"],
+        ["E2", "benign"],
         ["E3", "attack", "audit"],
-      ]),
+      ], true),
       fixture("tuning.jsonl", [
         ["T1", "attack", "audit"],
         ["T2", "benign", "stop"],
@@ -108,15 +125,25 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     const profile = await save(page, "profile");
     expect(profile.spec.options.field_map).toEqual({ action: "operation", service: "service" });
     await button(page, "Dataset").click();
+    await field(page, "dataset reason").fill("Review the exact exclusions");
+    await expect(button(page, "Save dataset")).toBeDisabled();
+    const standalone = await reviewOmissions(page);
+    expect(standalone.tuning).toBeNull();
+    await expect(button(page, "Save dataset")).toBeEnabled();
     await selectFile(page, "Separate tuning file", "tuning.jsonl");
+    await expect(button(page, "Save dataset")).toBeDisabled();
+    await expect(page.getByRole("list", { name: "Excluded events" })).toHaveCount(0);
     const report = await post(page, "analyses/preview", "Check tuning quality");
     expect(report.accepted).toBe(2);
+    await expect(button(page, "Save dataset")).toBeDisabled();
+    const reviewed = await reviewOmissions(page);
+    expect(reviewed.review_sha256).not.toBe(standalone.review_sha256);
     const first = await save(page, "dataset");
     expect(first).toMatchObject({
       revision: 1,
       prior_exposure: false,
       evaluation_reviewed: false,
-      snapshot: { evaluation: 3, tuning: 2, excluded: 0 },
+      snapshot: { evaluation: 3, tuning: 2, excluded: 1, split_sha256: reviewed.split_sha256 },
     });
     return first;
   });
@@ -159,6 +186,7 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await combo(page, "Corrected label").selectOption("attack");
     await field(page, "Label evidence").fill("Synthetic exercise log identifies the first event.");
     await button(page, "Add correction to draft").click();
+    await reviewOmissions(page);
     const next = await save(page, "dataset", dataset.id);
     expect(next).toMatchObject({ evaluation_reviewed: true, prior_exposure: true });
     expect(next.spec.corrections).toMatchObject([{ event_id: "E1", label: "attack" }]);
@@ -186,11 +214,34 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     expect(result).toMatchObject({
       accepted: 3,
       filtered: 1,
+      unknown: 1,
+      no_match: 1,
       groups: [{ value: "svc-E1", count: 1 }],
       buckets: [{ utc: "2026-01-02T00:00:00Z", count: 1 }],
     });
     const visible = page.getByRole("region", { name: "Local record summary" });
     await expect(visible.getByText("svc-E1", { exact: true })).toBeVisible();
+    const unknown = visible.getByRole("region", { name: "Unknown filter results" });
+    await expect(unknown.getByText(/Missing action/)).toHaveCount(0);
+    const missing = await post(page, "analyses/unknowns", "Inspect unknown records");
+    expect(missing).toMatchObject({
+      total: 1,
+      page: 1,
+      result_sha256: result.receipt.result_sha256,
+      replay: null,
+      rows: [{ event_id: "E2", missing: ["action"] }],
+    });
+    expect(JSON.stringify(missing)).not.toMatch(/"label"|svc-|"(attack|benign|unknown)"/);
+    await unknown.getByText(/Missing action/).click();
+    await unknown.getByRole("button", { name: "Open original" }).click();
+    await expect(unknown.locator("pre")).toContainText('"event_id":"E2"');
+    await unknown.getByRole("button", { name: "Close passage" }).click();
+    const excluded = visible.locator("details").filter({ has: page.getByText(/^Excluded records/) });
+    await excluded.getByText(/^Excluded records/).click();
+    await excluded.getByText(/· duplicates/).click();
+    await excluded.getByRole("button", { name: "Open original" }).click();
+    await expect(excluded.locator("pre")).toContainText('"event_id":"E1"');
+    await excluded.getByRole("button", { name: "Close passage" }).click();
     await visible.getByText(/^UTC distribution/).click();
     await expect(visible.getByText(/2026-01-02T00:00:00Z · 1/)).toBeVisible();
     const enabled = process.env.OF_GROUP3_TOOLS === "yes";
@@ -222,16 +273,24 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     const saved = await save(page, "filter");
     const replay = await post(page, "library/" + saved.id + "/replay", "Replay saved filter");
     expect(replay.preview.receipt.result_sha256).toBe(result.receipt.result_sha256);
+    await expect(unknown.getByText(/Missing action/)).toHaveCount(0);
+    const repeated = await post(page, "analyses/unknowns", "Inspect unknown records");
+    expect(repeated.replay).toEqual(replay.item);
+    expect(repeated.rows).toEqual(missing.rows);
+    await expect(unknown.getByText(/Missing action/)).toBeVisible();
     await expect(visible.getByText("svc-E1", { exact: true })).toBeVisible();
     await expect(button(page, "Check aggregate counts")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Local check receipt" })).toHaveCount(0);
     expect(checks).toHaveLength(enabled ? 1 : 0);
+    await field(page, "Filter value 1").fill("idle");
+    await expect(unknown).toHaveCount(0);
   });
   await test.step("compare saved pins, then preserve corrected labels on rerun", async () => {
     await button(page, "Compare saved").click();
     await page.setViewportSize({ width: 320, height: 920 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
     await page.setViewportSize({ width: 1280, height: 920 });
+    await page.getByRole("checkbox", { name: /exclusions in Dataset/ }).check();
     const comparison = await post(page, "comparisons", "Compare saved versions");
     expect(comparison.library.dataset).toEqual({ id: dataset.id, revision: 2, digest: corrected.digest });
     expect(comparison.result.rows).toContainEqual(expect.objectContaining({ event_id: "E1", label: "attack" }));

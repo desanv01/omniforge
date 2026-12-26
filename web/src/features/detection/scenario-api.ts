@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { type Client, caseIdentifier as id } from "@/features/cases/client";
 
-import { citation, count, hash, rev, timestamp } from "./research-contracts";
+import { advisoryBasis, catalogCitation, citation, count, hash, rev, timestamp } from "./research-contracts";
 
 const text = z.string();
 const stageID = text.regex(/^[a-z][a-z0-9_-]{0,31}$/);
@@ -27,7 +27,8 @@ const definition = z.object({
   title: text,
   question: text,
   basis,
-  basis_citation: citation.nullable(),
+  basis_citation: catalogCitation.nullable(),
+  advisory: advisoryBasis.optional(),
   comparison_id: id.nullable(),
   comparison_revision: rev.nullable(),
   equipment: text.nullable(),
@@ -35,13 +36,23 @@ const definition = z.object({
   stages: z.array(stage).min(1).max(4),
 });
 const metadata = { revision: rev, created_at: timestamp, author: z.literal("Owner"), historical: z.boolean() };
-const history = z.object({
-  ...metadata,
-  definition,
-  reason: text.nullable(),
-  basis_sha256: hash.nullable(),
-  comparison_digest: hash.nullable(),
-});
+function validBasis(d: Definition) {
+  return d.advisory
+    ? d.basis === "advisory" && !!d.basis_citation
+    : !d.basis_citation || d.basis_citation.end <= 2097152;
+}
+const history = z
+  .object({
+    ...metadata,
+    definition,
+    reason: text.nullable(),
+    basis_sha256: hash.nullable(),
+    comparison_digest: hash.nullable(),
+  })
+  .refine(
+    (h) =>
+      validBasis(h.definition) && (!h.definition.advisory || h.definition.advisory.passage_sha256 === h.basis_sha256),
+  );
 const conclusion = z.enum(["observed", "inferred", "insufficient", "failed"]);
 const review = z.object({
   expected_revision: rev,
@@ -108,6 +119,9 @@ const scenario = definition
   })
   .refine(
     (s) =>
+      validBasis(s) &&
+      JSON.stringify(s.advisory) === JSON.stringify(s.history.at(-1)?.definition.advisory) &&
+      JSON.stringify(s.basis_citation) === JSON.stringify(s.history.at(-1)?.definition.basis_citation) &&
       s.history.at(-1)?.revision === s.definition_revision &&
       s.timeline.every((t) => {
         const r = s.reviews.find((r) => r.revision === t.review_revision);
@@ -135,6 +149,10 @@ export function scenarios(api: Client, caseId: string) {
   const scoped = scenario.refine((s) => s.case_id === caseId);
   const path = (key: string) => "scenarios/" + id.parse(key);
   const updated = (saved: Scenario) => scoped.refine((s) => s.id === saved.id && s.revision > saved.revision);
+  const sameBasis = (value: Definition) => (s: Scenario) =>
+    s.basis === value.basis &&
+    JSON.stringify(s.advisory) === JSON.stringify(advisoryBasis.optional().parse(value.advisory)) &&
+    JSON.stringify(s.basis_citation) === JSON.stringify(catalogCitation.nullable().parse(value.basis_citation));
   return {
     list: () =>
       service.get(
@@ -147,9 +165,13 @@ export function scenarios(api: Client, caseId: string) {
         scoped.refine((s) => s.id === key),
       ),
     create: (value: Definition, expected_case_revision: number) =>
-      service.post("scenarios", { ...value, expected_case_revision }, scoped),
+      service.post("scenarios", { ...value, expected_case_revision }, scoped.refine(sameBasis(value))),
     revise: (s: Scenario, value: Definition, reason: string) =>
-      service.post(path(s.id) + "/revisions", { ...value, reason, expected_revision: s.revision }, updated(s)),
+      service.post(
+        path(s.id) + "/revisions",
+        { ...value, reason, expected_revision: s.revision },
+        updated(s).refine(sameBasis(value)),
+      ),
     review: (s: Scenario, value: Review) => service.post(path(s.id) + "/reviews", value, updated(s)),
   };
 }

@@ -9,7 +9,7 @@ import { Notice, ScrollTarget } from "@/features/cases/common";
 
 import { advisory, type Detail, type Filter, type Inbox, type Review, type Snapshot } from "./advisories-api";
 import { selectClass } from "./editor";
-import { Attachment, Choice, CitationPicker, Field, label, type ResearchProps, Time } from "./research";
+import { Attachment, Choice, CitationLink, Field, label, type ResearchProps, Time } from "./research";
 import { type AdvisorySeed, type Origin, pin } from "./research-contracts";
 
 const initial: Filter = { search: "", offset: 0, limit: 20, recent_days: null };
@@ -209,6 +209,74 @@ function OwnerReview({ props, detail, save }: { props: Props; detail: Detail; sa
   );
 }
 
+export function ReviewHandoff({
+  detail: d,
+  reader,
+  accept,
+}: {
+  detail: Detail;
+  reader: ResearchProps;
+  accept: (seed: AdvisorySeed) => void;
+}) {
+  const a = d.item;
+  const review = d.decisions.at(-1);
+  const decisionDigest = review?.decision_sha256;
+  const p = d.passage;
+  if (!reader.canEdit) return null;
+  if (!d.current || a.withdrawn) return <Notice>Only a current, active advisory can start an investigation.</Notice>;
+  if (
+    !review ||
+    a.state === "new" ||
+    review.id !== a.id ||
+    review.item_digest !== a.digest ||
+    review.decision_id !== a.decision_id ||
+    review.snapshot_id !== d.snapshot.id ||
+    (review.asset_id && review.inventory_id !== d.inventory?.id)
+  )
+    return <Notice>Save a review of this advisory and its current sources in Advisories before using it.</Notice>;
+  if (!p || !decisionDigest)
+    return <Notice>No verified record and decision pair is available. Reopen this advisory.</Notice>;
+  const citation = { ...d.snapshot.origin, start: p.start, end: p.end };
+  return (
+    <div className="min-w-0 space-y-3">
+      <p>
+        {a.id} · item v{a.revision} · catalog v{d.snapshot.revision} · review v{review.revision} · {label(review.state)}
+      </p>
+      <p>
+        {p.kind === "record"
+          ? "Verify the exact advisory record in the original catalog."
+          : "This record exceeds 64 KiB. Verify only the original CVE identifier. The full item digest and decision will also be saved."}{" "}
+        Opening the passage records that you viewed this source.
+      </p>
+      <CitationLink
+        key={review.decision_id}
+        reader={reader}
+        citation={citation}
+        digest={p.digest}
+        accept={() =>
+          accept({
+            title: a.title,
+            citation,
+            review: {
+              id: a.id,
+              item_revision: a.revision,
+              item_digest: a.digest,
+              snapshot_id: d.snapshot.id,
+              snapshot_revision: d.snapshot.revision,
+              snapshot_digest: d.snapshot.digest,
+              decision_id: review.decision_id,
+              decision_revision: review.revision,
+              decision_sha256: decisionDigest,
+              passage_kind: p.kind,
+              passage_sha256: p.digest,
+            },
+          })
+        }
+      />
+    </div>
+  );
+}
+
 function AdvisoryDetail({
   props,
   detail: d,
@@ -224,7 +292,6 @@ function AdvisoryDetail({
 }) {
   const a = d.item;
   const writable = props.canEdit && d.current && !a.withdrawn;
-  const reviewed = d.decisions.find((v) => v.decision_id === a.decision_id && v.item_digest === a.digest);
   return (
     <ScrollTarget>
       <article className="min-w-0 space-y-4">
@@ -333,22 +400,10 @@ function AdvisoryDetail({
             ))}
           </section>
         )}
-        {writable && reviewed && a.state !== "new" && (
+        {writable && !!d.decisions.length && (
           <details className="space-y-3 rounded-lg border p-3">
             <summary className="cursor-pointer font-semibold">Investigate reviewed advisory</summary>
-            <p>
-              Choose original bytes containing {a.id}. Verify that the passage includes the relevant record before
-              starting an investigation.
-            </p>
-            <CitationPicker
-              reader={props}
-              locked={d.snapshot.origin}
-              required={a.id}
-              button="Use in investigation"
-              accept={(citation, digest) =>
-                props.investigate({ id: a.id, title: a.title, citation, digest, decision: reviewed.decision_id })
-              }
-            />
+            <ReviewHandoff detail={d} reader={props} accept={props.investigate} />
           </details>
         )}
         {writable && <OwnerReview props={props} detail={d} save={save} />}

@@ -6,6 +6,7 @@ import { CaseError, caseIdentifier as id } from "@/features/cases/client";
 
 import { Field, label, type ResearchProps } from "./research";
 import {
+  type Activity,
   actions,
   connected,
   names,
@@ -36,7 +37,7 @@ function Scope({ plan, request }: { plan: Plan; request: Start }) {
       {"publisher" in d ? (
         <>
           <p>
-            {d.publisher} · {d.format} · simulation only
+            {d.publisher} · {d.format} · {label(d.availability)}
           </p>
           <p>Up to {d.max_advisories} advisories.</p>
         </>
@@ -84,9 +85,68 @@ function Scope({ plan, request }: { plan: Plan; request: Start }) {
     </section>
   );
 }
+function RefreshHistory({ data, open }: { data: Activity; open: (key: string) => void }) {
+  return (
+    <section aria-label="Saved refresh activity" className="space-y-3 border-l-2 pl-3">
+      <p className="text-muted-foreground">
+        {data.availability === "unavailable" ? "Refresh unavailable." : "Simulation only."} A recorded attempt means
+        work started locally. Delivery can still be unknown.
+      </p>
+      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground">Last attempt</dt>
+          <dd>
+            {data.last_attempt_id && data.last_attempted_at && data.last_attempt_state ? (
+              <>
+                <strong>{label(data.last_attempt_state)}</strong>
+                <time className="block" dateTime={data.last_attempted_at}>
+                  {data.last_attempted_at}
+                </time>
+                <Button type="button" variant="link" className="px-0" onClick={() => open(data.last_attempt_id!)}>
+                  Inspect attempt
+                </Button>
+              </>
+            ) : (
+              "No attempt recorded"
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Last successful refresh</dt>
+          <dd>
+            {data.last_success_id && data.last_successful_at ? (
+              <>
+                <time className="block" dateTime={data.last_successful_at}>
+                  {data.last_successful_at}
+                </time>
+                <Button type="button" variant="link" className="px-0" onClick={() => open(data.last_success_id!)}>
+                  Inspect saved refresh
+                </Button>
+              </>
+            ) : (
+              "No successful refresh"
+            )}
+          </dd>
+        </div>
+      </dl>
+      {data.active_id && data.active_state ? (
+        <p>
+          Open operation · {label(data.active_state)}{" "}
+          <Button variant="outline" type="button" onClick={() => open(data.active_id!)}>
+            View status
+          </Button>
+        </p>
+      ) : (
+        <p>No open refresh</p>
+      )}
+    </section>
+  );
+}
+
 const stopStates = ["previewed", "awaiting_confirmation", "reserved", "running", "staged"];
 export function Preflight({ reader, changed }: { reader: ResearchProps; changed: () => void }) {
   const { work, item, canEdit } = reader;
+  const [history, setHistory] = useState<Activity>();
   const [action, choose] = useState<Start["action"]>("splunk_check");
   const [interval, setInterval] = useState(initial);
   const [plan, setPlan] = useState<{ preview: Plan; request: Start }>();
@@ -111,6 +171,7 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
     return () => window.clearTimeout(timer);
   }, [planned]);
   function clear() {
+    setHistory(undefined);
     setPlan(undefined);
     show(undefined);
     display(undefined);
@@ -124,6 +185,7 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
     job: (port: ReturnType<typeof connected>, signal: AbortSignal) => Promise<void>,
     preparing = false,
   ) {
+    setHistory(undefined);
     setPlan(undefined);
     check(false);
     display(undefined);
@@ -159,6 +221,23 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
       changed();
       retire(true);
     }
+  }
+  function inspect(key: string) {
+    clear();
+    run("Reading source status…", async (port, signal) => {
+      const row = await port.read(key);
+      signal.throwIfAborted();
+      accept(row);
+    });
+  }
+  function readHistory() {
+    setHistory(undefined);
+    warn("");
+    work.run("Reading saved refresh activity…", async (api) => {
+      const data = await connected(api, item.id).activity();
+      api.signal.throwIfAborted();
+      setHistory(data);
+    });
   }
   function preview() {
     if (!canPreview) return;
@@ -211,6 +290,15 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
         The default installation has no live source bindings. Preview records an operation locally without contacting a
         destination. Close it before starting another. No schedule or automatic retries.
       </p>
+      <div className="space-y-2 border-y py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h5 className="font-medium">CISA KEV refresh history</h5>
+          <Button type="button" variant="outline" onClick={readHistory}>
+            Check saved activity
+          </Button>
+        </div>
+        {history && <RefreshHistory data={history} open={inspect} />}
+      </div>
       {canEdit && !retired && (
         <fieldset disabled={locked} className="min-w-0 space-y-3">
           <Field name="Request type">
@@ -241,7 +329,7 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
           )}
           <p>
             {action === "kev_refresh"
-              ? "Simulation only. Preview the fixed public catalog destination, transfer size, retention and cost."
+              ? "Review the fixed catalog destination, transfer size, retention and cost. Live refresh is disabled."
               : action === "splunk_check"
                 ? "Two read-only identity checks on a configured server. No event search."
                 : "One historical search using the configured index and source type. Up to 200 rows and 1 MiB."}
@@ -369,14 +457,7 @@ export function Preflight({ reader, changed }: { reader: ResearchProps; changed:
           type="button"
           variant="outline"
           disabled={!id.safeParse(lookup).success}
-          onClick={() => {
-            clear();
-            run("Reading source status…", async (port, signal) => {
-              const r = await port.read(lookup);
-              signal.throwIfAborted();
-              accept(r);
-            });
-          }}
+          onClick={() => inspect(lookup)}
         >
           Load source status
         </Button>

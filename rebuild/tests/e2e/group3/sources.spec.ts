@@ -91,15 +91,23 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     expect(preview).toMatchObject({
       available: false,
       status: { state: "awaiting_confirmation" },
-      disclosure: { qualified: false, availability: "simulation_only" },
+      disclosure: { qualified: false, availability: "unavailable" },
     });
     const scope = page.getByRole("region", { name: "Request disclosure" });
     await expect(scope).toContainText(preview.disclosure.destination);
     await expect(scope).toContainText(preview.disclosure.leaving);
     await expect(scope.getByRole("link")).toHaveCount(0);
     await expect(button(page, "Approve once")).toBeDisabled();
+    const activity = page.getByRole("region", { name: "Saved refresh activity" });
+    await button(page, "Check saved activity").click();
+    await expect(activity).toContainText("Open operation · awaiting confirmation");
+    await expect(activity).toContainText("No attempt recorded");
+    await expect(activity).toContainText("No successful refresh");
     const closed = await post(page, "sources/" + preview.status.id + "/control", "Close preview");
     expect(closed.state).toBe("canceled");
+    await button(page, "Check saved activity").click();
+    await expect(activity).toContainText("No open refresh");
+    await expect(activity).toContainText("No attempt recorded");
     await expect(page.getByRole("region", { name: "Source operation" })).toContainText("canceled");
     await button(page, "Saved exports").click();
   });
@@ -165,6 +173,24 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     });
     await expect(page.getByText(/Policy effect is not established/)).toBeVisible();
     await page.setViewportSize({ width: 320, height: 920 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+  });
+  await test.step("follow one comparison through both files on a narrow screen", async () => {
+    await button(page, "Compare").click();
+    await combo(page, "Evaluation file").selectOption(first.projection.association_id);
+    await field(page, "Comparison title").fill("Trace the supplied audit row");
+    await button(page, "Preview data quality").click();
+    await button(page, "Freeze and compare").click();
+    await expect(page.getByText(new RegExp("supplied audit event from window " + first.id))).toBeVisible();
+    await combo(page, "Show events").selectOption("all");
+    await page.getByRole("button", { name: new RegExp("^" + first.links[0].event_id) }).click();
+    const events = page.getByRole("region", { name: "Event results" });
+    await expect(events.locator("mark").first()).toBeVisible();
+    expect(hash(await events.locator("mark").first().innerText())).toBe(first.links[0].projected.sha256);
+    await events.getByText("Supplied audit event", { exact: true }).click();
+    await expect(events.locator("mark").nth(1)).toHaveText(JSON.stringify(row));
+    await expect(events).toContainText(hash(source));
+    await expect(events).toContainText(hash(JSON.stringify(row)));
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   });
   expect(errors).toEqual([]);

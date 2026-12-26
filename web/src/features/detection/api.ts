@@ -12,7 +12,13 @@ const condition = z.object({
   value: z.string(),
   case_sensitive: z.boolean(),
 });
-const rule = z.object({ name: z.string(), any: z.array(z.object({ all: z.array(condition).min(1) })).min(1) });
+const rule = z.object({
+  name: z.string(),
+  any: z
+    .array(z.object({ all: z.array(condition).min(1).max(12) }))
+    .min(1)
+    .max(24),
+});
 const options = z.object({
   format: z.enum(["jsonl", "json", "csv", "sysmon"]).optional(),
   field_map: z.record(z.string(), z.string()).optional(),
@@ -107,15 +113,53 @@ const selection = z.object({
 });
 const decision = z.enum(["keep_baseline", "accept_candidate", "needs_evidence"]);
 const libraryPin = z.object({ id, revision, digest: hash });
+const auditTrail = z.strictObject({
+  window_id: id,
+  source: z.strictObject({ association_id: id, association_revision: revision, sha256: hash }),
+  evidence_sha256: hash,
+  binding_sha256: hash,
+  links: z
+    .array(z.strictObject({ event_id: hash, projected: range, source: range }))
+    .min(1)
+    .max(200),
+});
 export const comparison = summary
   .extend({
     ...selection.shape,
     case_id: id,
     result,
+    audit_trail: auditTrail.nullish(),
     library: z.object({ dataset: libraryPin, baseline: libraryPin, candidate: libraryPin }).nullish(),
     decisions: z.array(z.object({ decision, reason: z.string(), created_at: time, author: z.string() })),
   })
-  .refine((c) => c.result.source_sha256 === c.sha256);
+  .refine((c) => {
+    if (c.result.source_sha256 !== c.sha256) return false;
+    const trail = c.audit_trail;
+    if (!trail) return true;
+    const pins = [...c.result.rows, ...c.result.excluded];
+    const byId = new Map(pins.map((row) => [row.event_id, row]));
+    return (
+      c.options.format === "jsonl" &&
+      c.association_revision === 1 &&
+      c.association_id !== trail.source.association_id &&
+      pins.length === trail.links.length &&
+      byId.size === pins.length &&
+      trail.links.every(({ event_id, projected, source }) => {
+        const row = byId.get(event_id);
+        byId.delete(event_id);
+        return (
+          row &&
+          row.event_id === projected.event_id &&
+          row.event_id === source.event_id &&
+          row.start === projected.start &&
+          row.end === projected.end &&
+          row.sha256 === projected.sha256 &&
+          source.start < source.end &&
+          source.end <= 1048576
+        );
+      })
+    );
+  });
 
 export type Rule = z.infer<typeof rule>;
 export type Condition = z.infer<typeof condition>;

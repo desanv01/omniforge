@@ -164,8 +164,79 @@ function impact(r: Row) {
   return r.candidate === "match" ? "New false alarm" : "Avoided false alarm";
 }
 
+function Population({ baseline, candidate }: { baseline: Metrics; candidate: Metrics }) {
+  const [side, select] = useState<"Baseline" | "Candidate">("Baseline");
+  const active = side === "Baseline" ? baseline : candidate;
+  return (
+    <div className="space-y-2">
+      <label className="flex flex-wrap items-center gap-2">
+        Inspect one population
+        <select
+          className={selectClass}
+          value={side}
+          onChange={(event) => select(event.target.value === "Candidate" ? "Candidate" : "Baseline")}
+        >
+          <option>Baseline</option>
+          <option>Candidate</option>
+        </select>
+      </label>
+      <p className="text-muted-foreground">
+        {active.scored} scored · {active.unknown_attack} unknown positives · {active.unknown_benign} unknown ordinary
+        events
+      </p>
+      <table aria-label={side + " population only"} className="w-full table-fixed text-right text-sm tabular-nums">
+        <thead>
+          <tr>
+            <th scope="col" className="w-1/2 text-left">
+              Measure
+            </th>
+            <th scope="col">{side}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {(
+            [
+              ["True positives", active.tp],
+              ["False alarms", active.fp],
+              ["True negatives", active.tn],
+              ["Missed positives", active.fn],
+            ] as const
+          ).map(([name, value]) => (
+            <tr key={name}>
+              <th className="py-1 text-left font-normal" scope="row">
+                {name}
+              </th>
+              <td>{value}</td>
+            </tr>
+          ))}
+          {(Object.keys(rateNames) as Rate[]).map((key) => (
+            <tr key={key}>
+              <th className="py-1 text-left font-normal" scope="row">
+                {rateNames[key]}
+              </th>
+              <td>{rateCell(active, key, false)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <details>
+        <summary className="cursor-pointer font-medium">{side} scored subset</summary>
+        <dl>
+          {(Object.keys(rateNames) as Rate[]).map((key) => (
+            <div key={key} className="flex flex-wrap justify-between gap-1">
+              <dt>{rateNames[key]}</dt>
+              <dd>{rateCell(active, key, true)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </div>
+  );
+}
+
 export function MetricsReview({ result: r }: { result: Result }) {
   const { baseline: b, candidate: c, paired } = r;
+  const together = r.comparable && r.same_eligibility && paired > 0 && paired === b.scored && paired === c.scored;
   return (
     <section className="min-w-0 space-y-3" aria-label="Evaluation">
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground text-xs">
@@ -174,40 +245,49 @@ export function MetricsReview({ result: r }: { result: Result }) {
         <span>Candidate {c.scored} scored</span>
         <span>{paired} in common</span>
       </div>
-      <Scores baseline={b} candidate={c} deltas={r.comparable && paired > 0} />
+      {together ? (
+        <Scores baseline={b} candidate={c} deltas />
+      ) : (
+        <>
+          <p className="text-sm">A full comparison needs the same scored events on both sides.</p>
+          <Population baseline={b} candidate={c} />
+        </>
+      )}
       <p className="text-muted-foreground text-xs">
         Rates use eligible labels. A missing required outcome or zero denominator can make a rate unavailable. Changes
         in rates use percentage points (pp).
       </p>
-      <details>
-        <summary className="cursor-pointer font-medium">Scored subsets and unknowns</summary>
-        <p className="my-2 text-sm">
-          Unknown matches among positives and ordinary events · baseline {b.unknown_attack} and {b.unknown_benign},
-          candidate {c.unknown_attack} and {c.unknown_benign}.
-        </p>
-        <Scores baseline={b} candidate={c} deltas={false} subset />
-      </details>
-      {!r.comparable && (
+      {together && (
+        <details>
+          <summary className="cursor-pointer font-medium">Scored subsets and unknowns</summary>
+          <p className="my-2 text-sm">
+            Unknown matches among positives and ordinary events · baseline {b.unknown_attack} and {b.unknown_benign},
+            candidate {c.unknown_attack} and {c.unknown_benign}.
+          </p>
+          <Scores baseline={b} candidate={c} deltas={false} subset />
+        </details>
+      )}
+      {!together && paired > 0 && (
         <details>
           <summary className="cursor-pointer font-medium">Compare only the {paired} shared events</summary>
           <p className="my-2">
             Drops {b.scored - paired} from baseline and {c.scored - paired} from candidate. See exclusions for
-            individual events.
+            individual events. These scores describe only the intersection.
           </p>
-          <Scores {...r.intersection} deltas={paired > 0} />
+          <Scores {...r.intersection} deltas />
         </details>
       )}
       {r.tuning.baseline && r.tuning.candidate && (
         <details>
           <summary className="cursor-pointer font-medium">Tuning results · separate development set</summary>
-          <Scores baseline={r.tuning.baseline} candidate={r.tuning.candidate} deltas={false} />
+          <Population baseline={r.tuning.baseline} candidate={r.tuning.candidate} />
         </details>
       )}
     </section>
   );
 }
 
-export type Citation = { row: Range; passage: Passage };
+export type Citation = { row: Range; passage: Passage; supplied?: Passage };
 
 function Inspector({ citation, close }: { citation: Citation; close: () => void }) {
   const { row, passage: p } = citation;
@@ -239,6 +319,20 @@ function Inspector({ citation, close }: { citation: Citation; close: () => void 
             <p>Passage SHA-256 {p.digest}</p>
           </div>
         </details>
+        {citation.supplied && (
+          <details className="space-y-2 [overflow-wrap:anywhere]">
+            <summary className="cursor-pointer font-medium">Supplied audit event</summary>
+            <p className="text-muted-foreground text-xs">
+              {citation.supplied.origin.original_name} · bytes [{citation.supplied.start}, {citation.supplied.end}) ·
+              end excluded
+            </p>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
+              <mark className="bg-yellow-200 text-zinc-950">{citation.supplied.text}</mark>
+            </pre>
+            <p className="font-mono text-xs">File SHA-256 {citation.supplied.origin.sha256}</p>
+            <p className="font-mono text-xs">Passage SHA-256 {citation.supplied.digest}</p>
+          </details>
+        )}
         <Button type="button" variant="outline" onClick={close}>
           <ArrowLeft />
           Back to results

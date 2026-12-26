@@ -33,7 +33,7 @@ import {
   sourceRef,
 } from "./api";
 import { CaseReport } from "./case-report";
-import { draft, Rules, Source, sample } from "./editor";
+import { draft, RuleChanges, Rules, Source, sample } from "./editor";
 import { Operations } from "./operations";
 import { Recovery } from "./recovery";
 import type { AdvisorySeed } from "./research-contracts";
@@ -320,10 +320,30 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
     show("result");
     setSaved(c);
   }
-  function openRow(selection: Selection, row: Range) {
+  function openRow(selection: Comparison, row: Range) {
     run("Verifying original bytes…", async (api) => {
       const passage = await api.passage(id, sourceRef(selection), row.start, row.end, { digest: row.sha256 });
-      if (!api.signal.aborted) setCitation({ row, passage });
+      api.signal.throwIfAborted();
+      const trace = selection.audit_trail;
+      if (!trace) {
+        setCitation({ row, passage });
+        return;
+      }
+      const source = trace.source;
+      const locator = trace.links.find((link) => link.event_id === row.event_id)?.source;
+      if (!locator) throw new CaseError("The supplied audit record could not be verified.");
+      const supplied = await api.passage(
+        id,
+        {
+          id: source.association_id,
+          revision: source.association_revision,
+          sha256: source.sha256,
+        },
+        locator.start,
+        locator.end,
+        { digest: locator.sha256 },
+      );
+      if (!api.signal.aborted) setCitation({ row, passage, supplied });
     });
   }
   function fork(c: Comparison) {
@@ -703,9 +723,16 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                 {date(saved.created_at)}
               </p>
               <p className="text-pretty font-medium text-xl tracking-tight">{tradeoff(saved.result)}</p>
+              {saved.audit_trail && (
+                <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                  This evaluation uses a projected file. Opening a row also verifies the supplied audit event from
+                  window {saved.audit_trail.window_id}.
+                </p>
+              )}
             </div>
+            <RuleChanges key={saved.id} baseline={saved.baseline} candidate={saved.candidate} />
             <div className="grid min-w-0 gap-5 @4xl:grid-cols-[minmax(0,1fr)_minmax(320px,36%)]">
-              <MetricsReview result={saved.result} />
+              <MetricsReview key={saved.id} result={saved.result} />
               <div className="min-w-0 @4xl:border-l @4xl:pl-5">
                 <Events
                   key={saved.id}
