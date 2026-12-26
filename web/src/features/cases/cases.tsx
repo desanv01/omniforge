@@ -27,7 +27,7 @@ export function SessionView({
   const [api, setApi] = useState<Client>();
   const [checking, setChecking] = useState(true);
   const [version, setVersion] = useState(0);
-  const [libraryCheck, setLibraryCheck] = useState(0);
+  const [accessVersion, setAccessVersion] = useState(0);
   const content = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const standalone = !children;
@@ -83,7 +83,7 @@ export function SessionView({
         setVersion(sequence);
       },
       show() {
-        if (defenseWorkspace && !id) setLibraryCheck((value) => value + 1);
+        if (defenseWorkspace && (!id || auth.isReview())) setAccessVersion((value) => value + 1);
         setChecking(false);
       },
       deny(err) {
@@ -156,9 +156,9 @@ export function SessionView({
       {checking && <p role="status">Checking case access…</p>}
       <div ref={content} hidden={checking}>
         {id ? (
-          <Workspace key={version} api={api} deny={deny} id={id} />
+          <Workspace key={version} api={api} deny={deny} id={id} accessVersion={accessVersion} />
         ) : (
-          <Library api={api} deny={deny} accessVersion={libraryCheck} />
+          <Library api={api} deny={deny} accessVersion={accessVersion} />
         )}
       </div>
     </>

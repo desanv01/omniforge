@@ -25,12 +25,20 @@ func (fn defenseTransport) RoundTrip(r *http.Request) (*http.Response, error) { 
 
 func defenseFixture(t *testing.T) *Server {
 	t.Helper()
+	return offlineFixture(t, false)
+}
+
+func offlineFixture(t *testing.T, review bool) *Server {
+	t.Helper()
 	t.Setenv("OMNIFORGE_DEFENSE", "1")
-	for _, key := range []string{"OMNIFORGE_INVESTIGATIONS", "OMNIFORGE_DEFENSE_HISTORY_ONLY"} {
+	for _, key := range []string{"OMNIFORGE_INVESTIGATIONS", "OMNIFORGE_DEFENSE_HISTORY_ONLY", "OMNIFORGE_REVIEW"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if review {
+		t.Setenv("OMNIFORGE_REVIEW", "1")
 	}
 	file := testPairing(t, "https://127.0.0.1:54300", strings.Repeat("1", 64))
 	t.Setenv("OMNIFORGE_CORE_PAIRING_FILE", file)
@@ -44,15 +52,20 @@ func defenseFixture(t *testing.T) *Server {
 
 func defenseSignIn(t *testing.T, h http.Handler) (*http.Cookie, map[string]any) {
 	t.Helper()
+	return offlineSignIn(t, h, "omniforge_defense_session")
+}
+
+func offlineSignIn(t *testing.T, h http.Handler, cookieName string) (*http.Cookie, map[string]any) {
+	t.Helper()
 	r := ownerRequest("POST", "/api/auth/init", testPassword, nil)
 	r.Header.Set("X-OmniForge-Setup", testSetup)
 	w := serveOwner(t, h, r, 200)
 	cookies := w.Result().Cookies()
 	var meta map[string]any
-	if len(cookies) != 1 || cookies[0].Name != "omniforge_defense_session" || !cookies[0].HttpOnly ||
+	if len(cookies) != 1 || cookies[0].Name != cookieName || !cookies[0].HttpOnly ||
 		cookies[0].Path != "/api" || cookies[0].SameSite != http.SameSiteStrictMode ||
 		json.Unmarshal(w.Body.Bytes(), &meta) != nil || meta["paired"] != true {
-		t.Fatal("invalid defense session")
+		t.Fatal("invalid offline session")
 	}
 	return cookies[0], meta
 }

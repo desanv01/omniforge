@@ -74,11 +74,12 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
                group1_principal_id=None, investigation_runtime=None, defense_owner=None):
     expected_migration = expected_schema(expected_migration)
-    from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION
+    from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION, GROUP4_MIGRATION
     investigations = expected_migration == GROUP2_MIGRATION
     if investigations != (investigation_runtime is not None) or (investigations and investigator_resolver is not None):
         raise ValueError("Require the explicit supervised investigation runtime and schema together")
-    defense = expected_migration == GROUP3_MIGRATION
+    review = expected_migration == GROUP4_MIGRATION
+    defense = review or expected_migration == GROUP3_MIGRATION
     if defense != (defense_owner is not None) or defense and (
             not callable(defense_owner) or investigator_resolver is not None or source_preview_catalog_root is not None
             or import_fixture_manifest is not None):
@@ -240,6 +241,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
 
                 recheck()
                 request.state.check_defense_owner = recheck
+                request.state.defense_schema = expected_migration
             return context
         event_principal = paired_principal
 
@@ -326,6 +328,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 features["defense"] = Capability(
                     status="available" if available else "unverified",
                     reason="Compare local case evidence. No provider or connected source is required.")
+            if review:
+                features["review"] = Capability(
+                    status="available" if available else "unverified",
+                    reason="Link existing page and source passages within this case.")
             return case_workspace.WorkspaceCapabilities(features=features, upload_limit=settings.upload_limit)
         return Capabilities(features=features)
 
@@ -338,6 +344,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             from services.api.defense import routes
             routes.mount(app, engine, settings.artifact_root, event_principal, defense_owner)
             options["defense"] = True
+        if review:
+            options["review_edition"] = True
+            from services.api.review import routes as review_routes
+            review_routes.mount(app, engine, settings.artifact_root, event_principal)
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")

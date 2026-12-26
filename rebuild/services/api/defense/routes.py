@@ -43,7 +43,7 @@ def mount(app, engine, root, principal, current):
             raise Problem(401, "defense_session", "unauthenticated", "Open a current owner session.")
         if request.query_params:
             raise Problem(422, "invalid_request", "validation", "Unexpected query parameters.")
-        paired = Session(engine(), root, user, case_id, current, values[0])
+        paired = Session(engine(), root, user, case_id, current, values[0], request.state.defense_schema)
         # Authorize before consuming the body, including POST lookups.
         if request.method == "POST":
             name = getattr(request.scope.get("route"), "name", None)

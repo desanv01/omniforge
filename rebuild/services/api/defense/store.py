@@ -107,6 +107,7 @@ class Session:
     case_id: UUID
     current: Callable = field(repr=False)
     binding: str = field(repr=False)
+    schema: str = db.GROUP3_MIGRATION
 
     def check(self):
         if self.current(self.binding) is not True:
@@ -116,7 +117,7 @@ class Session:
     def transaction(self, *, write=False):
         self.check()
         with self.engine.begin() as conn:
-            if db.migration_at(conn) != db.GROUP3_MIGRATION:
+            if self.schema not in (db.GROUP3_MIGRATION, db.GROUP4_MIGRATION) or db.migration_at(conn) != self.schema:
                 raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema")
             case = case_restore.current_case(conn, self.principal, self.case_id, write=write)
             yield Log(conn, self, case.revision, write)

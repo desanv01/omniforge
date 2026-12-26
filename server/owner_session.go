@@ -30,6 +30,7 @@ const (
 type ownerSessions struct {
 	mu        sync.Mutex
 	defense   bool
+	review    bool
 	active    *ownerSession
 	profile   string
 	pair      *corePairing
@@ -48,7 +49,10 @@ type ownerSession struct {
 type ownerSessionKey struct{}
 
 func newOwnerSessions(profile string) *ownerSessions {
-	o := &ownerSessions{profile: profile, pair: loadCorePairing(profile), defense: defenseRequested()}
+	o := &ownerSessions{
+		profile: profile, pair: loadCorePairing(profile),
+		defense: defenseRequested(), review: os.Getenv("OMNIFORGE_REVIEW") == "1",
+	}
 	value := os.Getenv("OMNIFORGE_SETUP_SHA256")
 	if digest, err := hex.DecodeString(value); err == nil && len(digest) == sha256.Size && value == hex.EncodeToString(digest) {
 		o.setupHash = digest
@@ -94,8 +98,11 @@ func ownerSessionCookie(r *http.Request, value string) *http.Cookie {
 }
 
 // Cookies share a host across ports. Never overwrite or authenticate with an
-// earlier installation's cookie when the defense application starts or stops.
+// earlier installation's cookie when another edition starts or stops.
 func (o *ownerSessions) cookieName() string {
+	if o.review {
+		return "omniforge_review_session"
+	}
 	if o.defense {
 		return "omniforge_defense_session"
 	}

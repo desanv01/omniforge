@@ -14,12 +14,16 @@ import (
 // app, or the investigation edition with its separately approved provider.
 func defenseRequested() bool {
 	_, requested := os.LookupEnv("OMNIFORGE_DEFENSE")
-	return requested
+	_, review := os.LookupEnv("OMNIFORGE_REVIEW")
+	return requested || review
 }
 
 func defenseProfile() bool {
 	_, investigations := os.LookupEnv("OMNIFORGE_INVESTIGATIONS")
-	return os.Getenv("OMNIFORGE_DEFENSE") == "1" && !investigations
+	review, requested := os.LookupEnv("OMNIFORGE_REVIEW")
+	_, historyOnly := os.LookupEnv("OMNIFORGE_DEFENSE_HISTORY_ONLY")
+	return os.Getenv("OMNIFORGE_DEFENSE") == "1" && !investigations &&
+		(!requested || review == "1" && !historyOnly)
 }
 
 func defensePairingAllowed(file string, pair *corePairing) bool {
@@ -51,6 +55,9 @@ func defenseHistoryDSN() bool {
 func ValidDefenseLaunch(addr, proxy string) bool {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" || proxy != "" || !defenseProfile() {
+		return false
+	}
+	if os.Getenv("OMNIFORGE_REVIEW") == "1" && (port == "8787" || port == "8797" || port == "8807") {
 		return false
 	}
 	n, err := strconv.ParseUint(port, 10, 16)

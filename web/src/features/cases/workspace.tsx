@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useSearchParams } from "next/navigation";
 
-import { BookOpen, Download, FileDown, NotebookPen, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { BookOpen, Download, FileDown, Link2, NotebookPen, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Detection } from "@/features/detection/workspace";
 import { Investigation } from "@/features/investigations/investigation";
+import { Review } from "@/features/review/workspace";
 import { auth } from "@/lib/auth";
 
 import {
@@ -31,6 +32,7 @@ type Snapshot = {
   notes: Note[];
   limit: number;
   defense: boolean;
+  review: boolean;
 };
 
 type OriginRef = Pick<Artifact, "id" | "sha256" | "revision">;
@@ -79,21 +81,28 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
     partial: evidence.partial,
     limit,
     defense: caps.features.defense?.status === "available",
+    review: auth.isReview() && caps.features.review?.status === "available",
   };
 }
 
-export function Workspace(props: WorkspaceProps & { id: string }) {
+export function Workspace(props: WorkspaceProps & { id: string; accessVersion: number }) {
   const t = useTranslations("flashInvestigation");
   const params = useSearchParams();
   const [investigate, setInvestigate] = useState(false);
   const detect = params.get("view") === "detection";
-  function switchPanel(next: "notes" | "investigate" | "detection") {
+  const reviewing = params.get("view") === "review" && auth.isReview();
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const unsaved = useRef(false);
+  function switchPanel(next: "notes" | "investigate" | "detection" | "review") {
+    if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved link reason?"))
+      return;
     setInvestigate(next === "investigate");
-    if (detect !== (next === "detection")) {
+    if (detect !== (next === "detection") || reviewing !== (next === "review")) {
       const url = new URL(window.location.href);
-      if (detect) url.searchParams.delete("view");
-      else url.searchParams.set("view", "detection");
+      if (next === "detection" || next === "review") url.searchParams.set("view", next);
+      else url.searchParams.delete("view");
       window.history.replaceState(null, "", url);
+      if (reviewing) reviewButton.current?.focus();
     }
     work.clear();
   }
@@ -245,12 +254,16 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
             Revision {item.revision} · Updated {date(item.updated_at)} · <span className="font-mono">{id}</span>
           </p>
         </div>
-        {detect ? (
+        {reviewing && (
+          <p className="text-muted-foreground text-xs">Offline review · {canWrite ? "Write access" : "Read only"}</p>
+        )}
+        {detect && (
           <Button variant="outline" disabled={busy} onClick={load}>
             <RefreshCw />
             Refresh case
           </Button>
-        ) : (
+        )}
+        {!detect && !reviewing && (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="icon" aria-label="Refresh case" disabled={busy} onClick={load}>
               <RefreshCw />
@@ -273,14 +286,17 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
           </div>
         )}
       </div>
-      {!detect && (
+      {!detect && !reviewing && (
         <p className="text-muted-foreground text-xs">
           Packages include sensitive originals. Limits are 64 unique files, 128 origins, 128 notes and 64 MiB of
           original data.
           {auth.isDefense() && (
             <strong className="mt-1 block text-foreground">
               The standard v1 package omits comparisons, decisions, advisories, investigations, saved versions and
-              operations. Keep your Defense profile to preserve them.
+              operations.{" "}
+              {state.review
+                ? "Review links block both v1 case packages and v3 recovery packages. Keep your local Review profile."
+                : "Keep your Defense profile to preserve them."}
             </strong>
           )}
         </p>
@@ -292,15 +308,15 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
         </p>
       )}
       {state.partial && <Notice>Showing a partial evidence list. This case exceeds the portable package limit.</Notice>}
-      {!detect && incomplete && (
+      {!detect && !reviewing && incomplete && (
         <Notice>Export is unavailable. Check publication status, unresolved citations and package limits.</Notice>
       )}
       {pending && <Notice>{pending}</Notice>}
       <Feedback work={work} />
       <fieldset className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1" aria-label={t("workspace")}>
         <Button
-          variant={!investigate && !detect ? "outline" : "ghost"}
-          aria-pressed={!investigate && !detect}
+          variant={!investigate && !detect && !reviewing ? "outline" : "ghost"}
+          aria-pressed={!investigate && !detect && !reviewing}
           disabled={busy}
           onClick={() => switchPanel("notes")}
         >
@@ -326,7 +342,39 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
             <ShieldCheck /> Detection
           </Button>
         )}
+        {state.review && (
+          <Button
+            ref={reviewButton}
+            variant={reviewing ? "outline" : "ghost"}
+            aria-pressed={reviewing}
+            disabled={busy}
+            onClick={() => switchPanel("review")}
+          >
+            <Link2 /> Review
+          </Button>
+        )}
       </fieldset>
+      {reviewing && !state.review && <Notice>Review is unavailable. Check the local Review profile.</Notice>}
+      {reviewing && state.review && (
+        <Review
+          {...props}
+          item={item}
+          origins={origins}
+          limit={limit}
+          unsaved={unsaved}
+          close={() => switchPanel("notes")}
+          update={(record, origin) =>
+            setState(
+              (previous) =>
+                previous && {
+                  ...previous,
+                  item: record,
+                  origins: [origin, ...previous.origins.filter((a) => a.id !== origin.id)],
+                },
+            )
+          }
+        />
+      )}
       {detect && !state.defense && (
         <Notice>
           Detection is unavailable on this profile. Open the Defense installation to review local comparisons.
@@ -353,9 +401,10 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
         />
       )}
       {!detect &&
+        !reviewing &&
         (investigate ? (
           <Investigation
-            key={item.id + "/" + item.revision}
+            key={`${item.id}/${item.revision}`}
             api={props.api}
             deny={props.deny}
             item={item}
@@ -366,6 +415,7 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
           <div className="grid min-w-0 gap-5 border-t pt-5 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
             <Origins
               canWrite={canWrite}
+              review={state.review}
               limit={limit}
               origins={origins}
               files={files}

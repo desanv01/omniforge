@@ -1,7 +1,7 @@
 # Windows browser editions. Run from PowerShell 7.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','PrepareDefense','Run','HistoryOnly','RunDefense','DefenseHistoryOnly')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','PrepareDefense','PrepareReview','RunReview','Run','HistoryOnly','RunDefense','DefenseHistoryOnly')][string]$Action,
     [Parameter(Mandatory)][string]$ProfileRoot,
     [ValidateRange(1024,65535)][int]$Port=8787,
     [switch]$IncludeDefenseChecks
@@ -17,13 +17,17 @@ function Assert-PersonalCommand([string]$Operation) {
 }
 
 if (-not [IO.Path]::IsPathFullyQualified($ProfileRoot)) { throw 'Choose an absolute private profile path.' }
-$preparing = $Action -in @('Prepare','PrepareInvestigations','PrepareDefense')
-if ($IncludeDefenseChecks -and $Action -ne 'PrepareDefense') {
+$preparing = $Action -in @('Prepare','PrepareInvestigations','PrepareDefense','PrepareReview')
+if ($IncludeDefenseChecks -and $Action -notin @('PrepareDefense','PrepareReview')) {
     throw 'Optional local checks require a separate Defense preparation.'
 }
 if ($Action -in @('RunDefense','DefenseHistoryOnly')) {
     if (!$PSBoundParameters.ContainsKey('Port')) { $Port=8807 }
     if ($Port -in @(8787,8797)) { throw 'Choose a separate browser origin for Defense.' }
+}
+if ($Action -eq 'RunReview') {
+    if (!$PSBoundParameters.ContainsKey('Port')) { $Port=8817 }
+    if ($Port -in @(8787,8797,8807)) { throw 'Choose a separate browser origin for Review.' }
 }
 if ($preparing) {
     if (Test-Path -LiteralPath $ProfileRoot) { throw 'Prepare requires a new directory.' }
@@ -91,18 +95,20 @@ try {
     if ($preparing) {
         $setup = switch ($Action) {
             'PrepareInvestigations' { 'prepare-investigations' }
+            'PrepareReview' { 'prepare-review' }
             'PrepareDefense' { 'prepare-defense' }
             default { 'prepare' }
         }
         & $python -B -m infra.core.personal $setup $ProfileRoot
         Assert-PersonalCommand 'Prepare the new profile'
         [IO.File]::Copy((Join-Path $build 'omniforge.exe'), $binary, $false)
-        $start = if ($Action -eq 'PrepareDefense') { 'RunDefense' } else { 'Run' }
+        $start = if ($Action -eq 'PrepareReview') { 'RunReview' } elseif ($Action -eq 'PrepareDefense') { 'RunDefense' } else { 'Run' }
         Write-Host "Prepared. Start with -Action $start and the same -ProfileRoot. Omit preparation switches. Use setup-code.txt only at first setup."
     } else {
         $mode = switch ($Action) {
             'HistoryOnly' { 'history-only' }
             'DefenseHistoryOnly' { 'defense-history-only' }
+            'RunReview' { 'run-review' }
             'RunDefense' { 'run-defense' }
             default { 'run' }
         }

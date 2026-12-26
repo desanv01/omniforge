@@ -14,6 +14,7 @@ export function searchable(a: Artifact) {
 
 type EvidenceProps = {
   canWrite: boolean;
+  review: boolean;
   origins: Artifact[];
   limit: number;
   files: File[];
@@ -27,6 +28,7 @@ type EvidenceProps = {
 
 export function Origins({
   canWrite,
+  review,
   origins,
   limit,
   files,
@@ -53,7 +55,11 @@ export function Origins({
               type="file"
               multiple
               disabled={disabled}
-              accept=".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
+              accept={
+                review
+                  ? ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json"
+                  : ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
+              }
               className="h-10 bg-background font-normal"
               onChange={(event) => {
                 choose(Array.from(event.target.files ?? []));
@@ -62,8 +68,8 @@ export function Origins({
             />
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            UTF-8 text or JSONL · {size(limit)} per file. Capture time remains unknown. Each upload creates a distinct
-            origin.
+            {review ? "UTF-8 text, JSONL, HTML or Python" : "UTF-8 text or JSONL"} · {size(limit)} per file. Capture
+            time remains unknown. Each upload creates a distinct origin.
           </p>
           {!!files.length && (
             <>
