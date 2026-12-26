@@ -199,6 +199,20 @@ class Summary(Strict):
     revision: Revision
 
 
+class Link(Strict):
+    event_id: Hash
+    projected: Locator
+    source: Locator
+
+
+class AuditTrail(Strict):
+    window_id: UUID
+    source: Origin
+    evidence_sha256: Hash
+    binding_sha256: Hash
+    links: list[Link] = Field(min_length=1, max_length=200)
+
+
 class Comparison(Summary, Selection):
     case_id: UUID
     result: Result
@@ -206,6 +220,7 @@ class Comparison(Summary, Selection):
     rerun_of: UUID | None
     prior_exposure: bool
     restored: bool
+    audit_trail: AuditTrail | None = None
 
 
 class Overview(Strict):

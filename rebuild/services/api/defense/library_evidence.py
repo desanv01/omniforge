@@ -7,8 +7,8 @@ from .engine_inputs import (
     MAX_BYTES, MAX_ROWS, EngineError, digest, encoded, overlap_keys, records,
 )
 from .library_models import (
-    AnalysisRecord, DatasetSpec, FilterSpec, FrozenRule, Manifest, Member, PreviewSeal, ProfileSpec,
-    RuleSpec, Saved, Spec,
+    AnalysisRecord, DatasetSpec, ExclusionReview, ExclusionSelection, FilterSpec, FrozenRule, Manifest,
+    Member, PreviewSeal, ProfileSpec, RuleSpec, Saved, Spec,
 )
 from .store import corrupt, stale
 
@@ -87,7 +87,8 @@ def corrections(spec: DatasetSpec, members) -> dict[str, str]:
     return {c.event_id: c.label for c in spec.corrections}
 
 
-def _dataset(spec: DatasetSpec, data: Capture) -> Manifest:
+def membership(data: Capture):
+    """Use exactly the same strict, unfiltered event split for review and freeze."""
     options = data.options
     rows = records(data.original, options)
     members, selected = _members(rows, "evaluation", options)
@@ -101,6 +102,22 @@ def _dataset(spec: DatasetSpec, data: Capture) -> Manifest:
         extra, controls = _members(tuning, "tuning", options)
         members.extend(extra)
         tuning_count = len(controls)
+    return members, selected, tuning_count
+
+
+def review(case_id, revision, spec: DatasetSpec, data: Capture, members) -> ExclusionReview:
+    # Explicit projection: neither included identities nor label, feature or
+    # group fingerprints enter the response or the review digest.
+    excluded = [{"split": m.split, "event_id": m.event_id, "start": m.start, "end": m.end,
+                 "sha256": m.sha256, "reason": m.exclusion} for m in members if m.exclusion]
+    body = dict(case_id=case_id, case_revision=revision, profile=spec.profile, origin=data.profile.origin,
+                tuning=spec.tuning, mapping_sha256=data.mapping, split_sha256=data.split, excluded=excluded)
+    wire = ExclusionSelection(**body).model_dump(mode="json")
+    return ExclusionReview(**body, review_sha256=digest(["defense-exclusion-review-v1", wire]))
+
+
+def _dataset(spec: DatasetSpec, data: Capture) -> Manifest:
+    members, selected, tuning_count = membership(data)
     excluded = len(members) - len(selected) - tuning_count
     if excluded and not spec.acknowledge_exclusions:
         raise EngineError("review_exclusions", 409)

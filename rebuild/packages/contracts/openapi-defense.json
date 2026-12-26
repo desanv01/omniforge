@@ -1,6 +1,237 @@
 {
   "components": {
     "schemas": {
+      "Activity": {
+        "additionalProperties": false,
+        "properties": {
+          "active_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Id"
+          },
+          "active_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "previewed",
+                  "awaiting_confirmation",
+                  "reserved",
+                  "running",
+                  "staged",
+                  "committed",
+                  "paused",
+                  "stopping",
+                  "canceled",
+                  "failed",
+                  "stale",
+                  "blocked",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active State"
+          },
+          "availability": {
+            "enum": [
+              "unavailable",
+              "simulation_only"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
+          "last_attempt_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt Id"
+          },
+          "last_attempt_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "previewed",
+                  "awaiting_confirmation",
+                  "reserved",
+                  "running",
+                  "staged",
+                  "committed",
+                  "paused",
+                  "stopping",
+                  "canceled",
+                  "failed",
+                  "stale",
+                  "blocked",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt State"
+          },
+          "last_attempted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempted At"
+          },
+          "last_entry_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Entry Id"
+          },
+          "last_success_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success Id"
+          },
+          "last_successful_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful At"
+          }
+        },
+        "required": [
+          "availability",
+          "active_id",
+          "active_state",
+          "last_attempt_id",
+          "last_attempted_at",
+          "last_attempt_state",
+          "last_success_id",
+          "last_successful_at",
+          "last_entry_id"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "AdvisoryBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "decision_id": {
+            "format": "uuid",
+            "title": "Decision Id",
+            "type": "string"
+          },
+          "decision_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Decision Revision",
+            "type": "integer"
+          },
+          "decision_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Decision Sha256",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^CVE-[0-9]{4}-[0-9]{4,19}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "item_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Item Digest",
+            "type": "string"
+          },
+          "item_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Item Revision",
+            "type": "integer"
+          },
+          "passage_kind": {
+            "enum": [
+              "record",
+              "identifier"
+            ],
+            "title": "Passage Kind",
+            "type": "string"
+          },
+          "passage_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Passage Sha256",
+            "type": "string"
+          },
+          "snapshot_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Snapshot Digest",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "snapshot_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Snapshot Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "item_revision",
+          "item_digest",
+          "decision_id",
+          "decision_revision",
+          "decision_sha256",
+          "snapshot_id",
+          "snapshot_revision",
+          "snapshot_digest",
+          "passage_kind",
+          "passage_sha256"
+        ],
+        "title": "AdvisoryBasis",
+        "type": "object"
+      },
       "AdvisoryDetail": {
         "additionalProperties": false,
         "properties": {
@@ -71,6 +302,16 @@
           "notes": {
             "title": "Notes",
             "type": "string"
+          },
+          "passage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemPassage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ransomware": {
             "anyOf": [
@@ -552,6 +793,89 @@
         "title": "Assertion",
         "type": "object"
       },
+      "AuditTrail": {
+        "additionalProperties": false,
+        "properties": {
+          "binding_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Binding Sha256",
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Evidence Sha256",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/Link"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Links",
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "window_id": {
+            "format": "uuid",
+            "title": "Window Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_id",
+          "source",
+          "evidence_sha256",
+          "binding_sha256",
+          "links"
+        ],
+        "title": "AuditTrail",
+        "type": "object"
+      },
+      "BasisCitation": {
+        "additionalProperties": false,
+        "properties": {
+          "association_id": {
+            "format": "uuid",
+            "title": "Association Id",
+            "type": "string"
+          },
+          "association_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Association Revision",
+            "type": "integer"
+          },
+          "end": {
+            "maximum": 26214400.0,
+            "minimum": 1.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "start": {
+            "exclusiveMaximum": 26214400.0,
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "association_id",
+          "association_revision",
+          "sha256",
+          "start",
+          "end"
+        ],
+        "title": "BasisCitation",
+        "type": "object"
+      },
       "Branch": {
         "additionalProperties": false,
         "properties": {
@@ -711,48 +1035,6 @@
         "title": "CasePage",
         "type": "object"
       },
-      "Citation": {
-        "additionalProperties": false,
-        "properties": {
-          "association_id": {
-            "format": "uuid",
-            "title": "Association Id",
-            "type": "string"
-          },
-          "association_revision": {
-            "maximum": 2147483647.0,
-            "minimum": 1.0,
-            "title": "Association Revision",
-            "type": "integer"
-          },
-          "end": {
-            "maximum": 2097152.0,
-            "minimum": 1.0,
-            "title": "End",
-            "type": "integer"
-          },
-          "sha256": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Sha256",
-            "type": "string"
-          },
-          "start": {
-            "exclusiveMaximum": 2097152.0,
-            "minimum": 0.0,
-            "title": "Start",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "association_id",
-          "association_revision",
-          "sha256",
-          "start",
-          "end"
-        ],
-        "title": "Citation",
-        "type": "object"
-      },
       "Comparison": {
         "additionalProperties": false,
         "properties": {
@@ -766,6 +1048,16 @@
             "minimum": 1.0,
             "title": "Association Revision",
             "type": "integer"
+          },
+          "audit_trail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditTrail"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "baseline": {
             "$ref": "#/components/schemas/Rule"
@@ -1139,6 +1431,18 @@
             "title": "Decision Id",
             "type": "string"
           },
+          "decision_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Sha256"
+          },
           "expected_case_revision": {
             "maximum": 2147483647.0,
             "minimum": 1.0,
@@ -1266,6 +1570,16 @@
       "Definition": {
         "additionalProperties": false,
         "properties": {
+          "advisory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdvisoryBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "basis": {
             "enum": [
               "manual",
@@ -1282,7 +1596,7 @@
           "basis_citation": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Citation"
+                "$ref": "#/components/schemas/BasisCitation"
               },
               {
                 "type": "null"
@@ -1792,6 +2106,74 @@
         "title": "Exclusion",
         "type": "object"
       },
+      "ExclusionReview": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "case_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Case Revision",
+            "type": "integer"
+          },
+          "excluded": {
+            "items": {
+              "$ref": "#/components/schemas/Omitted"
+            },
+            "maxItems": 1000,
+            "title": "Excluded",
+            "type": "array"
+          },
+          "mapping_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Mapping Sha256",
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Pin"
+          },
+          "review_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Review Sha256",
+            "type": "string"
+          },
+          "split_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Split Sha256",
+            "type": "string"
+          },
+          "tuning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Origin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "case_revision",
+          "profile",
+          "origin",
+          "tuning",
+          "mapping_sha256",
+          "split_sha256",
+          "excluded",
+          "review_sha256"
+        ],
+        "title": "ExclusionReview",
+        "type": "object"
+      },
       "FilterSpec": {
         "additionalProperties": false,
         "properties": {
@@ -2294,6 +2676,44 @@
           "blind_status"
         ],
         "title": "Item",
+        "type": "object"
+      },
+      "ItemPassage": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "end": {
+            "maximum": 26214400.0,
+            "minimum": 1.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "record",
+              "identifier"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "start": {
+            "exclusiveMaximum": 26214400.0,
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "digest",
+          "kind"
+        ],
+        "title": "ItemPassage",
         "type": "object"
       },
       "Link": {
@@ -2809,6 +3229,59 @@
           "channel"
         ],
         "title": "Observation",
+        "type": "object"
+      },
+      "Omitted": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2097152.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "event_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "duplicate",
+              "missing_time",
+              "out_of_window"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "split": {
+            "enum": [
+              "evaluation",
+              "tuning"
+            ],
+            "title": "Split",
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_id",
+          "start",
+          "end",
+          "sha256",
+          "reason",
+          "split"
+        ],
+        "title": "Omitted",
         "type": "object"
       },
       "Operation": {
@@ -3890,6 +4363,16 @@
       "Scenario": {
         "additionalProperties": false,
         "properties": {
+          "advisory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdvisoryBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "basis": {
             "enum": [
               "manual",
@@ -3906,7 +4389,7 @@
           "basis_citation": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Citation"
+                "$ref": "#/components/schemas/BasisCitation"
               },
               {
                 "type": "null"
@@ -4909,6 +5392,118 @@
         "title": "TimelineItem",
         "type": "object"
       },
+      "UnknownPage": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "case_revision": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Case Revision",
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          },
+          "page": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Pin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Sha256",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/UnknownRow"
+            },
+            "maxItems": 100,
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "case_id",
+          "case_revision",
+          "origin",
+          "replay",
+          "result_sha256",
+          "page",
+          "total",
+          "rows"
+        ],
+        "title": "UnknownPage",
+        "type": "object"
+      },
+      "UnknownRow": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2097152.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "event_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Missing",
+            "type": "array"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event_id",
+          "start",
+          "end",
+          "sha256",
+          "missing"
+        ],
+        "title": "UnknownRow",
+        "type": "object"
+      },
       "Window": {
         "additionalProperties": false,
         "properties": {
@@ -5095,8 +5690,11 @@
         "additionalProperties": false,
         "properties": {
           "availability": {
-            "const": "simulation_only",
-            "default": "simulation_only",
+            "default": "unavailable",
+            "enum": [
+              "unavailable",
+              "simulation_only"
+            ],
             "title": "Availability",
             "type": "string"
           },
@@ -5559,6 +6157,14 @@
       "services__api__defense__source_connector__Disclosure": {
         "additionalProperties": false,
         "properties": {
+          "availability": {
+            "enum": [
+              "unavailable",
+              "simulation_only"
+            ],
+            "title": "Availability",
+            "type": "string"
+          },
           "channel": {
             "anyOf": [
               {
@@ -5672,6 +6278,7 @@
           }
         },
         "required": [
+          "availability",
           "destination",
           "source_id",
           "source_revision",
@@ -13733,6 +14340,746 @@
         "x-owner-session": "current-paired-generation"
       }
     },
+    "/api/v1/cases/{case_id}/defense/analyses/unknowns": {
+      "post": {
+        "operationId": "defense_analysis_unknowns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expected_case_revision": {
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "title": "Expected Case Revision",
+                    "type": "integer"
+                  },
+                  "page": {
+                    "maximum": 10,
+                    "minimum": 1,
+                    "title": "Page",
+                    "type": "integer"
+                  },
+                  "preview": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "expected_case_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Expected Case Revision",
+                            "type": "integer"
+                          },
+                          "observed_at": {
+                            "anyOf": [
+                              {
+                                "maxLength": 35,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Observed At"
+                          },
+                          "profile": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "profile",
+                                "title": "Kind",
+                                "type": "string"
+                              },
+                              "options": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "end": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "End"
+                                  },
+                                  "field_map": {
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    },
+                                    "maxProperties": 64,
+                                    "title": "Field Map",
+                                    "type": "object"
+                                  },
+                                  "format": {
+                                    "default": "jsonl",
+                                    "enum": [
+                                      "jsonl",
+                                      "json",
+                                      "csv",
+                                      "sysmon"
+                                    ],
+                                    "title": "Format",
+                                    "type": "string"
+                                  },
+                                  "ingested_at": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Ingested At"
+                                  },
+                                  "start": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Start"
+                                  }
+                                },
+                                "title": "Options",
+                                "type": "object"
+                              },
+                              "origin": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "association_id": {
+                                    "format": "uuid",
+                                    "title": "Association Id",
+                                    "type": "string"
+                                  },
+                                  "association_revision": {
+                                    "maximum": 2147483647,
+                                    "minimum": 1,
+                                    "title": "Association Revision",
+                                    "type": "integer"
+                                  },
+                                  "sha256": {
+                                    "pattern": "^[0-9a-f]{64}$",
+                                    "title": "Sha256",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "association_id",
+                                  "association_revision",
+                                  "sha256"
+                                ],
+                                "title": "Origin",
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "origin"
+                            ],
+                            "title": "ProfileSpec",
+                            "type": "object"
+                          },
+                          "query": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "bucket": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "hour",
+                                      "day"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Bucket"
+                              },
+                              "descending": {
+                                "default": false,
+                                "title": "Descending",
+                                "type": "boolean"
+                              },
+                              "filters": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "case_sensitive": {
+                                      "title": "Case Sensitive",
+                                      "type": "boolean"
+                                    },
+                                    "field": {
+                                      "maxLength": 128,
+                                      "minLength": 1,
+                                      "title": "Field",
+                                      "type": "string"
+                                    },
+                                    "op": {
+                                      "enum": [
+                                        "equals",
+                                        "contains"
+                                      ],
+                                      "title": "Op",
+                                      "type": "string"
+                                    },
+                                    "value": {
+                                      "maxLength": 1024,
+                                      "minLength": 1,
+                                      "title": "Value",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "field",
+                                    "op",
+                                    "value",
+                                    "case_sensitive"
+                                  ],
+                                  "title": "Condition",
+                                  "type": "object"
+                                },
+                                "maxItems": 12,
+                                "title": "Filters",
+                                "type": "array"
+                              },
+                              "group_by": {
+                                "anyOf": [
+                                  {
+                                    "maxLength": 128,
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Group By"
+                              },
+                              "limit": {
+                                "default": 50,
+                                "maximum": 100,
+                                "minimum": 1,
+                                "title": "Limit",
+                                "type": "integer"
+                              },
+                              "sort_by": {
+                                "default": "source",
+                                "maxLength": 128,
+                                "minLength": 1,
+                                "title": "Sort By",
+                                "type": "string"
+                              }
+                            },
+                            "title": "Query",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "expected_case_revision",
+                          "profile"
+                        ],
+                        "title": "Inspect",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "replay": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "digest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Digest",
+                            "type": "string"
+                          },
+                          "id": {
+                            "format": "uuid",
+                            "title": "Id",
+                            "type": "string"
+                          },
+                          "revision": {
+                            "maximum": 256,
+                            "minimum": 1,
+                            "title": "Revision",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "digest"
+                        ],
+                        "title": "Pin",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "result_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "title": "Result Sha256",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "expected_case_revision",
+                  "result_sha256",
+                  "page"
+                ],
+                "title": "UnknownRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownPage"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bearer authentication required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Case grant required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Idempotency or revision conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Upload limit exceeded",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported media type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized request validation error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Stream concurrency limit reached",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized internal error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested capability is unsupported",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Dependency or publication unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Defense Analysis Unknowns",
+        "tags": [
+          "Personal defense"
+        ],
+        "x-owner-session": "current-paired-generation"
+      }
+    },
     "/api/v1/cases/{case_id}/defense/case-report": {
       "post": {
         "operationId": "defense_case_report",
@@ -16887,6 +18234,18 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "exclusion_review_sha256": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Exclusion Review Sha256"
+                  },
                   "expected_case_revision": {
                     "maximum": 2147483647,
                     "minimum": 1,
@@ -17843,6 +19202,528 @@
           }
         ],
         "summary": "Defense Library Save",
+        "tags": [
+          "Personal defense"
+        ],
+        "x-owner-session": "current-paired-generation"
+      }
+    },
+    "/api/v1/cases/{case_id}/defense/library/exclusions": {
+      "post": {
+        "operationId": "defense_library_exclusions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expected_case_revision": {
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "title": "Expected Case Revision",
+                    "type": "integer"
+                  },
+                  "profile": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "digest": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "title": "Digest",
+                        "type": "string"
+                      },
+                      "id": {
+                        "format": "uuid",
+                        "title": "Id",
+                        "type": "string"
+                      },
+                      "revision": {
+                        "maximum": 256,
+                        "minimum": 1,
+                        "title": "Revision",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision",
+                      "digest"
+                    ],
+                    "title": "Pin",
+                    "type": "object"
+                  },
+                  "tuning": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "association_id": {
+                            "format": "uuid",
+                            "title": "Association Id",
+                            "type": "string"
+                          },
+                          "association_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Association Revision",
+                            "type": "integer"
+                          },
+                          "sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Sha256",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "association_id",
+                          "association_revision",
+                          "sha256"
+                        ],
+                        "title": "Origin",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "expected_case_revision",
+                  "profile"
+                ],
+                "title": "ExclusionRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExclusionReview"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bearer authentication required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Case grant required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Idempotency or revision conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Upload limit exceeded",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported media type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized request validation error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Stream concurrency limit reached",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized internal error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested capability is unsupported",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Dependency or publication unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Defense Library Exclusions",
         "tags": [
           "Personal defense"
         ],
@@ -19297,6 +21178,18 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "exclusion_review_sha256": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Exclusion Review Sha256"
+                  },
                   "expected_revision": {
                     "maximum": 2147483647,
                     "minimum": 1,
@@ -24694,6 +26587,94 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "advisory": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "decision_id": {
+                            "format": "uuid",
+                            "title": "Decision Id",
+                            "type": "string"
+                          },
+                          "decision_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Decision Revision",
+                            "type": "integer"
+                          },
+                          "decision_sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Decision Sha256",
+                            "type": "string"
+                          },
+                          "id": {
+                            "pattern": "^CVE-[0-9]{4}-[0-9]{4,19}$",
+                            "title": "Id",
+                            "type": "string"
+                          },
+                          "item_digest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Item Digest",
+                            "type": "string"
+                          },
+                          "item_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Item Revision",
+                            "type": "integer"
+                          },
+                          "passage_kind": {
+                            "enum": [
+                              "record",
+                              "identifier"
+                            ],
+                            "title": "Passage Kind",
+                            "type": "string"
+                          },
+                          "passage_sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Passage Sha256",
+                            "type": "string"
+                          },
+                          "snapshot_digest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Snapshot Digest",
+                            "type": "string"
+                          },
+                          "snapshot_id": {
+                            "format": "uuid",
+                            "title": "Snapshot Id",
+                            "type": "string"
+                          },
+                          "snapshot_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Snapshot Revision",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "item_revision",
+                          "item_digest",
+                          "decision_id",
+                          "decision_revision",
+                          "decision_sha256",
+                          "snapshot_id",
+                          "snapshot_revision",
+                          "snapshot_digest",
+                          "passage_kind",
+                          "passage_sha256"
+                        ],
+                        "title": "AdvisoryBasis",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "basis": {
                     "enum": [
                       "manual",
@@ -24724,7 +26705,7 @@
                             "type": "integer"
                           },
                           "end": {
-                            "maximum": 2097152,
+                            "maximum": 26214400,
                             "minimum": 1,
                             "title": "End",
                             "type": "integer"
@@ -24735,7 +26716,7 @@
                             "type": "string"
                           },
                           "start": {
-                            "exclusiveMaximum": 2097152,
+                            "exclusiveMaximum": 26214400,
                             "minimum": 0,
                             "title": "Start",
                             "type": "integer"
@@ -24748,7 +26729,7 @@
                           "start",
                           "end"
                         ],
-                        "title": "Citation",
+                        "title": "BasisCitation",
                         "type": "object"
                       },
                       {
@@ -26431,6 +28412,94 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "advisory": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "decision_id": {
+                            "format": "uuid",
+                            "title": "Decision Id",
+                            "type": "string"
+                          },
+                          "decision_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Decision Revision",
+                            "type": "integer"
+                          },
+                          "decision_sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Decision Sha256",
+                            "type": "string"
+                          },
+                          "id": {
+                            "pattern": "^CVE-[0-9]{4}-[0-9]{4,19}$",
+                            "title": "Id",
+                            "type": "string"
+                          },
+                          "item_digest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Item Digest",
+                            "type": "string"
+                          },
+                          "item_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Item Revision",
+                            "type": "integer"
+                          },
+                          "passage_kind": {
+                            "enum": [
+                              "record",
+                              "identifier"
+                            ],
+                            "title": "Passage Kind",
+                            "type": "string"
+                          },
+                          "passage_sha256": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Passage Sha256",
+                            "type": "string"
+                          },
+                          "snapshot_digest": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "title": "Snapshot Digest",
+                            "type": "string"
+                          },
+                          "snapshot_id": {
+                            "format": "uuid",
+                            "title": "Snapshot Id",
+                            "type": "string"
+                          },
+                          "snapshot_revision": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "title": "Snapshot Revision",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "item_revision",
+                          "item_digest",
+                          "decision_id",
+                          "decision_revision",
+                          "decision_sha256",
+                          "snapshot_id",
+                          "snapshot_revision",
+                          "snapshot_digest",
+                          "passage_kind",
+                          "passage_sha256"
+                        ],
+                        "title": "AdvisoryBasis",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "basis": {
                     "enum": [
                       "manual",
@@ -26461,7 +28530,7 @@
                             "type": "integer"
                           },
                           "end": {
-                            "maximum": 2097152,
+                            "maximum": 26214400,
                             "minimum": 1,
                             "title": "End",
                             "type": "integer"
@@ -26472,7 +28541,7 @@
                             "type": "string"
                           },
                           "start": {
-                            "exclusiveMaximum": 2097152,
+                            "exclusiveMaximum": 26214400,
                             "minimum": 0,
                             "title": "Start",
                             "type": "integer"
@@ -26485,7 +28554,7 @@
                           "start",
                           "end"
                         ],
-                        "title": "Citation",
+                        "title": "BasisCitation",
                         "type": "object"
                       },
                       {
@@ -27908,6 +29977,429 @@
           }
         ],
         "summary": "Preview",
+        "tags": [
+          "Personal defense"
+        ],
+        "x-owner-session": "current-paired-generation"
+      }
+    },
+    "/api/v1/cases/{case_id}/defense/sources/activity": {
+      "get": {
+        "operationId": "defense_source_activity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Bearer authentication required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Case grant required",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Method not allowed",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Idempotency or revision conflict",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Upload limit exceeded",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unsupported media type",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized request validation error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Stream concurrency limit reached",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Sanitized internal error",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Requested capability is unsupported",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Dependency or publication unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "schema": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Activity",
         "tags": [
           "Personal defense"
         ],

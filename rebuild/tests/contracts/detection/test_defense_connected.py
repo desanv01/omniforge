@@ -88,11 +88,8 @@ class ConnectedTests(TestCase):
     def setUp(self):
         self.session = Session()
         self.conn = self.session.conn
-        self.enterContext(patch("adapters.secrets.flash._present", return_value=True))
-        self.keys = splunk.FixtureKeys()
-        self.keys.change("enroll", hidden_input=lambda: splunk.SecretValue(splunk.TOKEN))
-        self.port = splunk.Adapter()
-        self.runtime = api.Runtime(binding=lambda: splunk.PROFILE, keys=self.keys, transport=self.port,
+        self.port = splunk.scripted()
+        self.runtime = api.Runtime(mode="scripted", binding=splunk.PROFILE, script=self.port,
                                    publish=self.session.publish)
         self.i = 0
         for module in (api.source, api.kev):
@@ -106,7 +103,7 @@ class ConnectedTests(TestCase):
 
     def tearDown(self):
         self.assertFalse(self.session.in_transaction)
-        self.assertFalse(self.keys._ports.locked)
+        self.assertFalse(self.port.locked)
         self.assertEqual(self.port.opens, self.port.closes)
 
     def prepare(self, action="splunk_read", *, runtime=None, read=None):
@@ -152,6 +149,86 @@ class ConnectedTests(TestCase):
         self.assertEqual(self.approve(), canceled)
         self.assertFalse(self.conn.entries)
 
+    def test_availability_is_part_of_the_approved_request_and_disclosure(self):
+        for action, ready in (
+                ("splunk_check", self.runtime),
+                ("kev_refresh", replace(self.runtime, mirror=feed.mirror(encoded(feed.catalog(feed.advisory())))))):
+            unavailable = replace(ready, mode="unavailable")
+            first = self.prepare(action, runtime=unavailable)
+            self.assertEqual(first.disclosure.availability, "unavailable")
+            self.assertFalse(first.available)
+            with self.assertRaises(Problem) as refused:
+                self.approve(ready)
+            self.assertEqual(refused.exception.code, "defense_stale")
+            self.assertEqual(api.current(self.session, self.op), first.status)
+            self.command("stop")
+            second = self.prepare(action, runtime=ready)
+            self.assertTrue(second.available)
+            self.assertEqual(second.disclosure.availability, "simulation_only")
+            self.assertNotEqual(first.status.draft.request_sha256, second.status.draft.request_sha256)
+            self.assertNotEqual(first.status.draft.disclosure_sha256, second.status.draft.disclosure_sha256)
+            with self.assertRaises(Problem):
+                self.approve(unavailable)
+            self.command("stop")
+            self.assertFalse(ready.script.calls or ready.mirror and ready.mirror.requests)
+        for args in (dict(binding=lambda: splunk.PROFILE), dict(script=splunk.Adapter()),
+                     dict(script=splunk.transport.DirectHTTPS()), dict(mirror=object())):
+            with self.assertRaises(EngineError):
+                api.Runtime(mode="scripted", **args)
+        with self.assertRaises(TypeError):
+            api.Runtime(mode="scripted", keys=splunk.FixtureKeys(), transport=splunk.Adapter())
+
+    def test_historical_unavailable_preview_does_not_authorize_a_script(self):
+        mirror = feed.mirror(encoded(feed.catalog(feed.advisory())))
+        ready = replace(self.runtime, mirror=mirror)
+        start = api.Start(action="kev_refresh", expected_case_revision=self.conn.revision)
+        with self.session.transaction(write=True) as log:
+            plan = feed.refresh.preview(feed.refresh.cursor(log), scripted=True)
+            # Even the unavailable v1 preview used to disclose simulation_only.
+            old = api.digest(["kev-get-v1", plan.disclosure.model_dump(mode="json"), plan.draft.dataset_sha256])
+            draft = plan.draft.model_copy(update={"request_sha256": old})
+            status = api.queue.preview(log, "historical", draft)
+        confirm = api.Confirm(request=start, approval=feed.confirmation(status),
+                              expected_generation=status.generation)
+        with self.assertRaises(Problem) as refused:
+            api.approve(self.session, "old-confirmation", status.id, confirm, ready)
+        self.assertEqual(refused.exception.code, "defense_stale")
+        self.assertEqual(api.current(self.session, status.id), status)
+        self.assertFalse(mirror.requests)
+
+    def test_activity_separates_claimed_unknown_and_last_committed_after_abandon(self):
+        def activity():
+            return api.activity(self.session, self.runtime)
+
+        body = encoded(feed.catalog(feed.advisory()))
+        active = replace(self.runtime, mirror=feed.mirror(body))
+        self.prepare("kev_refresh", runtime=active)
+        pending = activity()
+        self.assertEqual((pending.availability, pending.active_id, pending.active_state),
+                         ("simulation_only", self.op, "awaiting_confirmation"))
+        self.assertIsNone(pending.last_attempt_id)
+        done = self.approve()
+        self.assertEqual(done.state, "committed")
+        self.assertIsNone(activity().active_id)
+        self.conn.now += timedelta(seconds=2)
+        bad = replace(active, mirror=feed.mirror(b"private error", status=429))
+        self.prepare("kev_refresh", runtime=bad)
+        failed = self.approve()
+        summary = activity()
+        self.assertEqual((summary.active_id, summary.last_attempt_id, summary.last_attempt_state),
+                         (failed.id, failed.id, "unknown"))
+        self.assertGreater(summary.last_attempted_at, summary.last_successful_at)
+        self.assertEqual((summary.last_success_id, summary.last_entry_id), (done.id, done.entry_id))
+        self.assertEqual(summary.availability, "unavailable")
+        self.assertNotIn("private", summary.model_dump_json())
+        self.command("abandon")
+        self.session.can_write = False
+        self.assertEqual(activity(), summary.model_copy(update={"active_id": None, "active_state": None}))
+        self.assertEqual(self.conn.revision, 6)
+        self.session.active = False
+        with self.assertRaises(Problem):
+            activity()
+
     def test_identity_only_replay_no_profile_or_secret_on_result_lookup(self):
         plan = self.prepare("splunk_check", runtime=replace(self.runtime, publish=None))
         self.assertTrue(plan.available)
@@ -160,7 +237,7 @@ class ConnectedTests(TestCase):
         self.assertFalse(self.session.publications)
         self.assertEqual(self.approve(api.Runtime()), done)
         self.assertEqual(len(self.port.calls), 2)
-        self.keys._ports.unavailable = True
+        self.port.generation += 1
         receipt = api.result(self.session, self.op)
         self.assertIsNone(receipt.snapshot)
         self.assertIsNone(receipt.splunk.evidence)
@@ -179,7 +256,7 @@ class ConnectedTests(TestCase):
     def test_read_original_replay_after_revision_bump_and_archive_checks(self):
         raw = encoded(dict(preview=False, lastrow=True, result=dict(
             event_id="invented", _time="2025-01-01T09:30:00.000000+0000", _raw="private demo"))) + b"\n"
-        self.port.bodies[-1] = raw
+        self.port.bodies = (*self.port.bodies[:2], raw)
         self.prepare()
         done = self.approve()
         self.assertEqual((done.state, self.conn.revision), ("committed", 6))
@@ -219,7 +296,7 @@ class ConnectedTests(TestCase):
         entries = []
         for doc, revision in ((first, 6), (first, 6), (second, 7)):
             mirror = feed.mirror(encoded(doc))
-            runtime = api.Runtime(mirror=mirror, publish=self.session.publish)
+            runtime = api.Runtime(mode="scripted", mirror=mirror, publish=self.session.publish)
             plan = self.prepare("kev_refresh", runtime=runtime)
             self.assertTrue(plan.available)
             self.assertEqual(plan.disclosure.availability, "simulation_only")
@@ -239,7 +316,7 @@ class ConnectedTests(TestCase):
 
     def test_replay_outside_case_lock_rechecks_grant_before_release(self):
         mirror = feed.mirror(encoded(feed.catalog(feed.advisory())))
-        self.prepare("kev_refresh", runtime=api.Runtime(mirror=mirror, publish=self.session.publish))
+        self.prepare("kev_refresh", runtime=api.Runtime(mode="scripted", mirror=mirror, publish=self.session.publish))
         self.assertEqual(self.approve().state, "committed")
         replay = api.intel.replay
 
@@ -267,7 +344,7 @@ class ConnectedTests(TestCase):
             observed.append(exc.exception.code)
             return reply
 
-        self.port.exchange = stop
+        self.enterContext(patch.object(type(self.port), "exchange", side_effect=stop))
         status = self.approve()
         self.assertEqual(observed, ["stopping", "defense_busy"])
         self.assertEqual((status.state, status.abandoned), ("unknown", False))
@@ -287,7 +364,7 @@ class ConnectedTests(TestCase):
         def interrupt(*args):
             raise Interrupted()
 
-        self.port.exchange = interrupt
+        self.enterContext(patch.object(type(self.port), "exchange", side_effect=interrupt))
         with self.assertRaises(Interrupted):
             self.approve()
         self.assertEqual(self.approve().state, "running")
@@ -305,7 +382,7 @@ class ConnectedTests(TestCase):
             self.session.active = False
             return original(*args)
 
-        self.port.exchange = revoke
+        self.enterContext(patch.object(type(self.port), "exchange", side_effect=revoke))
         with self.assertRaises(Problem) as exc:
             self.approve()
         self.assertEqual(exc.exception.code, "defense_missing")
@@ -327,7 +404,7 @@ class ConnectedTests(TestCase):
             self.session.can_write = False
             return original(*args)
 
-        self.port.exchange = downgrade
+        self.enterContext(patch.object(type(self.port), "exchange", side_effect=downgrade))
         with self.assertRaises(Problem):
             self.approve()
         self.assertEqual(api.current(self.session, self.op).state, "running")
@@ -340,7 +417,7 @@ class ConnectedTests(TestCase):
         self.prepare()
         profile = splunk.PROFILE.model_copy(update={"credential_generation": 2})
         with self.assertRaises(Problem):
-            self.approve(replace(self.runtime, binding=lambda: profile))
+            self.approve(replace(self.runtime, binding=profile))
         self.conn.revision += 1
         with self.assertRaises(Problem):
             self.approve()
@@ -362,11 +439,11 @@ class ConnectedTests(TestCase):
     def test_rotation_at_publication_rolls_back_provisional_association(self):
         def rotate(*args):
             self.session.publish(*args)
-            self.keys.change("rotate", hidden_input=lambda: splunk.SecretValue(b"synthetic-replacement"))
+            self.port.generation += 1
 
         self.prepare(runtime=replace(self.runtime, publish=rotate))
         status = self.approve()
-        self.assertEqual(self.keys.status().generation, 2)
+        self.assertEqual(self.port.generation, 2)
         self.assertEqual(status.state, "unknown")
         self.assertEqual(self.approve(), status)
         self.assertEqual(len(self.port.calls), 3)

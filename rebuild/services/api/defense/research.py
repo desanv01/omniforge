@@ -1,11 +1,12 @@
 """Case-bound sealed previews. Never turn an analysis or a proposal into a saved rule."""
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import text
 
 from . import analysis, library, library_evidence
-from .contracts import Origin, Revision, Strict
+from .contracts import Count, Hash, Locator, Origin, Revision, Strict
 from .engine_inputs import EngineError, digest, encoded
 from .library_models import ProfileSpec, Query
 from .library_refs import Pin
@@ -17,6 +18,37 @@ class Inspect(Strict):
     profile: ProfileSpec
     query: Query = Field(default_factory=Query)
     observed_at: str | None = Field(default=None, max_length=35)
+
+
+class UnknownRequest(Strict):
+    expected_case_revision: Revision
+    preview: Inspect | None = None
+    replay: Pin | None = None
+    result_sha256: Hash
+    page: int = Field(ge=1, le=10)
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if ((self.preview is None) == (self.replay is None)
+                or self.preview and self.preview.expected_case_revision != self.expected_case_revision):
+            raise ValueError("Choose the original preview or one saved filter replay")
+        return self
+
+
+class UnknownRow(Locator):
+    event_id: str = Field(pattern="^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+    missing: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=1, max_length=12)
+
+
+class UnknownPage(Strict):
+    case_id: UUID
+    case_revision: Revision
+    origin: Origin
+    replay: Pin | None
+    result_sha256: Hash
+    page: int = Field(ge=1, le=10)
+    total: Count
+    rows: list[UnknownRow] = Field(max_length=100)
 
 
 class Suggest(Strict):
@@ -105,3 +137,58 @@ def inspect(session, key, request):
                 log.reveal(request.profile.origin.sha256, action)
             log.finish(args, None, scope, phase="previewed")
     return result
+
+
+def _unknown_capture(log, request):
+    if request.expected_case_revision != log.case_revision:
+        stale()
+    if request.preview:
+        data, _ = _capture(log, request.preview)
+        query, observed, receipt = request.preview.query, request.preview.observed_at, None
+    else:
+        data, query, receipt = library.replay_capture(log, request.replay)
+        observed = None
+    if not library._reviewed(log, data.profile.origin.sha256):
+        stale()
+    return data, query, observed, receipt
+
+
+def unknowns(session, key, request: UnknownRequest) -> UnknownPage:
+    """Resolve one independent page only after reproducing the exact authorized preview."""
+    payload = request.model_dump(mode="json")
+    if request.preview:
+        action = "source_preview"
+        wire = request.preview.model_dump(mode="json")
+        scope = None  # The original result digest includes the complete authorized preview.
+    else:
+        action = "library_replay"
+        wire = [str(request.replay.id), {"expected_revision": request.replay.revision}]
+        scope = {"item": str(request.replay.id), "result_sha256": request.result_sha256}
+    with session.transaction(write=True) as log:
+        log.operation("analysis_unknowns", key, payload)
+        library.require_preview(log, action, wire, scope)
+        captured = _unknown_capture(log, request)
+    data, query, observed, receipt = captured
+    result, rows = analysis.unknowns(data.original, options=data.options, query=query.model_dump(exclude_none=True),
+                                    observed_at=observed, result_sha256=request.result_sha256,
+                                    expected_receipt=receipt)
+    if scope is None:
+        scope = {"digest": digest(result)}
+    start = (request.page - 1) * 100
+    with session.transaction(write=True) as log:
+        args, old = log.operation("analysis_unknowns", key, payload)
+        if _unknown_capture(log, request) != captured:
+            stale()
+        library.require_preview(log, action, wire, scope)
+        if start and start >= len(rows):
+            raise EngineError("invalid_page")
+        page = UnknownPage(case_id=log.case_id, case_revision=log.case_revision, origin=data.profile.origin,
+                           replay=request.replay, result_sha256=request.result_sha256, page=request.page,
+                           total=len(rows), rows=rows[start:start + 100])
+        page_scope = {"digest": digest(page.model_dump(mode="json"))}
+        if old:
+            if old["state"] != "previewed" or bytes(old["scope"]) != encoded(page_scope):
+                stale()
+        else:
+            log.finish(args, None, page_scope, phase="previewed")
+        return page

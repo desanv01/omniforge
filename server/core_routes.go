@@ -86,14 +86,14 @@ func (s *Server) coreRoutes() http.Handler {
 		for _, endpoint := range []string{"scenarios", "scenarios/{record}", "library", "library/{record}",
 			"library/{record}/versions/{revision}", "operations", "operations/{record}",
 			"operations/{record}/result", "operation-pages/{page}", "windows", "windows/{record}",
-			"sources/{record}", "sources/{record}/result"} {
+			"sources/activity", "sources/{record}", "sources/{record}/result"} {
 			register("GET " + root + endpoint)
 		}
 		for _, endpoint := range []string{
 			"advisories/import", "advisories/list", "advisories/item", "advisories/review",
 			"scenarios", "scenarios/{record}/revisions", "scenarios/{record}/reviews",
-			"library", "library/{record}/revisions", "library/{record}/restore", "library/{record}/replay",
-			"analyses/preview", "analyses/numeric", "analyses/suggest",
+			"library", "library/exclusions", "library/{record}/revisions", "library/{record}/restore", "library/{record}/replay",
+			"analyses/preview", "analyses/unknowns", "analyses/numeric", "analyses/suggest",
 			"operations", "operations/{record}/steps",
 			"analyses/check-aggregate", "analyses/check-sigma", "case-report", "windows", "windows/compare",
 			"sources/preview", "sources/{record}/approve", "sources/{record}/control",

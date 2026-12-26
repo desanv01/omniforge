@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from services.api.ai_routes import _contract
 from services.api.errors import Problem
-from . import comparisons, contracts as wire, engine, lifecycle as queue
+from . import audit_trail, comparisons, contracts as wire, engine, lifecycle as queue
 from .engine_inputs import encoded
 from .lifecycle_models import Event, MAX_EVENTS, Status
 from .store import corrupt, stale, unavailable
@@ -153,6 +153,7 @@ def _replay(session, run):
         if tuning is not None:
             log.reveal(selection.tuning_sha256, "tuning")
         body = {"selection": selected, "result": computed, "digest": seal, "prior_exposure": prior}
+        audit_trail.pin(log, selection, original, body)
         entry = log.append("comparison", selection.title, body, parent_id=staged.draft.comparison_id)
         queue.commit(log, staged.id, staged.generation, staged.draft, entry)
 

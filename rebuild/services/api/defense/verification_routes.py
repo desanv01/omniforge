@@ -7,7 +7,7 @@ import anyio
 from fastapi import Depends, Request
 from starlette.concurrency import run_in_threadpool
 
-from . import case_reports, connected, local_checks, publication, source_windows as windows, store
+from . import case_reports, connected, kev_refresh, local_checks, publication, source_windows as windows, store
 from .contracts import Hash, Revision, Strict
 from .lifecycle_models import Status
 from .research_routes import _wire
@@ -93,6 +93,10 @@ def mount(router, session, body, key_header):
                  openapi_extra=_wire(connected.Start))
     async def preview(request: Request, key: str = key_header, s=Depends(session), runtime=Depends(source_runtime)):
         return await run_in_threadpool(connected.preview, s, key, await body(request, connected.Start), runtime)
+
+    @router.get("/sources/activity", response_model=kev_refresh.Activity, operation_id="defense_source_activity")
+    def activity(s=Depends(session), runtime=Depends(source_runtime)):
+        return connected.activity(s, runtime)
 
     @router.post("/sources/{record_id}/approve", response_model=Status, operation_id="defense_source_approve",
                  openapi_extra=_wire(connected.Confirm))

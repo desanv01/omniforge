@@ -8,6 +8,8 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from hashlib import sha256
+import json
+import re
 from typing import Callable
 
 from sqlalchemy import text
@@ -30,7 +32,7 @@ def _origin(body):
 
 def _decision(row, saved):
     return wire.Decision(**saved.model_dump(), decision_id=row["id"], created_at=row["created_at"],
-                         revision=row["revision"])
+                         revision=row["revision"], decision_sha256=row["digest"])
 
 
 def _id(entry):
@@ -288,12 +290,65 @@ def import_snapshot(session: Session, key: str, request: wire.ImportSnapshot) ->
         return wire.SnapshotResult(case_id=session.case_id, snapshot=_info(entry, capture.now), duplicate=duplicate)
 
 
+def item_passages(original: bytes, ids) -> dict[str, wire.ItemPassage]:
+    """Locate members only AFTER intel.replay has validated shape and uniqueness.
+
+    Decode JSON keys and values, never search raw text for a matching substring.
+    Track UTF-8 positions incrementally, including a possible initial BOM. For
+    large records cite just the actual cveID string, including its quotes.
+    """
+    doc = original.decode("utf-8-sig")
+    decode = json.JSONDecoder().raw_decode
+    whitespace = re.compile(r"[ \r\n\t]*")
+
+    def skip(i):
+        return whitespace.match(doc, i).end()
+
+    def member(i, name):
+        pos = skip(i + 1)
+        while doc[pos] != "}":
+            key, end = decode(doc, pos)
+            pos = skip(skip(end) + 1)
+            if key == name:
+                return pos
+            _, end = decode(doc, pos)
+            pos = skip(end)
+            if doc[pos] == ",":
+                pos = skip(pos + 1)
+        corrupt()
+
+    pos = skip(member(skip(0), "vulnerabilities") + 1)
+    previous, offset = 0, 3 if original.startswith(b"\xef\xbb\xbf") else 0
+    result = {}
+    while doc[pos] != "]":
+        item, end = decode(doc, pos)
+        key = item["cveID"]
+        if key in ids:
+            left, right, kind = pos, end, "record"
+            if end - pos > 65536 or len(doc[pos:end].encode()) > 65536:
+                left = member(pos, "cveID")
+                _, right = decode(doc, left)
+                kind = "identifier"
+            start = offset + len(doc[previous:left].encode())
+            offset = start + len(doc[left:right].encode())
+            previous = right
+            result[key] = wire.ItemPassage(start=start, end=offset, kind=kind,
+                                           digest=sha256(original[start:offset]).hexdigest())
+            if len(result) == len(ids):
+                break
+        pos = skip(end)
+        if doc[pos] == ",":
+            pos = skip(pos + 1)
+    return result
+
+
 def _load(capture, snapshot, inventory, finding=None):
     kev = _origin(snapshot[1]) if snapshot else None
     assets = _origin(inventory[1]) if inventory else None
     originals = capture.originals(kev, assets, finding)
     return (intel.replay(originals[kev], receipt=snapshot[1]) if kev else None,
-            intel.replay(originals[assets], receipt=inventory[1]) if assets else None)
+            intel.replay(originals[assets], receipt=inventory[1]) if assets else None,
+            originals.get(kev))
 
 
 def review(session: Session, key: str, request: wire.Review) -> wire.ReviewResult:
@@ -357,7 +412,7 @@ def listing(session: Session, request: wire.Listing) -> wire.Inbox:
     history = capture.history
     snapshot = history.latest("kev")
     inventory = history.latest("inventory")
-    view, _ = _load(capture, snapshot, inventory)
+    view, _, _ = _load(capture, snapshot, inventory)
     query = request.search.strip().casefold()
     results = []
     for item in view["items"] if view else ():
@@ -389,7 +444,7 @@ def read(session: Session, request: wire.OpenItem) -> wire.AdvisoryDetail:
     current = _id(snapshot) == _id(latest)
     # Never present current inventory hints as historical evidence.
     inventory = history.latest("inventory") if current else None
-    view, assets = _load(capture, snapshot, inventory)
+    view, assets, raw = _load(capture, snapshot, inventory)
     item = next(item for item in view["items"] if item["id"] == request.id)
     series = history.reviews[request.id]
     linked_inventory = inventory
@@ -400,6 +455,7 @@ def read(session: Session, request: wire.OpenItem) -> wire.AdvisoryDetail:
     result = wire.AdvisoryDetail(
         case_id=session.case_id, current=current, snapshot=_info(snapshot, capture.now),
         inventory=_info(inventory, capture.now), item=_summary(item, series, linked_inventory),
+        passage=None if item["withdrawn"] else item_passages(raw, {request.id})[request.id],
         excerpt=item.get("excerpt", ""), required_action=item.get("required_action", ""),
         due_date=item.get("due_date"), ransomware=item.get("ransomware"), notes=item.get("notes", ""),
         references=item.get("references", []), cwes=item.get("cwes", []),

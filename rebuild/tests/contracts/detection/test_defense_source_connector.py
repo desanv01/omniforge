@@ -124,6 +124,10 @@ class Adapter:
         return connector.Reply(200, self.bodies[len(self.calls) - 1], True)
 
 
+def scripted():
+    return connector.ScriptedPeer(PROFILE, tuple(Adapter().bodies))
+
+
 class Socket:
     server_hostname = PROFILE.host
     context = SimpleNamespace(check_hostname=True, verify_mode=ssl.CERT_REQUIRED)
@@ -180,17 +184,33 @@ class ConnectorTests(TestCase):
         self.keys = FixtureKeys()
         self.keys.change("enroll", hidden_input=lambda: SecretValue(TOKEN))
         self.port = Adapter()
-        self.plan = connector.preview(PROFILE, READ, 7, NOW)
+        self.plan = connector.preview(PROFILE, READ, 7, NOW, availability="simulation_only")
 
     def run_once(self, request=READ, **changes):
-        params = dict(claim=self.port.claim, current=self.port.current, keys=self.keys,
-                      transport=self.port, now=lambda: NOW)
+        params = dict(claim=self.port.claim, current=self.port.current, now=lambda: NOW)
         params.update(changes)
-        return connector.perform(PROFILE, request, params.pop("approved", self.plan), **params)
+        adapter = params.pop("transport", self.port)
+        script = scripted() if adapter is not None else None
+        # Isolated protocol doubles exercise framing and lease behavior. The
+        # service cannot pass in an arbitrary transport or a credential port.
+        with patch.object(connector.ScriptedPeer, "open", side_effect=adapter.open if adapter else None), \
+                patch.object(connector.ScriptedPeer, "lease", side_effect=self.keys.lease):
+            return connector.perform(PROFILE, request, params.pop("approved", self.plan), script=script, **params)
+
+    def test_no_disabled_or_arbitrary_simulation_dispatch(self):
+        unavailable = connector.preview(PROFILE, READ, 7, NOW)
+        self.assertNotEqual(unavailable.draft.request_sha256, self.plan.draft.request_sha256)
+        for plan, script in ((unavailable, scripted()), (self.plan, self.port),
+                             (self.plan, self.keys), (self.plan, transport.DirectHTTPS())):
+            with self.assertRaisesRegex(EngineError, "source_disabled"):
+                connector.perform(PROFILE, READ, plan, script=script, claim=self.port.claim,
+                                  current=self.port.current, now=lambda: NOW)
+        self.assertFalse(self.port.claimed)
+        self.assertFalse(self.port.calls)
 
     def test_closed_preview_and_two_probe_check_without_search(self):
         check = connector.Check()
-        plan = connector.preview(PROFILE, check, 7, NOW)
+        plan = connector.preview(PROFILE, check, 7, NOW, availability="simulation_only")
         self.assertEqual(plan.draft.action, "splunk_check")
         self.assertIsNone(self.run_once(check, approved=plan).original)
         self.assertEqual([p for _, p, _ in self.port.calls], [connector.INFO, connector.SELF])

@@ -157,6 +157,16 @@ def _comparison(snapshot, key, private):
     if value.tuning_sha256:
         tuning = {"status": "separate", **{k: _scores(Metrics.model_validate(result.tuning[k]))
                                            for k in ("baseline", "candidate")}}
+    audit = {}
+    if value.audit_trail is not None:
+        trail = value.audit_trail
+        # Only association pins and half-open coordinates. The sealed linkage
+        # contains neither event data nor the private source configuration.
+        audit["audit_trace"] = {"window_id": str(trail.window_id), "source": _dump(trail.source),
+                                "binding_sha256": trail.binding_sha256,
+                                "evidence_sha256": trail.evidence_sha256,
+                                "ranges": [{"projected": _range(link.projected), "source": _range(link.source)}
+                                           for link in trail.links]}
     decisions = [{**_entry(row), "decision": choice.decision, "reason": _prose(choice.reason, private)}
                  for (row, _), choice in zip(history[1:], value.decisions, strict=True)]
     quality = ("total", "accepted", "duplicates", "missing_time", "out_of_window", "without_timestamp",
@@ -175,7 +185,7 @@ def _comparison(snapshot, key, private):
             "paired_candidate": _scores(result.intersection.candidate),
             "trade_off": {k: getattr(result.candidate, k) - getattr(result.baseline, k)
                           for k in ("fp", "fn")} if result.comparable else None,
-            "tuning": tuning, "citations": citations, "excluded": exclusions, "decisions": decisions}
+            "tuning": tuning, "citations": citations, "excluded": exclusions, "decisions": decisions, **audit}
 
 
 def _version(snapshot, row, private):
@@ -220,6 +230,7 @@ def _scenario(snapshot, key, private):
         definitions.append({**_entry(entries[version.revision - 1][0]),
                             "question": _prose(spec.question, private), "basis": spec.basis,
                             "basis_citation": _dump(spec.basis_citation), "basis_sha256": version.basis_sha256,
+                            "advisory": _dump(spec.advisory),
                             "comparison_id": store.identifier(spec.comparison_id),
                             "comparison_revision": spec.comparison_revision,
                             "comparison_digest": version.comparison_digest, "historical": version.historical,
@@ -367,6 +378,13 @@ def _markdown(report):
         line(_window_text(item["window"]))
         for role, pin in zip(("Evaluation", "Tuning"), item["origins"]):
             line(role + " " + _source(pin))
+        if "audit_trace" in item:
+            trace = item["audit_trace"]
+            line("Supplied audit export " + _source(trace["source"]))
+            line(f"Window {trace['window_id']} binding SHA-256 {trace['binding_sha256']}")
+            line("Source evidence SHA-256 " + trace["evidence_sha256"])
+            for link in trace["ranges"]:
+                line(f"Projected {cite(link['projected'])} from supplied {cite(link['source'])}")
         line(f"Tuning {item['tuning']['status']}. Prior exposure {item['prior_exposure']}.")
         for field in ("mapping", "dataset", "split", "label_revision", "baseline_rule", "candidate_rule"):
             line(f"{field.replace('_', ' ').capitalize()} SHA-256 {item[field + '_sha256']}")
@@ -430,6 +448,14 @@ def _markdown(report):
             if d["basis_citation"]:
                 c = d["basis_citation"]
                 line(f"{_source(c)} bytes [{c['start']}, {c['end']}) SHA-256 {d['basis_sha256']}")
+            basis = d.get("advisory")
+            if basis:
+                line(f"Reviewed advisory {basis['id']} item revision {basis['item_revision']} {basis['item_digest']}")
+                line(f"Catalog {basis['snapshot_id']} revision {basis['snapshot_revision']} {basis['snapshot_digest']}")
+                line(f"Decision {basis['decision_id']} revision {basis['decision_revision']} {basis['decision_sha256']}")
+                line(f"Cited {basis['passage_kind']} SHA-256 {basis['passage_sha256']}")
+            elif d["basis"] == "advisory":
+                line("Manual advisory citation. No verified review is attached.")
             if d["comparison_id"]:
                 line(f"Comparison {d['comparison_id']} revision {d['comparison_revision']} {d['comparison_digest']}")
             for s in d["stages"]:

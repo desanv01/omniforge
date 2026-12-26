@@ -85,7 +85,7 @@ class Log:
     def operation(self, action, key, request):
         assert self.open
         old = self.operations.get((action, key))
-        signature = digest(request)
+        signature = digest([action, request])
         if old and old["digest"] != signature:
             stale()
         return (action, key, signature), old
@@ -93,7 +93,8 @@ class Log:
     def finish(self, args, entry, scope, *, phase="committed"):
         assert self.open
         action, key, signature = args
-        self.operations[action, key] = {"entry_id": entry, "state": phase, "digest": signature,
+        self.operations[action, key] = {"case": self.case_id, "owner": self.owner,
+                                        "entry_id": entry, "state": phase, "digest": signature,
                                         "scope": encoded(scope)}
 
     def reveal(self, source, action):
@@ -103,6 +104,12 @@ class Log:
         return prior
 
     def execute(self, query, args):
+        if "SELECT EXISTS(SELECT 1 FROM defense_operations" in str(query):
+            seen = any(action == args["action"] and row["case"] == args["case"]
+                       and row["owner"] == args["owner"] and row["state"] == "previewed"
+                       and row["digest"] == args["request"] and (args["pending"] or row["scope"] == args["scope"])
+                       for (action, _), row in self.operations.items())
+            return SimpleNamespace(scalar_one=lambda: seen)
         if "SELECT EXISTS" in str(query):
             return SimpleNamespace(scalar_one=lambda: args["source"] in self.exposed)
         assert args == {"case": self.case_id, "owner": self.owner}
@@ -299,7 +306,13 @@ class LibraryTests(unittest.TestCase):
         spec = {"kind": "dataset", "profile": pin(other)}
         with self.assertRaisesRegex(EngineError, "review_exclusions"):
             self.save("duplicates", spec)
-        accepted = self.save("duplicates", {**spec, "acknowledge_exclusions": True})
+        partial = {**spec, "acknowledge_exclusions": True}
+        with self.assertRaisesRegex(EngineError, "review_exclusions"):
+            self.save("duplicates", partial)
+        review = lib.exclusions(self.log, "review", lib.ExclusionRequest(expected_case_revision=7, profile=other.pin()))
+        accepted = lib.save(self.log, "duplicates", lib.Save.model_validate_json(encoded({
+            "expected_case_revision": 7, "title": "duplicates", "reason": "Review evidence",
+            "spec": partial, "exclusion_review_sha256": review.review_sha256})))
         self.assertEqual([m.exclusion for m in accepted.snapshot.members], [None, "duplicate"])
         self.assertEqual((accepted.snapshot.evaluation, accepted.snapshot.excluded), (1, 1))
         self.log.between = lambda: self.log.origins.clear()
