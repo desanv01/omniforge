@@ -25,6 +25,22 @@ LIMIT_SECONDS = 15
 _guard = threading.Lock()
 _probe = (0.0, False)
 _unsettled = False
+_personal_hold = threading.Event()
+
+
+def hold_for_personal_release():
+    """One-way release policy, installed before the local API starts."""
+    _personal_hold.set()
+
+
+def held():
+    return _personal_hold.is_set()
+
+
+def require_enabled():
+    if held():
+        raise Problem(503, "example_unavailable", "unsupported",
+                      "The optional training browser is disabled for this release.")
 
 
 def _unavailable():
@@ -94,7 +110,7 @@ def _pins():
 
 def available() -> bool:
     global _probe
-    if _unsettled:
+    if held() or _unsettled:
         return False
     if time.monotonic() < _probe[0]:
         return _probe[1]
@@ -188,6 +204,7 @@ def _receipt(raw, started_at, elapsed):
 
 def run(operation_id: UUID, canceled: Callable[[], bool]) -> dict:
     """One approved observation, or a safe refusal. No URL, command or case bytes accepted."""
+    require_enabled()
     if type(operation_id) is not UUID or not callable(canceled):
         raise _unavailable()
     if not _guard.acquire(blocking=False):

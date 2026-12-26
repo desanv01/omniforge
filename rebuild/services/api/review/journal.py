@@ -201,6 +201,8 @@ def observation(receipt):
 
 def preview_data(submission):
     if submission == {"kind": "example"}:
+        from . import example
+        example.require_enabled()
         return example_preview()
     return browser_import.parse_submission(submission)
 

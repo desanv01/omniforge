@@ -80,6 +80,10 @@ def run():
     sys.path.append(str(CORE / ".venv/Lib/site-packages"))
     sys.path.insert(0, str(CORE))
     from infra.core import install_profile as profile, personal, workbench_backup as backup
+    # All three interactive entry points share this process. Keep passive
+    # reading and cleanup available without admitting a new observation.
+    from services.api.review import example
+    example.hold_for_personal_release()
     ports = profile.WindowsPorts()
     home = Path(os.environ["LOCALAPPDATA"])
     profile.need(home.is_absolute() and len(home.drive) == 2, "invalid_root")

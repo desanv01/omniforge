@@ -1,5 +1,7 @@
 # Personal 6 on Windows
 
+**Training browser disabled.** Review can open saved recordings. New fixed browser observations remain unavailable because cancellation and timing did not qualify under contention. Keep this optional exercise deferred. A future independently verified build is required to enable it.
+
 Use this guide with an isolated **synthetic** installation and a local account. Keep earlier launchers, stores and recovery readers intact. This package provides no authorization to inspect a personal installation, enroll a live identity, enable providers, change a default launcher or transfer ownership. Clean-host and device-loss recovery require their own evidence. A rehearsal cannot establish personal readiness or acceptance.
 
 ## Before starting

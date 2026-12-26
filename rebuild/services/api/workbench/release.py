@@ -57,6 +57,9 @@ def project(previous, proof, space, comparison, scope):
                       "Stop the candidate and verify its backup in an unused profile.")
     if len(problems) > 2:
         action = problems[0]
+    from services.api.review import example
+    if example.held():
+        problems.append("Training browser disabled. Cancellation timing remains unverified. Use saved records.")
     return ReleaseStatus(
         edition="Personal 6 - Workbench", workspace="Personal workspace",
         last_clean_stop=previous.isoformat() if previous else None,
