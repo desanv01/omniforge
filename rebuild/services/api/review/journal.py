@@ -15,7 +15,7 @@ from .store import unavailable
 
 CAP = 16 << 20
 COUNT = 512
-READ = {"source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
+READ = {"edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
 LIMIT = 9007199254740991
 
 
@@ -113,7 +113,10 @@ class Journal:
         return CAP - int(size) - (32 * 17408) - (512 << 10), COUNT - count - 32
 
     def visible_capacity(self, items):
-        used = sum(len(encoded(row["data"]).encode()) + 512 for row in items)
+        visible_ids = [identifier(row["id"]) for row in items]
+        used = self.sql("""SELECT COALESCE(sum(octet_length(data::text)+512),0)
+            FROM review_records WHERE case_id=:case AND owner_id=:owner
+            AND id=ANY(CAST(:ids AS uuid[]))""", ids=visible_ids).scalar_one()
         return max(0, CAP - used - 32 * 17408 - (512 << 10)), max(0, COUNT - len(items) - 32)
 
     def action(self, id):
@@ -269,6 +272,11 @@ def page(j, cursor=None):
 
 
 def visible(j):
+    from . import edits
+    return edits.visible_records(j, _prior_edits(j))
+
+
+def _prior_edits(j):
     from . import source_links
     return source_links.visible_records(j, _prior_source_links(j))
 
@@ -291,6 +299,9 @@ def read_action(j, request, available):
     from . import source_links
     if request.action in source_links.READS:
         return source_links.dispatch(j, request.action, payload)
+    from . import edits
+    if request.action in edits.READS:
+        return edits.dispatch(j, request.action, payload)
     if request.action == "activity":
         fields(payload, "cursor")
         return page(j, payload["cursor"])
@@ -393,16 +404,22 @@ def execute(transaction, request, key, binding, cleanup):
         if previous and action in source_links.ACTIONS:
             if previous["result"]["id"] not in {row["id"] for row in visible(j)}:
                 unavailable()
+        from . import edits
+        if previous and action in edits.ACTIONS:
+            if action != "edit_discard" and previous["result"]["id"] not in {row["id"] for row in visible(j)}:
+                unavailable()
         if previous:
             if action in {"admit", "observe", "archive", "unarchive"}:
                 j.get(previous["result"]["id"], "browser")
             return j.respond(previous["result"])
         if action not in {"cancel", "decline"}:
             j.current(request)
-        if action not in {"observe", "admit", "cancel", "decline", "remove"}:
+        if action not in {"observe", "admit", "cancel", "decline", "remove", "edit_discard"}:
             j.require_slot()
         if action in source_links.ACTIONS:
             result = source_links.dispatch(j, action, request.payload)
+        elif action in edits.ACTIONS:
+            result = edits.dispatch(j, action, request.payload)
         elif action in {"archive", "unarchive", "remove"}:
             result = change(j, action, request.payload)
         else:

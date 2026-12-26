@@ -110,6 +110,25 @@ def source_journey(http, path, engine, pin):
     work(3, "source_review", dict(decision, revision=2, status="retest", contradiction=None))
     rows = work(0, "state", {})["items"]
     cases.require([r["kind"] for r in rows] == ["snapshot", "scan", "decision", "decision"], "decision history")
+    edit = dict(**source, parent_id=None, base_sha256=pin["sha256"], reason="Name the dependency.",
+                edits=[{"start_byte": 17, "end_byte": 18, "replacement": "sqrt"}])
+    draft = work(4, "edit_draft", edit)["id"]
+    data = dict(edit, draft_id=draft)
+    changed = work(5, "edit_preview", data)
+    work(5, "edit_publish", dict(data, preview_sha256="0"*64), status=409)
+    publishing = dict(data, preview_sha256=changed["preview_sha256"])
+    retry = str(uuid4())
+    copy = work(5, "edit_publish", publishing, key=retry)["id"]
+    cases.require(work(5, "edit_publish", publishing, key=retry)["id"] == copy, "publication retry")
+    work(5, "edit_draft", edit, status=409)
+    detached = work(6, "edit_open", dict(source, copy_id=copy))
+    cases.require(detached["text"].startswith("from math import sqrt"), "independent candidate")
+    rollback = dict(**source, parent_id=copy, target_id=None, reason="Verify the original.")
+    old = work(6, "edit_rollback_preview", rollback)
+    restored = work(6, "edit_rollback", dict(rollback, preview_sha256=old["preview_sha256"]))["id"]
+    for identity in (None, restored):
+        cases.require(work(7, "edit_open", dict(source, copy_id=identity))["sha256"] == pin["sha256"],
+                      "original digest")
     # Removing access to the deterministic destination must not turn a repeat write into a SQL error.
     for item in [rows[-1], rows[1]]:
         with engine.begin() as conn:
@@ -117,9 +136,9 @@ def source_journey(http, path, engine, pin):
                          {"record": item["id"], "case": path.rsplit("/", 1)[-1]})
         access = cases.ok(http.get(path + "/review/links"), 200, "renew grant").json()["access_revision"]
         if item["kind"] == "decision":
-            work(4, "source_review", dict(decision, revision=2), status=404)
+            work(7, "source_review", dict(decision, revision=2), status=404)
         else:
-            work(4, "source_scan", dict(snapshot_id=snapshot), status=404)
+            work(7, "source_scan", dict(snapshot_id=snapshot), status=404)
 
 
 def journey(profile):
