@@ -42,12 +42,12 @@ def _scope(engine, root, context, request, case_id):
         return compare_digest(pin, binding)
 
     def guard(conn):
-        if conn.engine is not engine or db.migration_at(conn) != db.GROUP3_MIGRATION:
+        if conn.engine is not engine or db.migration_at(conn) != request.state.defense_schema:
             return False
         case_restore.owner(conn, context)
         return True
 
-    session = store.Session(engine, root, context, case_id, current, binding)
+    session = store.Session(engine, root, context, case_id, current, binding, request.state.defense_schema)
     return session, _History(engine, context.principal_id, binding, guard)
 
 
@@ -74,6 +74,9 @@ class _Supplement:
 
 
 def _capture(log, journal):
+    if log.session.schema == db.GROUP4_MIGRATION:
+        from services.api.review.capacity import require_legacy_export
+        require_legacy_export(log.conn, log.case_id)
     case = case_restore.current_case(log.conn, log.session.principal, log.case_id)
     package = case_restore.read_package(log.conn, log.session.root, case)
     history = journal.restored_history(log.case_id, conn=log.conn)

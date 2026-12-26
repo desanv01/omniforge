@@ -174,6 +174,23 @@ export class CaseError extends Error {
 }
 
 function problem(status: number, code?: unknown) {
+  if (code === "review_access_changed")
+    return new CaseError("Review access changed. Reload saved links and select both passages again.", status);
+  if (code === "review_package_required")
+    return new CaseError(
+      "Review links block both v1 case packages and v3 recovery packages. Keep this local Review profile to preserve the case.",
+      status,
+    );
+  if (code === "review_stale")
+    return new CaseError(
+      "The originals changed. Close Review and refresh the case before selecting both passages again.",
+      status,
+    );
+  if (code === "review_selection")
+    return new CaseError(
+      "Choose complete UTF-8 text without control characters or secrets in a page and a Python file.",
+      status,
+    );
   if (code === "sensitive_content")
     return new CaseError("Remove credentials from your selection and question before preparing a request.", status);
   if (code === "ai_budget")
@@ -368,6 +385,26 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
   return {
     signal,
     canWrite: grant?.writable ?? true,
+    review(caseId: string, stop: AbortSignal) {
+      const current = AbortSignal.any([signal, stop]);
+      const root = `${base}/${id.parse(caseId)}/review/links`;
+      return {
+        links<T>(schema: z.ZodType<T>) {
+          return read(current, root, schema);
+        },
+        open<T>(linkId: string, schema: z.ZodType<T>) {
+          return read(current, `${root}/${id.parse(linkId)}`, schema);
+        },
+        save<T>(body: object, version: number, schema: z.ZodType<T>, check: (value: T) => Promise<T>) {
+          return write(current, owner, root, body, version, async (key, expected_revision) => {
+            await requireWrite();
+            const value = await read(current, root, schema, json({ ...body, expected_revision }, key));
+            // Keep the retry key until both pins and the returned passages have been verified.
+            return check(value);
+          });
+        },
+      };
+    },
     // Use the same session generation, expiry and retry custody as case writes.
     defense(caseId: string, stop?: AbortSignal) {
       const current = stop ? AbortSignal.any([signal, stop]) : signal;

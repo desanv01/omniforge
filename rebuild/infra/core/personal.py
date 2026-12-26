@@ -25,9 +25,9 @@ HOST = "127.0.0.1"
 need = profile.need
 
 
-def prepare(root, ports, *, investigations=False, defense=False):
+def prepare(root, ports, *, investigations=False, defense=False, review=False):
     """Provision two disjoint, initially empty databases. Never adopt old data."""
-    need(not (investigations and defense), "wrong_profile")
+    need(sum((investigations, defense, review)) <= 1, "wrong_profile")
     profile.canonical(root, new=True)
     root.mkdir()
     ports.protect(root)
@@ -42,6 +42,8 @@ def prepare(root, ports, *, investigations=False, defense=False):
         ids["principal_id"] = str(uuid4())
         if investigations:
             ids["edition"] = "personal-ai-v1"
+        elif review:
+            ids["edition"] = "personal-review-v1"
         elif defense:
             ids["edition"] = "personal-defense-v1"
         profile.write(root, "personal.json", profile.encoded(ids), ports, fresh=True)
@@ -103,7 +105,7 @@ def _certificate(root, ports):
 
 
 def _principal(settings, engine, principal, token, target=migrate.GROUP1):
-    if target == migrate.GROUP3:
+    if target in (migrate.GROUP3, migrate.GROUP4):
         # A defense profile starts empty. A changed launcher or profile label
         # cannot authorize an in-place upgrade of an older personal database.
         from sqlalchemy import inspect
@@ -128,14 +130,17 @@ def _principal(settings, engine, principal, token, target=migrate.GROUP1):
 
 
 @contextmanager
-def _serve_core(root, session, ports, settings, principal, *, owner_port=None, ai_factory=None, defense=False):
+def _serve_core(root, session, ports, settings, principal, *, owner_port=None, ai_factory=None, defense=False, review=False):
     import uvicorn
     from services.api.app import create_app
     token = profile.read(root / "core", "auth-token", ports).decode("ascii")
     engine = db.engine_for(settings)
     try:
         need(not defense or (owner_port is not None and ai_factory is None), "wrong_profile")
-        target = migrate.GROUP3 if defense else (migrate.GROUP2 if owner_port is not None else migrate.GROUP1)
+        need(not review or defense, "wrong_profile")
+        target = migrate.GROUP2 if owner_port is not None else migrate.GROUP1
+        if defense:
+            target = migrate.GROUP4 if review else migrate.GROUP3
         _principal(settings, engine, principal, token, target)
         from services.api.evidence import reconcile
         reconcile(engine, settings.artifact_root, limit=20)
@@ -202,7 +207,7 @@ def _child_environment(root, session, ports, history):
 
 
 @contextmanager
-def _entry(root, session, ports, history, port, *, investigations=False, defense=False, history_only=False):
+def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, history_only=False):
     binary = root / "omniforge.exe"
     profile.node(binary)
     ports.private(binary)
@@ -211,17 +216,23 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
         env["OMNIFORGE_INVESTIGATIONS"] = "1"
     if defense:
         env["OMNIFORGE_DEFENSE"] = "1"
+        if review:
+            env["OMNIFORGE_REVIEW"] = "1"
         if history_only:
             env["OMNIFORGE_DEFENSE_HISTORY_ONLY"] = "1"
-    process = subprocess.Popen([str(binary), "-addr", f"{HOST}:{port}", "-proxy=",
-        "-data", str(root / "history-data")], cwd=root, stdin=subprocess.PIPE,
+    args = [str(binary), "-addr", f"{HOST}:{port}", "-proxy=", "-data", str(root / "history-data")]
+    if review:
+        # Older binaries must reject this invocation before store initialization.
+        args.append("-review-edition")
+    process = subprocess.Popen(args, cwd=root, stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
         creationflags=subprocess.CREATE_NO_WINDOW)
     ready = threading.Event()
 
     def consume():
         with process.stdout:
-            expected = f"OMNIFORGE-READY {HOST}:{port}".encode("ascii")
+            marker = "OMNIFORGE-REVIEW-READY" if review else "OMNIFORGE-READY"
+            expected = f"{marker} {HOST}:{port}".encode("ascii")
             while chunk := process.stdout.readline(512):
                 if chunk.rstrip(b"\r\n") == expected:
                     ready.set()
@@ -253,7 +264,7 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
 
 
 @contextmanager
-def application(root, ports, port, *, history_only=False, ai_factory=None, defense_mode=False):
+def application(root, ports, port, *, history_only=False, ai_factory=None, defense_mode=False, review_mode=False):
     import tempfile
     profile.canonical(root)
     ports.private(root, protected=True)
@@ -262,10 +273,15 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
     with ports.lock(root), ExitStack() as stack:
         ids = profile.decode(profile.read(root, "personal.json", ports))
         need(ids["history"] != ids["core"])
-        need(ids.get("edition") in (None, "personal-ai-v1", "personal-defense-v1"), "unsupported_edition")
+        need(ids.get("edition") in (None, "personal-ai-v1", "personal-defense-v1", "personal-review-v1"), "unsupported_edition")
         investigations = ids.get("edition") == "personal-ai-v1"
+        review = ids.get("edition") == "personal-review-v1"
+        need(type(review_mode) is bool and review_mode == review, "wrong_profile")
+        need(not review or not history_only, "wrong_profile")
+        need(not review or port != 8807, "reserved_port")
         defense = ids.get("edition") == "personal-defense-v1"
         need(type(defense_mode) is bool and defense == defense_mode, "wrong_profile")
+        defense = defense or review
         need(not defense or port not in (8787, 8797), "reserved_port")
         need(ai_factory is None or investigations, "wrong_profile")
         history = stack.enter_context(_database(root / "history", ids["history"], ports))
@@ -275,30 +291,32 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         if not history_only:
             settings = stack.enter_context(_database(root / "core", ids["core"], ports))
             server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
-                owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense))
+                owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense, review=review))
         go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations,
-                                        defense=defense, history_only=history_only))
+                                        defense=defense, review=review, history_only=history_only))
         yield go, server
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "prepare-investigations", "prepare-defense",
-                                           "run", "history-only", "run-defense", "defense-history-only"))
+                                           "run", "history-only", "run-defense", "defense-history-only",
+                                           "prepare-review", "run-review"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
     try:
         ports = profile.WindowsPorts()
-        if args.action in ("prepare", "prepare-investigations", "prepare-defense"):
+        if args.action in ("prepare", "prepare-investigations", "prepare-defense", "prepare-review"):
             prepare(args.root, ports, investigations=args.action == "prepare-investigations",
-                    defense=args.action == "prepare-defense")
+                    defense=args.action == "prepare-defense", review=args.action == "prepare-review")
             print("Prepared. Install the static executable in the owner profile before running.")
             return 0
         defense = args.action in ("run-defense", "defense-history-only")
+        review = args.action == "run-review"
         if args.port is None:
-            args.port = 8807 if defense else 8787
-        with application(args.root, ports, args.port, defense_mode=defense,
+            args.port = 8817 if review else (8807 if defense else 8787)
+        with application(args.root, ports, args.port, defense_mode=defense, review_mode=review,
                          history_only=args.action in ("history-only", "defense-history-only")) as (go, _):
             try:
                 print(f"Ready at http://{HOST}:{args.port}/login/ (Ctrl+C to close)", flush=True)

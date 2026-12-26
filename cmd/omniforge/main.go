@@ -49,9 +49,10 @@ func main() {
 
 func run() int {
 	var (
-		addr    = flag.String("addr", ":8787", "HTTP listen address")
-		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
-		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		reviewEdition = flag.Bool("review-edition", false, "require a paired Review profile")
+		addr          = flag.String("addr", ":8787", "HTTP listen address")
+		dataDir       = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
+		proxy         = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
 	)
 	flag.Parse()
 
@@ -62,7 +63,12 @@ func run() int {
 	managed := os.Getenv("OMNIFORGE_CORE_PAIRING_FILE") != "" && os.Getenv("OMNIFORGE_OWNER_PIPE") == "1"
 	_, defense := os.LookupEnv("OMNIFORGE_DEFENSE")
 	_, historyOnly := os.LookupEnv("OMNIFORGE_DEFENSE_HISTORY_ONLY")
-	defense = defense || historyOnly
+	_, review := os.LookupEnv("OMNIFORGE_REVIEW")
+	if review != *reviewEdition {
+		log.Print("Review launcher and edition must match")
+		return 1
+	}
+	defense = defense || historyOnly || review
 	if defense && (!managed || !server.ValidDefenseLaunch(*addr, *proxy)) {
 		log.Print("Invalid defense launch configuration")
 		return 1
@@ -149,7 +155,12 @@ func run() int {
 		return 1
 	}
 	if managed {
-		fmt.Printf("OMNIFORGE-READY %s\n", listener.Addr())
+		marker := "OMNIFORGE-READY"
+		if review {
+			// An older Defense executable must not satisfy the Review launcher.
+			marker = "OMNIFORGE-REVIEW-READY"
+		}
+		fmt.Printf("%s %s\n", marker, listener.Addr())
 	}
 	go func() {
 		log.Printf("OmniForge %s backend listening on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())

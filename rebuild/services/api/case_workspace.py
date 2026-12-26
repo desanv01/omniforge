@@ -128,11 +128,14 @@ async def _package(request, expected=None, *, allow_history=False):
     return package, fingerprint
 
 
-def _download(engine, root, context, case_id, expected_revision, *, report=False, ai_journal=None):
+def _download(engine, root, context, case_id, expected_revision, *, report=False, ai_journal=None, review=False):
     with engine.begin() as conn:
         if ai_journal is not None:
             destination.journal_access(conn, context, ai_journal)
         case = destination.current_case(conn, context, case_id)
+        if review:
+            from services.api.review.capacity import require_legacy_export
+            require_legacy_export(conn, case_id)
         if expected_revision is not None and expected_revision != case.revision:
             raise Problem(409, "stale_revision", "conflict", "Case revision is stale")
         try:
@@ -153,7 +156,7 @@ def _download(engine, root, context, case_id, expected_revision, *, report=False
     })
 
 
-def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, defense=False):
+def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, defense=False, review_edition=False):
     def no_journal():
         return None
 
@@ -177,7 +180,7 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, def
     @app.get("/api/v1/cases/{case_id}/package", response_class=Response,
              operation_id="download_case_package", responses={200: {"content": {"application/json": {}}}})
     def package(case_id: UUID, context=Depends(principal), expected_revision: int | None = Query(None, ge=1)):
-        return _download(engine(), root, context, case_id, expected_revision)
+        return _download(engine(), root, context, case_id, expected_revision, review=review_edition)
 
     if ai_journal is not None:
         @app.get("/api/v1/cases/{case_id}/investigation-package", response_class=Response,

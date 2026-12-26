@@ -22,6 +22,6 @@ jobs:
       - run: npm audit --audit-level=low
       - run: npm run build:static
       - run: node --test src/lib/chat-mentions.test.mjs
-      - run: node --experimental-strip-types --test src/features/cases/access.test.mjs src/features/detection/*.test.mjs
+      - run: node --experimental-strip-types --test src/features/cases/access.test.mjs src/features/detection/*.test.mjs src/features/review/*.test.mjs
       - name: Check English messages
         run: node ../scripts/check-english-locale.mjs

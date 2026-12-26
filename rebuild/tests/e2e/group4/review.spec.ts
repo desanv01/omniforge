@@ -1,0 +1,88 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { expect, type Page, test } from "../../../apps/web/node_modules/@playwright/test";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const reason = "The two labels deserve review.";
+
+test("linked passages survive a lost list response and a cold restart", async ({ page, baseURL }) => {
+  const root = process.env.OF_GROUP4_DIR!;
+  const password = process.env.OF_GROUP4_PASSWORD;
+  if (!password || !baseURL || process.env.OF_DISPOSABLE_FIXTURE !== "yes") throw new Error("Disposable fixture required");
+  const external = new Set<string>();
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.name));
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== baseURL || url.pathname.startsWith("/api/v1/ai/")) {
+      external.add(url.protocol);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const mode = await (await page.request.get("/api/auth/status", { maxRedirects: 0 })).json();
+  expect(mode.integrated).toBe(true);
+  expect(mode.defense).toBe(true);
+  expect(mode.review).toBe(true);
+  await page.goto("/login/");
+  if (!mode.initialized) {
+    await page.waitForURL(/\/setup\/?$/);
+    await page.locator("#setup-code").fill((await readFile(join(root, "setup-code.txt"), "utf8")).trim());
+    await page.locator("#password").fill(password);
+    await page.locator("#confirm").fill(password);
+  } else {
+    await page.locator("#password").fill(password);
+    await page.locator("#agree-terms").click();
+  }
+  await page.locator('form button[type="submit"]').click();
+  await page.waitForURL(/\/cases\/?$/);
+  const reopen = process.env.OF_GROUP4_REOPEN;
+  if (reopen) {
+    if (!/^[a-f0-9-]{36}$/.test(reopen)) throw new Error("Fixture id required");
+    await page.goto("/cases/?source=core&id=" + reopen);
+  } else {
+    await button(page, "New case").click();
+    await page.locator("#case-title").fill("Training handbook " + randomUUID());
+    await button(page, "Create case").click();
+  }
+  await expect(button(page, "Detection")).toBeVisible();
+  await button(page, "Review").click();
+  if (!reopen) {
+    await button(page, "Attach training files").click();
+    await expect(page.getByText(/Selected the second/)).toBeVisible();
+    await page.getByRole("textbox", { name: "Reason for linking" }).fill(reason);
+    let failed = false;
+    await page.route("**/review/links", async route => {
+      if (!failed && route.request().method() === "GET") {
+        failed = true;
+        await route.abort();
+      } else await route.fallback();
+    });
+    const [receipt] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/review/links")),
+      button(page, "Save link").click(),
+    ]);
+    expect(receipt.status()).toBe(201);
+    const entry = await receipt.json();
+    expect(entry.page.start_byte).toBe(48);
+    expect(entry.member.start_byte).toBe(85);
+    await expect.poll(() => failed).toBe(true);
+    await expect(page.getByRole("alert").filter({ hasText: "Link saved." })).toContainText("Retry only reloads the list.");
+    await button(page, "Retry").click();
+    await expect(button(page, "Save link")).toBeDisabled();
+  }
+  await expect(button(page, "Open link")).toHaveCount(1);
+  await button(page, "Open link").press("Enter");
+  const detail = page.getByRole("region", { name: "Linked evidence", exact: true });
+  await expect(detail.getByRole("heading", {name: "Verified passages"})).toBeVisible();
+  await expect(detail).toContainText(reason);
+  await expect(detail.locator("blockquote")).toHaveText(["Review ready", "Review ready"]);
+  await expect(detail).toContainText("bytes [48, 60)");
+  await expect(detail).toContainText("bytes [85, 97)");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Open link")).toBeFocused();
+  expect(errors).toEqual([]);
+  expect(external.size).toBe(0);
+});

@@ -9,10 +9,12 @@ OWNER_BINDING_MIGRATION = "0010_owner_oidc_binding"
 GROUP1_MIGRATION = "0011_case_notes"
 GROUP2_MIGRATION = "0012_ai_journal"
 GROUP3_MIGRATION = "0013_defense_workspace"
+GROUP4_MIGRATION = "0014_case_review"
 
 
 def expected_schema(value=MIGRATION):
-    if type(value) is not str or value not in (MIGRATION, OWNER_BINDING_MIGRATION, GROUP1_MIGRATION, GROUP2_MIGRATION, GROUP3_MIGRATION):
+    if type(value) is not str or value not in (MIGRATION, OWNER_BINDING_MIGRATION, GROUP1_MIGRATION, GROUP2_MIGRATION,
+                                               GROUP3_MIGRATION, GROUP4_MIGRATION):
         raise ValueError("Unsupported explicit core schema")
     return value
 

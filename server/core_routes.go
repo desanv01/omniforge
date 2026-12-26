@@ -24,6 +24,22 @@ func defenseRevision(value string) bool {
 	return err == nil && n > 0 && n <= 256 && strconv.Itoa(n) == value
 }
 
+func validReviewKey(r *http.Request) bool {
+	keys := r.Header.Values("Idempotency-Key")
+	if r.Method == http.MethodGet {
+		return len(keys) == 0
+	}
+	if len(keys) != 1 || len(keys[0]) == 0 || len(keys[0]) > 128 {
+		return false
+	}
+	for _, c := range keys[0] {
+		if c < '!' || c > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 // Keep local failures compatible with the core ErrorEnvelope contract.
 func coreError(w http.ResponseWriter, status int, code, category, message string) {
 	id := uuid.NewString()
@@ -37,6 +53,8 @@ func coreError(w http.ResponseWriter, status int, code, category, message string
 func (s *Server) coreRoutes() http.Handler {
 	mux := http.NewServeMux()
 	register := func(pattern string, query ...string) {
+		review := strings.Contains(pattern, "/review/")
+		bounded := review || strings.Contains(pattern, "/defense/")
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) ||
 				strings.Contains(pattern, "{comparison}") && !canonicalID(r.PathValue("comparison")) ||
@@ -48,12 +66,15 @@ func (s *Server) coreRoutes() http.Handler {
 				return
 			}
 			params, err := url.ParseQuery(r.URL.RawQuery)
-			if err != nil || !permittedCoreQuery(params, query) ||
-				strings.Contains(pattern, "/defense/") && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
+			if err != nil || !permittedCoreQuery(params, query) || bounded && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 				coreError(w, 422, "invalid_request", "validation", "Invalid query")
 				return
 			}
-			s.forwardCore(w, r, params, strings.Contains(pattern, "/defense/"))
+			if review && !validReviewKey(r) {
+				coreError(w, 400, "invalid_request", "validation", "Invalid Idempotency-Key")
+				return
+			}
+			s.forwardCore(w, r, params, bounded)
 		})
 	}
 	register("GET /api/v1/system/health")
@@ -73,6 +94,12 @@ func (s *Server) coreRoutes() http.Handler {
 	register("POST /api/v1/cases/restore/preview")
 	register("POST /api/v1/cases/restore")
 	if s.owner.defense {
+		if s.owner.review {
+			const links = "/api/v1/cases/{id}/review/links"
+			register("GET " + links)
+			register("GET " + links + "/{record}")
+			register("POST " + links)
+		}
 		register("GET /api/v1/cases/{id}/recovery-review", "expected_revision")
 		register("GET /api/v1/cases/{id}/recovery-package", "expected_revision")
 		const root = "/api/v1/cases/{id}/defense/"
@@ -155,7 +182,7 @@ const (
 	recoveryPackageLimit = 128 << 20
 )
 
-func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.Values, defense bool) {
+func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.Values, bounded bool) {
 	session := r.Context().Value(ownerSessionKey{}).(*ownerSession)
 	pair := s.owner.pair
 	if !session.paired || pair == nil {
@@ -168,7 +195,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	}
 	var body io.Reader = r.Body
 	size := r.ContentLength
-	if defense && r.Method == http.MethodPost {
+	if bounded && r.Method == http.MethodPost {
 		// Reject an oversized chunked body before sending even its prefix.
 		if size > defenseRequestLimit {
 			coreError(w, 413, "payload_too_large", "validation", "Request too large")
@@ -245,7 +272,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		source = bytes.NewReader(data)
 	}
 	recovery := s.owner.defense && strings.HasSuffix(r.URL.Path, "/recovery-package")
-	if defense || recovery {
+	if bounded || recovery {
 		limit := int64(defenseResponseLimit)
 		if recovery {
 			limit = recoveryPackageLimit

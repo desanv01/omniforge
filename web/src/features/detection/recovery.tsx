@@ -5,6 +5,7 @@ import { Download, FileArchive, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CaseError, type RecoveryPreview, saveFile } from "@/features/cases/client";
 import { size } from "@/features/cases/common";
+import { auth } from "@/lib/auth";
 
 import type { ResearchProps } from "./research";
 
@@ -161,6 +162,11 @@ function Export({ item, work }: ResearchProps) {
           Save this case with its original evidence and defense history. The package is unencrypted. For a redacted
           summary, use Case report. To restore a package, use Restore in Cases on a compatible profile.
         </p>
+        {auth.isReview() && (
+          <p className="font-medium">
+            Review links block both v1 case packages and v3 recovery packages. Keep your local Review profile.
+          </p>
+        )}
       </div>
       <Button ref={trigger} type="button" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={() => run()}>
         <FileArchive aria-hidden />

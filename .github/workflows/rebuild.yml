@@ -274,6 +274,13 @@ jobs:
         env:
           OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
         run: uv run --locked --no-sync python -B -m tests.integration.core.group3_defense
+      - name: Verify linked Review case and current access with PostgreSQL
+        timeout-minutes: 3
+        env:
+          OMNIFORGE_BACKUP_POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/review
+          uv run --locked --no-sync python -B -m tests.integration.core.group4_review
       - name: Verify bounded legacy case archive batch replay with PostgreSQL
         timeout-minutes: 3
         env:
@@ -333,6 +340,9 @@ jobs:
           uv run --locked --no-sync python -B -m infra.core.defense_openapi
           git diff --exit-code -- packages/contracts/openapi-defense.json packages/contracts/generated-defense
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/generated-defense packages/contracts/openapi-defense.json)"
+          uv run --locked --no-sync python -B -m infra.core.review_openapi
+          git diff --exit-code -- packages/contracts/openapi-review.json packages/contracts/generated-review
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/generated-review packages/contracts/openapi-review.json)"
       - name: Check generated snapshot drift
         run: |
           git diff --exit-code -- packages/contracts/openapi.json packages/contracts/generated packages/contracts/openapi-investigator.json packages/contracts/generated-investigator
