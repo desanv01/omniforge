@@ -12,6 +12,38 @@ import (
 	"github.com/desanv01/omniforge/agent"
 )
 
+func TestWorkbenchLaunchMarker(t *testing.T) {
+	for _, key := range []string{"OMNIFORGE_WORKBENCH", "OMNIFORGE_REVIEW"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if marker, ok := launchMarker(false, false); !ok || marker != "OMNIFORGE-READY" {
+		t.Fatal("unexpected default marker")
+	}
+	if _, ok := launchMarker(false, true); ok {
+		t.Fatal("accepted Workbench flag alone")
+	}
+	t.Setenv("OMNIFORGE_WORKBENCH", "1")
+	if marker, ok := launchMarker(false, true); !ok || marker != "OMNIFORGE-WORKBENCH-READY" {
+		t.Fatal("unexpected Workbench marker")
+	}
+	if _, ok := launchMarker(false, false); ok {
+		t.Fatal("accepted Workbench environment alone")
+	}
+	t.Setenv("OMNIFORGE_REVIEW", "1")
+	if _, ok := launchMarker(true, true); ok {
+		t.Fatal("accepted mixed launch")
+	}
+	if err := os.Unsetenv("OMNIFORGE_WORKBENCH"); err != nil {
+		t.Fatal(err)
+	}
+	if marker, ok := launchMarker(true, false); !ok || marker != "OMNIFORGE-REVIEW-READY" {
+		t.Fatal("unexpected Review marker")
+	}
+}
+
 func TestShutdownContextPreservesNamedCause(t *testing.T) {
 	signalCtx, signalCancel := context.WithCancel(context.Background())
 	ctx, shutdown := shutdownContext(signalCtx)

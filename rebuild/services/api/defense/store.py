@@ -117,7 +117,7 @@ class Session:
     def transaction(self, *, write=False):
         self.check()
         with self.engine.begin() as conn:
-            if self.schema not in (db.GROUP3_MIGRATION, db.GROUP4_MIGRATION) or db.migration_at(conn) != self.schema:
+            if self.schema not in (db.GROUP3_MIGRATION, db.GROUP4_MIGRATION, db.GROUP5_MIGRATION) or db.migration_at(conn) != self.schema:
                 raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema")
             case = case_restore.current_case(conn, self.principal, self.case_id, write=write)
             yield Log(conn, self, case.revision, write)

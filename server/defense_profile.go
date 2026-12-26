@@ -15,15 +15,22 @@ import (
 func defenseRequested() bool {
 	_, requested := os.LookupEnv("OMNIFORGE_DEFENSE")
 	_, review := os.LookupEnv("OMNIFORGE_REVIEW")
-	return requested || review
+	_, workbench := os.LookupEnv("OMNIFORGE_WORKBENCH")
+	return requested || review || workbench
 }
 
 func defenseProfile() bool {
 	_, investigations := os.LookupEnv("OMNIFORGE_INVESTIGATIONS")
 	review, requested := os.LookupEnv("OMNIFORGE_REVIEW")
+	workbench, selected := os.LookupEnv("OMNIFORGE_WORKBENCH")
 	_, historyOnly := os.LookupEnv("OMNIFORGE_DEFENSE_HISTORY_ONLY")
-	return os.Getenv("OMNIFORGE_DEFENSE") == "1" && !investigations &&
-		(!requested || review == "1" && !historyOnly)
+	if os.Getenv("OMNIFORGE_DEFENSE") != "1" || investigations {
+		return false
+	}
+	if selected {
+		return workbench == "1" && !requested && !historyOnly
+	}
+	return !requested || review == "1" && !historyOnly
 }
 
 func defensePairingAllowed(file string, pair *corePairing) bool {
@@ -59,6 +66,12 @@ func ValidDefenseLaunch(addr, proxy string) bool {
 	}
 	if os.Getenv("OMNIFORGE_REVIEW") == "1" && (port == "8787" || port == "8797" || port == "8807") {
 		return false
+	}
+	if os.Getenv("OMNIFORGE_WORKBENCH") == "1" {
+		switch port {
+		case "8787", "8788", "8797", "8798", "8807", "8808", "8817", "8818":
+			return false
+		}
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
 	file := os.Getenv("OMNIFORGE_CORE_PAIRING_FILE")

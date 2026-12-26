@@ -50,7 +50,7 @@ def preflight(conn, case_id, owner, revision):
         snapshot = case_restore.snapshot(conn, Case.model_validate(dict(row)))
         base = _base_size(snapshot, archived["history"] if archived is not None else None)
         from services.api import db
-        if db.migration_at(conn) == db.GROUP4_MIGRATION:
+        if db.migration_at(conn) in (db.GROUP4_MIGRATION, db.GROUP5_MIGRATION):
             from services.api.review import capacity
             size, _ = capacity.reserved(conn, case_id)
             if size > capacity.budget(conn, case_id, owner, base_bytes=base):

@@ -24,7 +24,7 @@ func defenseRevision(value string) bool {
 	return err == nil && n > 0 && n <= 256 && strconv.Itoa(n) == value
 }
 
-func validReviewKey(r *http.Request) bool {
+func validOperationKey(r *http.Request) bool {
 	keys := r.Header.Values("Idempotency-Key")
 	if r.Method == http.MethodGet {
 		return len(keys) == 0
@@ -53,8 +53,8 @@ func coreError(w http.ResponseWriter, status int, code, category, message string
 func (s *Server) coreRoutes() http.Handler {
 	mux := http.NewServeMux()
 	register := func(pattern string, query ...string) {
-		review := strings.Contains(pattern, "/review/")
-		bounded := review || strings.Contains(pattern, "/defense/")
+		checkKey := strings.Contains(pattern, "/review/") || strings.Contains(pattern, "/workbench/")
+		bounded := checkKey || strings.Contains(pattern, "/defense/")
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) ||
 				strings.Contains(pattern, "{comparison}") && !canonicalID(r.PathValue("comparison")) ||
@@ -70,7 +70,7 @@ func (s *Server) coreRoutes() http.Handler {
 				coreError(w, 422, "invalid_request", "validation", "Invalid query")
 				return
 			}
-			if review && !validReviewKey(r) {
+			if checkKey && !validOperationKey(r) {
 				coreError(w, 400, "invalid_request", "validation", "Invalid Idempotency-Key")
 				return
 			}
@@ -94,6 +94,9 @@ func (s *Server) coreRoutes() http.Handler {
 	register("POST /api/v1/cases/restore/preview")
 	register("POST /api/v1/cases/restore")
 	if s.owner.defense {
+		if s.owner.workbench {
+			register("GET " + workbenchStatusPath)
+		}
 		if s.owner.review {
 			const links = "/api/v1/cases/{id}/review/links"
 			register("GET " + links)
@@ -178,6 +181,8 @@ func permittedCoreQuery(params url.Values, allowed []string) bool {
 }
 
 const (
+	workbenchStatusPath  = "/api/v1/workbench/status"
+	workbenchStatusLimit = 64 << 10
 	defenseRequestLimit  = 2 << 20
 	defenseResponseLimit = 16 << 20
 	recoveryPackageLimit = 128 << 20
@@ -277,12 +282,15 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		source = bytes.NewReader(data)
 	}
 	recovery := s.owner.defense && strings.HasSuffix(r.URL.Path, "/recovery-package")
-	if bounded || recovery {
+	if bounded || recovery || s.owner.workbench {
 		limit := int64(defenseResponseLimit)
+		if r.URL.Path == workbenchStatusPath {
+			limit = workbenchStatusLimit
+		}
 		if s.owner.review && strings.HasSuffix(r.URL.Path, "/review/work") {
 			limit = 20 << 20
 		}
-		if recovery {
+		if recovery || (s.owner.workbench && !bounded) {
 			limit = recoveryPackageLimit
 		}
 		// A bounded result lets us check the generation after receiving the

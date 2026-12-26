@@ -16,7 +16,7 @@ from .store import Links
 
 
 def _locked(conn, root, context, case_id, *, write=False):
-    if db.migration_at(conn) != db.GROUP4_MIGRATION:
+    if db.migration_at(conn) not in (db.GROUP4_MIGRATION, db.GROUP5_MIGRATION):
         raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema.")
     # current_case locks this principal, case and grant until transaction end.
     case = case_restore.current_case(conn, context, case_id, write=write)

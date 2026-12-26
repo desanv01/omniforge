@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { recoveryDetails } from "@/features/review/reports-data";
+import { workbenchStatus } from "@/features/workbench/health/status";
 import type { DefensiveCase, DefensiveCaseSummary } from "@/lib/defensive-api";
 
 // The embedded Next export builds with web/ as its entire context. Keep these
@@ -181,6 +182,8 @@ export class CaseError extends Error {
 }
 
 function problem(status: number, code?: unknown) {
+  if (code === "workbench_storage")
+    return new CaseError("Storage is unavailable. Check System health on Home and leave at least 256 MiB free.", status);
   if (code === "review_access_changed")
     return new CaseError("Review access changed. Reload saved links and select both passages again.", status);
   if (code === "review_package_required")
@@ -468,6 +471,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     getCase,
     getArtifact,
     capabilities: () => read(signal, "/api/v1/capabilities", capabilities),
+    workbenchStatus: () => read(signal, "/api/v1/workbench/status", workbenchStatus),
     list: (next?: string) =>
       read(signal, base + query(20, next), z.object({ items: z.array(record), next_cursor: cursor })),
     async history() {

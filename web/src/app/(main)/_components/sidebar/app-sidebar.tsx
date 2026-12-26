@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { FolderKanban, History, ShieldCheck } from "lucide-react";
+import { FolderKanban, History, House, ShieldCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useShallow } from "zustand/react/shallow";
 
@@ -38,8 +38,10 @@ function DefenseNavigation() {
       ? caseIdentifier.safeParse(params.get("id")).data
       : undefined;
   const detection = !historical && params.get("view") === "detection";
+  const home = auth.isWorkbench() && !params.has("source") && !params.has("id") && !detection;
   const links = [
-    { title: "Cases", icon: FolderKanban, href: path(false), active: !historical && !detection },
+    ...(auth.isWorkbench() ? [{ title: "Home", icon: House, href: "/cases/", active: home }] : []),
+    { title: "Cases", icon: FolderKanban, href: path(false), active: !historical && !detection && !home },
     { title: "Detection", icon: ShieldCheck, href: path(false, selected) + "&view=detection", active: detection },
     { title: "Historical cases", icon: History, href: path(true), active: historical },
   ];
@@ -74,6 +76,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const variant = isSynced ? sidebarVariant : props.variant;
   const collapsible = isSynced ? sidebarCollapsible : props.collapsible;
+  const landing = auth.isDefense() ? path(false) : "/dashboard";
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
@@ -81,7 +84,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
-              <Link prefetch={false} href={auth.isDefense() ? path(false) : "/dashboard"}>
+              <Link prefetch={false} href={auth.isWorkbench() ? "/cases/" : landing}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/omniforge.svg" alt="OmniForge" width={40} height={40} className="shrink-0" />
                 <span className="flex flex-col">

@@ -174,7 +174,7 @@ def source_journey(http, path, engine, pin, link):
     return package
 
 
-def restore(profile, package):
+def restore(profile, package, *, client=client):
     from unittest.mock import patch
     from services.api.review import portable
     digest = sha256(package).hexdigest()
@@ -220,7 +220,7 @@ def restore(profile, package):
         cases.require(len(page["items"]) == 1, "restored citation")
 
 
-def journey(profile):
+def journey(profile, *, client=client):
     _, engine, owner, _ = profile
     witness = Witness()
     ok, check = cases.ok, cases.require

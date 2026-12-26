@@ -66,11 +66,15 @@ export function MainContent({ children }: { children: ReactNode }) {
               orientation="vertical"
               className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
             />
-            {auth.isDefense() ? <span className="text-sm font-medium">Offline review</span> : <SearchDialog />}
+            {auth.isDefense() ? (
+              <span className="font-medium text-sm">{auth.isWorkbench() ? "Workbench" : "Offline review"}</span>
+            ) : (
+              <SearchDialog />
+            )}
           </div>
           <div className="flex items-center gap-2">
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">
+              <span className="hidden font-medium text-muted-foreground text-xs tabular-nums sm:inline">
                 {t("version", { version })}
               </span>
             )}

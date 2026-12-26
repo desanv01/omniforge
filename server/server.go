@@ -742,7 +742,9 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 func (s *Server) Handler() http.Handler {
 	if defenseRequested() || s.owner != nil && s.owner.defense {
 		if !defenseProfile() || s.owner == nil || !s.owner.defense ||
-			s.owner.review != (os.Getenv("OMNIFORGE_REVIEW") == "1") || !defensePairingAllowed(s.owner.profile, s.owner.pair) {
+			s.owner.workbench != (os.Getenv("OMNIFORGE_WORKBENCH") == "1") ||
+			s.owner.review != (s.owner.workbench || os.Getenv("OMNIFORGE_REVIEW") == "1") ||
+			!defensePairingAllowed(s.owner.profile, s.owner.pair) {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "private, no-store")
 				coreError(w, 503, "pairing_required", "unsupported", "Invalid defense profile")

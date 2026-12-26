@@ -152,6 +152,9 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		if s.owner.review {
 			status["review"] = true
 		}
+		if s.owner.workbench {
+			status["workbench"] = true
+		}
 		writeJSON(w, 200, status)
 		return
 	}

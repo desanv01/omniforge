@@ -281,6 +281,8 @@ jobs:
         run: |
           uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/review
           uv run --locked --no-sync python -B -m tests.integration.core.group4_review
+          uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/workbench
+          uv run --locked --no-sync python -B -m tests.integration.core.group5_workbench
       - name: Verify bounded legacy case archive batch replay with PostgreSQL
         timeout-minutes: 3
         env:
@@ -343,6 +345,9 @@ jobs:
           uv run --locked --no-sync python -B -m infra.core.review_openapi
           git diff --exit-code -- packages/contracts/openapi-review.json packages/contracts/generated-review
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/generated-review packages/contracts/openapi-review.json)"
+          uv run --locked --no-sync python -B -m infra.core.workbench_openapi
+          git diff --exit-code -- packages/contracts/openapi-workbench.json packages/contracts/generated-workbench
+          test -z "$(git ls-files --others --exclude-standard -- packages/contracts/generated-workbench packages/contracts/openapi-workbench.json)"
       - name: Check generated snapshot drift
         run: |
           git diff --exit-code -- packages/contracts/openapi.json packages/contracts/generated packages/contracts/openapi-investigator.json packages/contracts/generated-investigator

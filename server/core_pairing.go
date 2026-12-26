@@ -80,6 +80,13 @@ func loadCorePairing(profile string) *corePairing {
 		}
 		fields[key] = value
 	}
+	// Workbench inherits the offline readers, never their pairing files.
+	if os.Getenv("OMNIFORGE_WORKBENCH") == "1" {
+		if fields["edition"] != "workbench" {
+			return nil
+		}
+		delete(fields, "edition")
+	}
 	if t, err := d.Token(); err != nil || t != json.Delim('}') || len(fields) != 4 || d.Decode(new(any)) != io.EOF {
 		return nil
 	}

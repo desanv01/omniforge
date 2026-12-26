@@ -22,6 +22,7 @@ export interface OwnerSession {
 let integrated = false;
 let defense = false;
 let review = false;
+let workbench = false;
 function retireOtherViews() {
   const channel = new BroadcastChannel("omniforge-owner");
   channel.postMessage("retire");
@@ -32,6 +33,7 @@ export const auth = {
   isIntegrated: () => integrated,
   isDefense: () => defense,
   isReview: () => review,
+  isWorkbench: () => workbench,
 
   async status(signal?: AbortSignal) {
     if (process.env.NEXT_PUBLIC_MOCK === "1") return { initialized: true, integrated: false };
@@ -42,6 +44,8 @@ export const auth = {
     integrated = status.integrated === true;
     defense = integrated && status.defense === true;
     review = defense && status.review === true;
+    workbench = review && status.workbench === true;
+    if (status.workbench === true && !workbench) throw new Error("Invalid Workbench profile");
     if (integrated) this.clearToken();
     return { initialized: status.initialized as boolean, integrated };
   },

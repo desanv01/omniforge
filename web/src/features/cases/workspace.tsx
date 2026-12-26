@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useSearchParams } from "next/navigation";
 
@@ -119,6 +119,17 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const [passage, setPassage] = useState<Passage>();
   const [draft, setDraft] = useState<Draft>();
   const [pending, setPending] = useState("");
+  const trigger = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!restoreFocus.current || work.busy || passage) return;
+    restoreFocus.current = false;
+    const source = trigger.current;
+    trigger.current = null;
+    if (source?.isConnected && !source.matches(":disabled")) source.focus();
+    else searchField.current?.focus();
+  }, [work.busy, passage]);
   const load = useCallback(
     () =>
       run("Checking case and citations…", async (api) => {
@@ -210,6 +221,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       return;
     }
     run("Verifying the original bytes…", async (api) => {
+      if (auth.isWorkbench() && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
       setPending("");
       setPassage(undefined);
       const checked = await api.passage(id, ref, start, end, draft ? { ...expected, digest: draft.digest } : expected);
@@ -217,6 +229,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     });
   }
   function discard() {
+    restoreFocus.current = auth.isWorkbench();
     setDraft(undefined);
     setPassage(undefined);
     setPending("");
@@ -235,6 +248,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     run("Saving cited note…", async (api) => {
       const saved = await api.save(item, current, draft.text);
       if (api.signal.aborted) return;
+      restoreFocus.current = auth.isWorkbench();
       setDraft(undefined);
       setPassage(undefined);
       setPending("");
@@ -454,6 +468,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                   }}
                 >
                   <Input
+                    ref={searchField}
                     type="search"
                     className="h-9 min-w-0 flex-1"
                     aria-label="Literal search"
@@ -490,6 +505,11 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                               type="button"
                               className="flex w-full flex-wrap items-center gap-2 p-3 text-left hover:bg-muted focus-visible:outline-offset-[-3px]"
                               disabled={blocked}
+                              aria-pressed={
+                                passage?.origin.id === a.id &&
+                                passage.start === match.start &&
+                                passage.end === match.end
+                              }
                               onClick={() => read(a, match.start, match.end, { text: query })}
                             >
                               <span className="min-w-0 flex-1 basis-32">
