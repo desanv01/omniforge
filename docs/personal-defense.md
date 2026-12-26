@@ -44,7 +44,18 @@ A JSONL example follows. Use one object per line and a unique event identifier. 
 
 Branches are alternatives. Conditions inside each branch must all hold. Supported comparisons are equality and substring checks with an explicit case option. This evaluator has its own version. Missing fields can yield an unknown outcome. The review records exclusions, unknowns, the paired subset, counts and nullable rates separately. If different events are scored, or no pair is eligible, no direct comparison or candidate preference is available. In a bounded time window both endpoints are inclusive.
 
-A review is a preference, never deployment authority. A fresh replay can differ after changing an engine version. To resolve an interrupted save, reopen history before starting a new one. The browser reuses the pending idempotency key for the same request. A changed request with a reused key is refused. The ordinary case package contains the case, notes and original files only. **It excludes defense decisions and comparisons.** Keep the complete private profile until a verified recovery package is available. A Markdown review is a readable extract, unsuitable for restoring the case.
+A review records a preference. A fresh replay can differ after an engine change. To resolve an interrupted save, reopen history before starting a new one. The browser reuses the pending key for the same request. Changing a request while keeping its key causes a conflict.
+
+## Save and restore a private case
+
+1. Open the case, then **Detection → Recovery → Preview recovery package**. Check the title, original byte totals, saved records, operation summaries and checksums. Use the full recovery package to preserve decisions and comparisons. The ordinary case package omits Defense history.
+2. Choose **Download recovery package** after reviewing the warning. The browser verifies the exact size and SHA-256 before saving. A change to the case or its history requires another preview. Keep the file in private storage. It is unencrypted and includes original bytes, which can contain sensitive information. Record a trusted checksum separately. A checksum alone cannot identify the author.
+3. Sign in to a fresh, empty Defense profile. Open **Cases → Restore package**, choose the file and preview it. Compare the checksum with your retained copy and review all inclusions. Changing the file clears consent. After confirmation, select **Restore case**. A different case cannot overwrite an occupied destination. If interrupted, preserve both profiles and retry the exact file in the same destination.
+4. Reopen saved comparisons and decisions, verify citations against the originals, then explicitly rerun a comparison. Verify the new result and retain the original profile and package. Export Markdown and JSON reports separately. A portable file preserves case records and report inputs, without retaining downloaded report files.
+
+The v3 package preserves the exact v1 case or v2 case and inert investigation history, with a separate Defense appendix. A Defense restore accepts earlier formats. Jobs stay inactive, approvals expire and no model or external source starts. Current sessions, grants, connection settings and secrets stay outside the package. Historical Go records remain with the original profile. Earlier applications cannot import v3. For rollback, close the Defense process and start the older application against its own unchanged profile.
+
+A case can have up to 64 distinct originals totaling 64 MiB, 128 associations and 128 notes. Encoded metadata, structure and a 128 MiB whole-file limit also apply. Defense can hold up to 512 saved records and 16 MiB of record bodies. A refusal to add data can mean that the next change would prevent recovery. Keep the profile, save the current package and open another case. If older metadata blocks export, preserve the full profile and review the incompatible record. No record is silently omitted.
 
 ## Evidence lab and review history
 
@@ -60,7 +71,7 @@ Import a saved advisory catalog and optional inventory as case files. **Advisori
 
 In **Investigations**, start with a question or a reviewed advisory. Set out the stages in order and declare which earlier observations they need. Inspect supporting and conflicting citations in the original attachment. Record missing intervals and alternatives. A blocked dependency stays visible. Keep judgments about observation, detection and prevention separate.
 
-These views operate on the files you supply. Store the complete private profile for recovery. The ordinary case package also omits the advisory, stage, revision and operation histories.
+These views operate on the files you supply. Use the private recovery package for advisory, stage and revision history and inert operation summaries.
 
 ## Verification
 

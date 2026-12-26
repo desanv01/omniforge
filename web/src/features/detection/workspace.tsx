@@ -35,6 +35,7 @@ import {
 import { CaseReport } from "./case-report";
 import { draft, Rules, Source, sample } from "./editor";
 import { Operations } from "./operations";
+import { Recovery } from "./recovery";
 import type { AdvisorySeed } from "./research-contracts";
 import { type Citation, Events, MetricsReview, Quality, tradeoff } from "./results";
 import { Revisions } from "./revisions";
@@ -218,7 +219,8 @@ type Mode =
   | "operations"
   | "revisions"
   | "sources"
-  | "report";
+  | "report"
+  | "recovery";
 
 export function Detection({ item, origins, limit, work, update, canWrite }: Props) {
   const { run, clear, setMessage } = work;
@@ -408,29 +410,32 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
             <History />
             History {overview?.comparisons.length}
           </Button>
-          {(["revisions", "sources", "advisories", "scenarios", "operations", "report"] as const).map((next) => (
-            <Button
-              key={next}
-              type="button"
-              variant={mode === next ? "secondary" : "ghost"}
-              aria-pressed={mode === next}
-              disabled={busy || !loaded}
-              onClick={() => {
-                if (next !== mode) show(next);
-              }}
-            >
-              {
+          {(["revisions", "sources", "advisories", "scenarios", "operations", "report", "recovery"] as const).map(
+            (next) => (
+              <Button
+                key={next}
+                type="button"
+                variant={mode === next ? "secondary" : "ghost"}
+                aria-pressed={mode === next}
+                disabled={busy || !loaded}
+                onClick={() => {
+                  if (next !== mode) show(next);
+                }}
+              >
                 {
-                  revisions: "Evidence lab",
-                  sources: "Source windows",
-                  report: "Case report",
-                  advisories: "Advisories",
-                  scenarios: "Investigations",
-                  operations: "Operations",
-                }[next]
-              }
-            </Button>
-          ))}
+                  {
+                    revisions: "Evidence lab",
+                    sources: "Source windows",
+                    report: "Case report",
+                    recovery: "Recovery",
+                    advisories: "Advisories",
+                    scenarios: "Investigations",
+                    operations: "Operations",
+                  }[next]
+                }
+              </Button>
+            ),
+          )}
         </fieldset>
         {operation ? (
           <Button variant="outline" onClick={() => operation.abort()}>
@@ -460,6 +465,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
         {research && mode === "revisions" && <Revisions {...research} display={display} />}
         {research && mode === "sources" && <Sources {...research} />}
         {research && mode === "report" && <CaseReport {...research} />}
+        {research && mode === "recovery" && <Recovery {...research} />}
         {research && mode === "scenarios" && <Scenarios {...research} seed={seed} />}
         {research && mode === "operations" && (
           <Operations
