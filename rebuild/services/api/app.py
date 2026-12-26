@@ -106,12 +106,17 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         raise ValueError("Source preview requires explicit core settings")
     @asynccontextmanager
     async def lifespan(app):
-        original = cleanup = None
+        original = cleanup = remove_guard = None
         imports_settled = streams_settled = False
         try:
             if investigations:
                 from services.api.runs.ai_journal import recover
                 recover(runtime_engine)
+            if workbench:
+                from services.api.workbench import access
+                with app.state.engine.connect() as conn:
+                    app.state.workspace = access.current(conn, group1_principal_id)
+                remove_guard = access.guard_transactions(app.state.engine, app.state.workspace)
             await app.state.imports.activate(import_fixture_manifest)
             yield
         except BaseException as error:
@@ -137,6 +142,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             except BaseException as error:
                 if cleanup is None:
                     cleanup = error
+            if remove_guard is not None:
+                remove_guard()
             # Disposal cannot race retained import/stream physical work. The
             # external owner always retains a borrowed engine, even on failure.
             if owns_engine and app.state.engine is not None and imports_settled and streams_settled:
@@ -174,6 +181,11 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         request.state.request_id = request_id
         try:
             result = await call_next(request)
+            if workbench and result.status_code < 400 and hasattr(request.state, "workspace"):
+                from services.api.workbench import access
+                await run_in_threadpool(access.validate, app.state.engine, request.state.workspace)
+        except Problem as exc:
+            result = response(request_id, exc.status, exc.code, exc.category, exc.message, exc.retryable)
         except SQLAlchemyError:
             result = response(request_id, 503, "database_unavailable", "storage", "Database unavailable", True)
         except OSError:
@@ -235,6 +247,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                     request.headers.getlist("x-omniforge-principal") != [str(group1_principal_id)]):
                 raise Problem(403, "pairing_mismatch", "forbidden", "Core pairing does not match")
             if defense:
+                if workbench:
+                    from services.api.workbench import access
+                    request.state.workspace = app.state.workspace
+                    access.validate(engine(), request.state.workspace)
                 bindings = request.headers.getlist("x-omniforge-owner-binding")
 
                 def recheck():

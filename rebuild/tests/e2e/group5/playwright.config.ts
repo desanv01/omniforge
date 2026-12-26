@@ -22,7 +22,7 @@ if (
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "workbench.spec.ts",
+  testMatch: process.env.OF_GROUP5_RECOVERY ? "recovery.spec.ts" : "workbench.spec.ts",
   outputDir: join(root, "group5-browser-" + randomUUID()),
   workers: 1,
   retries: 0,

@@ -33,6 +33,7 @@ type ownerSessions struct {
 	defense   bool
 	review    bool
 	workbench bool
+	recovery  workbenchRecovery
 	active    *ownerSession
 	profile   string
 	pair      *corePairing
@@ -312,6 +313,10 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(p, "/api/auth/") {
 			r.Body = http.MaxBytesReader(w, r.Body, 8192)
+		}
+		if s.owner.workbench && strings.HasPrefix(p, "/api/auth/recovery/") {
+			s.serveWorkbenchRecovery(w, r)
+			return
 		}
 		if (defense || personalInvestigations()) && p == "/api/internal/owner-check" {
 			s.confirmCoreSession(w, r)

@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ResetPassword } from "@/features/workbench/recovery/reset";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
@@ -22,6 +23,8 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
+  const [recovering, setRecovering] = useState(false);
+  const [recovered, setRecovered] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [readToEnd, setReadToEnd] = useState(false);
@@ -88,8 +91,15 @@ export default function LoginPage() {
     );
   }
 
+  if (recovering && auth.isWorkbench()) {
+    return <ResetPassword close={(complete) => {
+      setRecovered(complete);
+      setRecovering(false);
+    }} />;
+  }
+
   return (
-    <div className="flex h-dvh">
+    <div className="flex min-h-dvh">
       {/* Left panel */}
       <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
         <div className="relative flex items-center justify-center">
@@ -109,6 +119,11 @@ export default function LoginPage() {
             <p className="mx-auto max-w-xl text-muted-foreground">{t("login.welcome")}</p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {recovered && (
+              <p role="status" className="rounded-lg border p-3 text-sm">
+                Password reset. Sign in with your new password, then open Settings and Access to enroll a fresh factor.
+              </p>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="username">{t("login.username")}</Label>
               <Input id="username" value="OmniForge" readOnly className="bg-muted text-muted-foreground" />
@@ -150,6 +165,16 @@ export default function LoginPage() {
             <Button type="submit" className="w-full" disabled={loading || !password || !agreed}>
               {loading ? t("login.submitting") : t("login.submit")}
             </Button>
+            {auth.isWorkbench() && (
+              <Button type="button" variant="outline" disabled={loading} onClick={() => {
+                setPassword("");
+                setError("");
+                setAgreed(false);
+                setRecovering(true);
+              }}>
+                Recover local password
+              </Button>
+            )}
           </form>
         </div>
       </div>

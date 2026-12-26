@@ -396,6 +396,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
   };
   return {
     signal,
+    sessionId: session_id,
     canWrite: grant?.writable ?? true,
     review(caseId: string, stop: AbortSignal) {
       const current = AbortSignal.any([signal, stop]);

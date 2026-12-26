@@ -127,6 +127,9 @@ def _principal(settings, engine, principal, token, target=migrate.GROUP1):
             need(not conn.execute(text("SELECT EXISTS(SELECT 1 FROM cases)")).scalar_one())
             conn.execute(text("INSERT INTO principals (id,label,token_hash) VALUES (:id,'owner',:digest)"),
                          {"id": principal, "digest": digest})
+            if target == migrate.GROUP5:
+                from services.api.workbench.access import provision
+                provision(conn, principal)
         need(conn.execute(text("SELECT token_hash FROM principals WHERE id=:id"),
                           {"id": principal}).scalar_one() == digest, "pairing_mismatch")
 
@@ -322,6 +325,25 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         yield go, server
 
 
+def rotate_workbench(root, ports):
+    """Offline installation-owner operation. No concurrent application or worker."""
+    from services.api.workbench import access
+    profile.canonical(root)
+    ports.private(root, protected=True)
+    with ports.lock(root):
+        ids = profile.decode(profile.read(root, "personal.json", ports))
+        need(ids.get("edition") == "personal-workbench-v1", "wrong_profile")
+        with _database(root / "core", ids["core"], ports) as settings:
+            engine = db.engine_for(settings)
+            try:
+                with engine.begin() as conn:
+                    db.admit_runtime_connection(settings, engine, conn)
+                    need(db.migration_at(conn) == migrate.GROUP5, "wrong_profile")
+                    access.rotate(conn, access.current(conn, UUID(ids["principal_id"])))
+            finally:
+                engine.dispose()
+
+
 def preflight(port):
     need(1024 <= port <= 65535 and port not in (8787, 8788, 8797, 8798, 8807, 8808, 8817, 8818),
          "reserved_port")
@@ -338,12 +360,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "prepare-investigations", "prepare-defense",
                                            "run", "history-only", "run-defense", "defense-history-only",
-                                           "prepare-review", "run-review", "prepare-workbench", "run-workbench"))
+                                           "prepare-review", "run-review", "prepare-workbench", "run-workbench", "rotate-workbench"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
     try:
         ports = profile.WindowsPorts()
+        if args.action == "rotate-workbench":
+            rotate_workbench(args.root, ports)
+            print("Workspace generation rotated. Reopen the installation and review grants.")
+            return 0
         if args.action in ("prepare", "prepare-investigations", "prepare-defense", "prepare-review", "prepare-workbench"):
             if args.action == "prepare-workbench":
                 preflight(8827 if args.port is None else args.port)

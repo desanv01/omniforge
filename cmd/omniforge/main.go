@@ -44,6 +44,9 @@ func printBanner(addr string) {
 // whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
 // in a function that can *return* rather than os.Exit past its own defers.
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-workbench-recovery-proof" {
+		os.Exit(runWorkbenchRecoveryProof())
+	}
 	os.Exit(run())
 }
 
