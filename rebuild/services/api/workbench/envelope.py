@@ -69,6 +69,7 @@ def prepare(package, defense, review, workbench, *, validators=None):
     base, summary = v4.prepare(package, defense, review)
     portable.validate(workbench, package, defense, review, validators=validators)
     raw = encoded(workbench)
+    encoded_size(len(base), len(raw) + portable.reversals(workbench["records"]) * portable.REVERSAL_BYTES)
     data = frame(base, raw)
     return data, _describe(summary, data, workbench, raw)
 
@@ -103,6 +104,7 @@ def decode(data, *, validators=None):
         package, defense, summary, review = v4.decode(bytes(base))
         portable.validate(workbench, package, strict_json(defense.raw) if validators else None,
                           review, validators=validators)
+        encoded_size(len(base), len(raw) + portable.reversals(workbench["records"]) * portable.REVERSAL_BYTES)
         return package, defense, _describe(summary, wire, workbench, raw), review, workbench
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError, OverflowError, Problem):
         pass

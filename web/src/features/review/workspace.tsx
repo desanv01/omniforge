@@ -10,12 +10,14 @@ import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
 import { trainingFiles, trainingSelection } from "./passages";
+import type { RelationTarget } from "./relations/workspace";
 import type { Scratch } from "./source/changes";
 import type { ReviewDraft } from "./source/findings";
 import { ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
   initialStage?: StageName;
+  relationTarget?: RelationTarget;
   item: CaseRecord;
   origins: Artifact[];
   limit: number;
@@ -37,6 +39,7 @@ export function Review({
   close,
   unsaved,
   initialStage,
+  relationTarget,
 }: Props) {
   const [list, setList] = useState<List>();
   const [opened, setOpened] = useState<string>();
@@ -285,6 +288,7 @@ export function Review({
             item={item}
             origins={origins}
             links={list.entries}
+            relationTarget={relationTarget}
             draft={draft}
             scratch={scratch}
             changeScratch={changeScratch}

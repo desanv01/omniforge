@@ -255,6 +255,15 @@ export function citationFor(row: Hit): Citation {
   return citation.parse(row);
 }
 
+const target = z.object({ selection: id, root: id, label: z.string().trim().min(1) });
+export type PassageTarget = z.infer<typeof target>;
+
+export function passageTargets(raw: unknown): PassageTarget[] {
+  const { targets } = z.object({ targets: z.array(target) }).parse(raw);
+  check(new Set(targets.map((item) => `${item.selection}/${item.root}`)).size === targets.length);
+  return targets;
+}
+
 export async function verifyPassage(raw: unknown, pin: Citation, expected?: string) {
   const result = z.object({ text: z.string().min(1), passage_sha256: hash }).parse(raw);
   const bytes = new TextEncoder().encode(result.text);

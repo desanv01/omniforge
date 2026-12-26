@@ -11,8 +11,8 @@ from . import access, portable
 
 
 def validators():
-    from . import research
-    return dict(research.VALIDATORS)
+    from . import evaluation, passive, research
+    return {**research.VALIDATORS, **passive.VALIDATORS, **evaluation.VALIDATORS}
 
 
 def conflict():
@@ -22,9 +22,10 @@ def conflict():
 def reserved(conn, case_id):
     # JSONB text accounts for spaces and separators. The fixed allowance covers
     # the appendix header and differences in the textual revision length.
-    used, count = conn.execute(text("""SELECT COALESCE(sum(octet_length(entry::text)+2),0), count(*)
+    used, count, pending = conn.execute(text("""SELECT COALESCE(sum(octet_length(entry::text)+2),0), count(*),
+        count(*) FILTER (WHERE entry->>'kind'='promote') - count(*) FILTER (WHERE entry->>'kind'='rollback')
         FROM workbench_records WHERE case_id=:case"""), {"case": case_id}).one()
-    return int(used) + 1024 if count else 0
+    return int(used) + 1024 + int(pending) * portable.REVERSAL_BYTES if count else 0
 
 
 def capture(conn, owner, case_id, revision):
@@ -49,7 +50,7 @@ def preflight_revision(conn, owner, case_id, revision):
     # remains a fixed width and prior record seals carry their original revision.
     if len(str(revision)) != len(str(revision + 1)) and reserved(conn, case_id) >= portable.MAX_BYTES:
         projected = capture(conn, owner, case_id, revision + 1)
-        if len(encoded(projected)) > portable.MAX_BYTES:
+        if len(encoded(projected)) + portable.reversals(projected["records"]) * portable.REVERSAL_BYTES > portable.MAX_BYTES:
             raise ValueError("Workbench appendix would exceed its encoded limit")
 
 
@@ -90,7 +91,7 @@ def commit(conn, owner, package, defense, review, row, *, operation, request):
     before = capture(conn, owner, case.id, case.revision)
     rows = [{k: v for k, v in item.items() if k != "sha256"} for item in before["records"]]
     after = portable.build(case.id, case.revision, [*rows, row])
-    if len(encoded(after)) > portable.MAX_BYTES:
+    if len(encoded(after)) + portable.reversals(after["records"]) * portable.REVERSAL_BYTES > portable.MAX_BYTES:
         raise Problem(413, "workbench_capacity", "validation", "Workbench records exceed 8 MiB.")
     portable.validate(after, package, defense, review, validators=validators())
     scope = access.current(conn, owner, lock=True)

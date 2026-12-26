@@ -16,7 +16,9 @@ import {
   type Mode,
   maxBytes,
   modes,
+  type PassageTarget,
   pageSize,
+  passageTargets,
   project,
   type Results,
   receipt,
@@ -34,6 +36,7 @@ export type ResearchProps = {
   revision: number;
   signal: AbortSignal;
   canWrite?: boolean;
+  openRelation?: (target: { selection: string; root: string }) => void;
   request: (action: string, payload: Record<string, unknown>, write: boolean) => Promise<unknown>;
 };
 type Commit = () => void;
@@ -66,7 +69,7 @@ function available(scope: Scope) {
   return { ...scope, threads, retired: scope.retired + scope.threads.length - threads.length };
 }
 
-export function Research({ caseId, revision, request, signal, canWrite = true }: ResearchProps) {
+export function Research({ caseId, revision, request, signal, canWrite = true, openRelation }: ResearchProps) {
   const [confirmed, setConfirmed] = useState(0);
   const [scope, setScope] = useState<Scope>();
   const [editor, setEditor] = useState("");
@@ -199,6 +202,7 @@ export function Research({ caseId, revision, request, signal, canWrite = true }:
             editing={editing}
             setEditor={setEditor}
             request={request}
+            openRelation={openRelation}
             change={change}
             run={run}
             canWrite={canWrite}
@@ -209,18 +213,102 @@ export function Research({ caseId, revision, request, signal, canWrite = true }:
   );
 }
 
-type Reading = { pin: Citation; text: string; name: string; saved?: string };
+type Reading = { pin: Citation; text: string; name: string; saved?: string; targets: PassageTarget[] };
 type Props = {
   scope: Scope;
   canWrite: boolean;
   request: ResearchProps["request"];
+  openRelation?: ResearchProps["openRelation"];
   run: Run;
   change: Change;
   editing: string;
   setEditor: (id: string) => void;
 };
 
-function Documents({ scope, canWrite, request, run, change, editing, setEditor }: Props) {
+function PassageActions({
+  passage,
+  openRelation,
+  canWrite,
+  change,
+  close,
+}: Pick<Props, "openRelation" | "canWrite" | "change"> & { passage: Reading; close: () => void }) {
+  const [pending, setPending] = useState<PassageTarget>();
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const draft = canWrite && !passage.saved;
+  function keepEditing() {
+    setPending(undefined);
+    requestAnimationFrame(() => editor.current?.querySelector("textarea")?.focus());
+  }
+  function open({ selection, root }: PassageTarget) {
+    openRelation?.({ selection, root });
+  }
+  return (
+    <>
+      {openRelation && (
+        <section aria-label="Passage relationships" className="min-w-0 space-y-2 border-t pt-3">
+          <h5 className="font-medium">Review relationships</h5>
+          {!passage.targets.length && (
+            <p className="text-muted-foreground">No matching selection is available for this passage.</p>
+          )}
+          {pending ? (
+            <ScrollTarget>
+              <div className="space-y-2 rounded-md border border-amber-600/40 bg-amber-500/5 p-3">
+                <p>
+                  Opening <bdi className="font-medium">{pending.label}</bdi> in Review will discard any unsaved note and
+                  expiry for this passage.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" onClick={keepEditing}>
+                    Keep editing
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="h-auto max-w-full whitespace-normal"
+                    onClick={() => open(pending)}
+                  >
+                    Discard draft and open Review
+                  </Button>
+                </div>
+              </div>
+            </ScrollTarget>
+          ) : (
+            <div className="max-h-60 space-y-2 overflow-y-auto empty:hidden">
+              {passage.targets.map((target) => (
+                <Button
+                  key={`${target.selection}/${target.root}`}
+                  type="button"
+                  variant="outline"
+                  className="h-auto w-full min-w-0 justify-start whitespace-normal text-left"
+                  onClick={() => (draft ? setPending(target) : open(target))}
+                >
+                  <span className="min-w-0">
+                    Open relationships · <bdi>{target.label}</bdi>
+                    <span className="block font-mono text-muted-foreground text-xs">
+                      Selection {target.selection.slice(0, 8)} · Start item {target.root.slice(0, 8)}
+                    </span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+      {draft ? (
+        <fieldset ref={editor} disabled={!!pending} className="min-w-0">
+          <legend className="sr-only">New research note</legend>
+          <WriteNote change={change} pin={passage.pin} cancel={close} />
+        </fieldset>
+      ) : (
+        <Button type="button" variant="outline" onClick={close}>
+          Close passage
+        </Button>
+      )}
+    </>
+  );
+}
+
+function Documents({ scope, canWrite, request, run, change, editing, setEditor, openRelation }: Props) {
   const [ids, setIds] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<Mode>("exact");
@@ -277,9 +365,10 @@ function Documents({ scope, canWrite, request, run, change, editing, setEditor }
       const { association_id, start_byte, end_byte } = pin;
       const raw = await request("passage", { association_id, start_byte, end_byte }, false);
       const text = await verifyPassage(raw, pin, expected);
+      const targets = openRelation ? passageTargets(raw) : [];
       return () => {
         if (!saved && canWrite) setEditor("new");
-        setReading({ pin, name, text, saved });
+        setReading({ pin, name, text, saved, targets });
       };
     });
   }
@@ -413,13 +502,13 @@ function Documents({ scope, canWrite, request, run, change, editing, setEditor }
                 <p>Original SHA-256 {passage.pin.sha256}</p>
                 <p>Passage SHA-256 {passage.pin.passage_sha256}</p>
               </div>
-              {canWrite && !passage.saved ? (
-                <WriteNote change={change} pin={passage.pin} cancel={close} />
-              ) : (
-                <Button type="button" variant="outline" onClick={close}>
-                  Close passage
-                </Button>
-              )}
+              <PassageActions
+                passage={passage}
+                canWrite={canWrite}
+                openRelation={openRelation}
+                change={change}
+                close={close}
+              />
             </section>
           </ScrollTarget>
         )}
