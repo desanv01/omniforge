@@ -50,6 +50,11 @@ func (s *Server) confirmCoreSession(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	if !s.oidcSessionAlive(session.ctx, session) {
+		s.owner.revoke(session)
+		w.WriteHeader(403)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain")
 	io.WriteString(w, ownerProof(pair.token, "alive", b, n))
 }

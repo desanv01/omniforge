@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ResetPassword } from "@/features/workbench/recovery/reset";
 import { api } from "@/lib/api";
+import { KeycloakSignIn } from "@/features/workbench/access/login";
 import { auth } from "@/lib/auth";
 
 export default function LoginPage() {
@@ -29,6 +30,13 @@ export default function LoginPage() {
   const [termsOpen, setTermsOpen] = useState(false);
   const [readToEnd, setReadToEnd] = useState(false);
   const termsBodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (window.location.search === "?identity=unavailable") {
+      window.history.replaceState(window.history.state, "", "/login/");
+      setError("Local Keycloak could not be verified. Use your local password.");
+    }
+  }, []);
 
   // 滚动到条款底部（含无需滚动即可完整展示的情况）方可点击「同意」。
   function handleTermsScroll() {
@@ -176,6 +184,7 @@ export default function LoginPage() {
               </Button>
             )}
           </form>
+          {auth.isWorkbench() && <KeycloakSignIn disabled={loading || !!password || !agreed} />}
         </div>
       </div>
 

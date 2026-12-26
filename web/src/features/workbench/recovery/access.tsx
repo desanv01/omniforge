@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedIdentity } from "@/features/workbench/access/identity";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { ChevronDown, KeyRound } from "lucide-react";
@@ -23,6 +24,7 @@ const descriptions = {
 type AccessProps = { session: string; signal: AbortSignal };
 
 function AccessPanel({ session, signal }: AccessProps) {
+  const [local, setLocal] = useState(true);
   const [status, setStatus] = useState<RecoveryStatus>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -147,7 +149,7 @@ function AccessPanel({ session, signal }: AccessProps) {
           Hide factor
         </Button>
       </div>
-      {status && !issued && status.state !== "unavailable" && (
+      {local && status && !issued && status.state !== "unavailable" && (
         <form
           autoComplete="off"
           className="grid gap-3"
@@ -166,6 +168,7 @@ function AccessPanel({ session, signal }: AccessProps) {
           </Button>
         </form>
       )}
+      {!issued && !busy && <LinkedIdentity session={session} signal={signal} onLocal={setLocal} />}
     </div>
   );
 }
