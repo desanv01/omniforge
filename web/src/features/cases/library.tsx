@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { auth } from "@/lib/auth";
 
 import { currentLibraryPage } from "./access";
 import type { Capabilities, CaseRecord, Preview } from "./client";
@@ -38,15 +39,17 @@ function Services({ caps }: { caps: Capabilities }) {
 
 type Mode = "library" | "create" | "restore";
 
-function PackageReview({ review, bytes }: { review: Preview; bytes: number }) {
-  const recovery = review.format === "omniforge-case-v3";
-  const version = recovery
-    ? "Defense recovery · v3"
-    : review.format === "omniforge-case-v2"
-      ? "Investigations · v2"
-      : review.format === "omniforge-case-v1"
-        ? "Case · v1"
-        : "Earlier case package";
+const packageLabels = {
+  "omniforge-case-v1": "Case · v1",
+  "omniforge-case-v2": "Investigations · v2",
+  "omniforge-case-v3": "Defense recovery · v3",
+  "omniforge-case-v4": "Review recovery · v4",
+};
+
+function PackageReview({ review, bytes, reviewEnabled }: { review: Preview; bytes: number; reviewEnabled: boolean }) {
+  const v4 = review.format === "omniforge-case-v4";
+  const recovery = v4 || review.format === "omniforge-case-v3";
+  const version = review.format ? packageLabels[review.format] : "Earlier case package";
   const history = review.contains_investigation_history ?? review.format === "omniforge-case-v2";
   return (
     <section
@@ -82,6 +85,19 @@ function PackageReview({ review, bytes }: { review: Preview; bytes: number }) {
       ) : (
         <p>This package omits Defense history, including comparisons, decisions and operation summaries.</p>
       )}
+      {v4 && (
+        <div className="space-y-1">
+          <p>Review history · {review.review_bytes} bytes</p>
+          <p>
+            Saved records · {review.review_entries} · Evidence links · {review.review_links}
+          </p>
+          <p>
+            Activity receipts · {review.review_activity} · Private drafts excluded · {review.excluded_drafts}
+          </p>
+          <p className="font-mono text-xs">Review SHA-256 · {review.review_sha256}</p>
+        </div>
+      )}
+      {reviewEnabled && !v4 && <p>This earlier format contains no Review history.</p>}
       <p>
         {history
           ? "Saved investigation history is preserved as a record. No AI actions resume."
@@ -145,6 +161,7 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   const ready = caps?.features.cases?.status === "available" && (mode !== "library" || !!records);
   const files = caps?.features.artifacts?.status === "available";
   const defense = caps?.features.defense?.status === "available";
+  const reviewEnabled = defense && auth.isReview() && caps?.features.review?.status === "available";
   const invalidSize = defense && !!file && (file.size === 0 || file.size > 128 * 1024 * 1024);
   const busy = !!work.busy;
   function change(next: Mode) {
@@ -254,8 +271,10 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             {defense && (
               <div className="mt-3 space-y-2 text-sm">
                 <p>
-                  Choose a Defense recovery package (v3, up to 128 MiB) or a case or investigation package (v1 or v2, up
-                  to 96 MiB).
+                  {reviewEnabled
+                    ? "Choose a Review (v4) or Defense (v3) recovery package up to 128 MiB."
+                    : "Choose a Defense recovery package (v3) up to 128 MiB."}{" "}
+                  Case and investigation packages (v1 or v2) can be up to 96 MiB.
                 </p>
                 <p className="rounded-lg border p-3">
                   Packages are unencrypted and may contain private originals, notes and decisions. Use a trusted file
@@ -290,7 +309,7 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             <>
               {defense && file ? (
                 <ScrollTarget>
-                  <PackageReview review={review} bytes={file.size} />
+                  <PackageReview review={review} bytes={file.size} reviewEnabled={reviewEnabled} />
                 </ScrollTarget>
               ) : (
                 <div className="rounded-lg bg-muted/70 p-4">
@@ -341,7 +360,7 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                   file &&
                   !invalidSize &&
                   run("Checking package…", async (api) => {
-                    const preview = await api.preview(file, defense);
+                    const preview = await api.preview(file, defense, reviewEnabled);
                     if (!api.signal.aborted) {
                       setConfirmed(false);
                       setReview(preview);

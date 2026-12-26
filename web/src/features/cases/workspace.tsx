@@ -91,12 +91,14 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const [investigate, setInvestigate] = useState(false);
   const detect = params.get("view") === "detection";
   const reviewing = params.get("view") === "review" && auth.isReview();
+  const [openExports, setOpenExports] = useState(false);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const unsaved = useRef(false);
-  function switchPanel(next: "notes" | "investigate" | "detection" | "review") {
+  function switchPanel(next: "notes" | "investigate" | "detection" | "review", exports = false) {
     if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
       return;
     setInvestigate(next === "investigate");
+    setOpenExports(exports);
     if (detect !== (next === "detection") || reviewing !== (next === "review")) {
       const url = new URL(window.location.href);
       if (next === "detection" || next === "review") url.searchParams.set("view", next);
@@ -268,21 +270,29 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
             <Button variant="outline" size="icon" aria-label="Refresh case" disabled={busy} onClick={load}>
               <RefreshCw />
             </Button>
-            <Button
-              variant="outline"
-              disabled={blocked || incomplete}
-              onClick={() => run("Preparing report…", (api) => api.download(id, "report.md", item.revision))}
-            >
-              <FileDown />
-              Download report
-            </Button>
-            <Button
-              disabled={blocked || incomplete}
-              onClick={() => run("Preparing package…", (api) => api.download(id, "package", item.revision))}
-            >
-              <Download />
-              Download package
-            </Button>
+            {auth.isReview() ? (
+              <Button disabled={busy || !state.review} onClick={() => switchPanel("review", true)}>
+                <FileDown /> Report & recovery
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={blocked || incomplete}
+                  onClick={() => run("Preparing report…", (api) => api.download(id, "report.md", item.revision))}
+                >
+                  <FileDown />
+                  Download report
+                </Button>
+                <Button
+                  disabled={blocked || incomplete}
+                  onClick={() => run("Preparing package…", (api) => api.download(id, "package", item.revision))}
+                >
+                  <Download />
+                  Download package
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -292,11 +302,9 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           original data.
           {auth.isDefense() && (
             <strong className="mt-1 block text-foreground">
-              The standard v1 package omits comparisons, decisions, advisories, investigations, saved versions and
-              operations.{" "}
-              {state.review
-                ? "Review links block both v1 case packages and v3 recovery packages. Keep your local Review profile."
-                : "Keep your Defense profile to preserve them."}
+              {auth.isReview()
+                ? "Use Report & recovery to preview a redacted summary or a private v4 package with Defense and Review history."
+                : "The standard v1 package omits Defense history. Use Detection recovery to preserve it."}
             </strong>
           )}
         </p>
@@ -309,7 +317,9 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       )}
       {state.partial && <Notice>Showing a partial evidence list. This case exceeds the portable package limit.</Notice>}
       {!detect && !reviewing && incomplete && (
-        <Notice>Export is unavailable. Check publication status, unresolved citations and package limits.</Notice>
+        <Notice>
+          Package export is unavailable. Check publication status, unresolved citations and package limits.
+        </Notice>
       )}
       {pending && <Notice>{pending}</Notice>}
       <Feedback work={work} />
@@ -358,6 +368,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       {reviewing && state.review && (
         <Review
           {...props}
+          initialStage={openExports ? "Report & recovery" : undefined}
           item={item}
           origins={origins}
           limit={limit}

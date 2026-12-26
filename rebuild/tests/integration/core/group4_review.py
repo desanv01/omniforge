@@ -9,7 +9,7 @@ from sqlalchemy import text
 from infra.core import migrate
 from services.api import db
 from services.api.app import create_app
-from tests.integration.core import group1_cases as cases
+from tests.integration.core import group1_cases as cases, group3_recovery as recovery
 from tests.integration.core.group3_defense import BINDING, Witness, post
 
 
@@ -147,9 +147,15 @@ def source_journey(http, path, engine, pin, link):
     work(12, "relation_verify", verify)
     for key in ("reportSha256", "report_sha256"):
         work(12, "relation_verify", dict(verify, **{key: "0"*64}), status=409)
+    redacted = work(12, "report", {})
+    cases.require(redacted["counts"]["copies"] == 2 and "Handbook" not in str(redacted), "report privacy")
+    proof = recovery.review(http, path, 3)
+    cases.require(proof["format"] == "omniforge-case-v4" and proof["review_entries"] == 11, "v4 counts")
+    package = recovery.download(http, path, proof)
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM review_locations WHERE record_id=:id"), {"id": right})
     work(12, "relation_verify", verify, status=409)
+    recovery.download(http, path, proof, status=409)
     access = cases.ok(http.get(path + "/review/links"), 200, "new scope").json()["access_revision"]
     hidden = work(12, "relation_view", query)
     cases.require(right not in hidden["payload"] and edge not in hidden["payload"], "hidden evidence omitted")
@@ -163,6 +169,55 @@ def source_journey(http, path, engine, pin, link):
             work(12, "source_review", dict(decision, revision=2), status=404)
         else:
             work(12, "source_scan", dict(snapshot_id=snapshot), status=404)
+
+
+    return package
+
+
+def restore(profile, package):
+    from unittest.mock import patch
+    from services.api.review import portable
+    digest = sha256(package).hexdigest()
+    with client(profile, Witness()) as http:
+        from services.api.review import envelope
+        from services.api.defense.engine_inputs import encoded
+        recovery._send(http, package[:-1]+b"!", status=422)
+        offset = package.index(envelope.BASE) + len(envelope.BASE)
+        _, _, _, appendix = envelope.decode(package)
+        broken = appendix["links"][0]
+        broken["page_sha256"] = "0"*64
+        for item in (broken, appendix):
+            del item["sha256"]
+            item["sha256"] = portable._hash(item)
+        import json
+        length = json.loads(package[len(envelope.PREFIX):offset-len(envelope.BASE)])["base_bytes"]
+        forged = envelope.frame(package[offset:offset+length], encoded(appendix))
+        recovery._send(http, forged, status=422)
+        with profile[1].connect() as c:
+            cases.require(not c.execute(text("SELECT EXISTS(SELECT FROM case_restore)")).scalar_one(),
+                          "invalid history did not reserve destination")
+            cases.require(not c.execute(text("SELECT EXISTS(SELECT FROM cases) OR EXISTS(SELECT FROM case_grants)"
+                                             " OR EXISTS(SELECT FROM artifacts)")).scalar_one(), "empty destination")
+        proof = recovery._send(http, package)
+        cases.require(proof["sha256"] == digest and proof["format"] == "omniforge-case-v4", "restore pin")
+        recovery._send(http, package, confirm="0"*64, status=409)
+        original = portable.install
+
+        def interrupted(*args):
+            original(*args)
+            raise OSError("synthetic interruption")
+
+        with patch.object(portable, "install", side_effect=interrupted):
+            recovery._send(http, package, confirm=digest, status=503)
+        recovery._empty(profile)
+        result = recovery._send(http, package, confirm=digest, status=201)
+        replay = recovery._send(http, package, confirm=digest, status=201)
+        cases.require(replay == result, "restore retry")
+        path = cases.CASES + "/" + result["id"]
+        after = recovery.review(http, path, 3)
+        cases.require(after["review_sha256"] == proof["review_sha256"], "verified semantic recovery")
+        page = cases.ok(http.get(path + "/review/links"), 200, "restored access").json()
+        cases.require(len(page["items"]) == 1, "restored citation")
 
 
 def journey(profile):
@@ -181,7 +236,8 @@ def journey(profile):
         ok(http.get(path + "/defense/overview"), 200, "preserved Defense")
         page = attach(http, path, 1, "handbook.html", "<p>Review ready</p>\r\n<p>Café · Review ready</p>".encode())
         source = attach(http, path, 2, "handbook.py", 'from math import *\na = "Review ready"\nb = "Café · Review ready"\n'.encode())
-        ok(http.get(path + "/recovery-review?expected_revision=3"), 200, "before link")
+        early = recovery.review(http, path, 3)
+        ok(http.get(path + "/report.md"), 409, "redacted reports only")
         access = ok(http.get(url), 200, "initial access").json()["access_revision"]
         body = dict(expected_revision=3, access_revision=access, reason="Check the second status label.", page=page, member=source)
         post(http, url, dict(body, expected_revision=2), status=409)
@@ -192,6 +248,10 @@ def journey(profile):
             params = {"case": case["id"], "owner": owner}
             conn.execute(text("DELETE FROM case_grants WHERE case_id=:case AND principal_id=:owner"), params)
             conn.execute(text("INSERT INTO case_grants(case_id,principal_id,can_write) VALUES (:case,:owner,true)"), params)
+        fresh = recovery.review(http, path, 3)
+        check(early["sha256"] == fresh["sha256"] and early["confirmation"] != fresh["confirmation"],
+              "download approval pinned to grant")
+        recovery.download(http, path, early, status=409)
         post(http, url, body, status=409)
         body["access_revision"] = ok(http.get(url), 200, "fresh selection").json()["access_revision"]
         check(body["access_revision"] != access, "grant generation")
@@ -204,10 +264,10 @@ def journey(profile):
                   and rec["passage_sha256"] == sha256(b"Review ready").hexdigest(), "exact linked passage")
         check(post(http, url, body, key, 201) == saved, "idempotent save")
         post(http, url, dict(body, reason="Different."), key, 409)
-        for route in ("/package", "/recovery-review?expected_revision=3"):
+        for route in ("/package",):
             denied = ok(http.get(path + route), 409, "no lossy package")
             check(b"review_package_required" in denied.content, "explain export limit")
-        source_journey(http, path, engine, source, saved["id"])
+        package = source_journey(http, path, engine, source, saved["id"])
         attach(http, path, 3, "extra.txt", b"Review ready")
     with client(profile, witness) as http:
         detail = url + "/" + saved["id"]
@@ -229,6 +289,27 @@ def journey(profile):
             check(b"Review ready" not in denied.content and saved["id"] not in denied.text, "revocation privacy")
 
 
+    return package
+
+
+def legacy(profile, version):
+    from services.api.review import envelope
+    test = recovery.fixtures.RecoveryTests()
+    test.setUp()
+    raw = {1: test.base.encode(), 2: test.with_history.encode(), 3: test.wire}[version]
+    with client(profile, Witness()) as http:
+        proof = recovery._send(http, raw)
+        cases.require(proof["format"] == f"omniforge-case-v{version}", "legacy format")
+        case = recovery._send(http, raw, confirm=proof["sha256"], status=201)
+        path = cases.CASES + "/" + case["id"]
+        preview = recovery.review(http, path, case["revision"])
+        package, appendix, _, extra = envelope.decode(recovery.download(http, path, preview))
+        cases.require(package.encode() == (test.with_history if version == 2 else test.base).encode(),
+                      "preserved inert history")
+        cases.require(not extra["records"] and not extra["activity"] and
+                      appendix.operation_count == (1 if version == 3 else 0), "no resumed operation")
+
+
 def main():
     ci = cases.ci
     root, settings, url, container = ci.ci_environment()
@@ -236,7 +317,14 @@ def main():
     with cases.profile(root, url, container, cluster) as profile:
         migrate.upgrade(migrate.GROUP3, settings=profile[0], engine=profile[1])
         migrate.upgrade(migrate.GROUP4, settings=profile[0], engine=profile[1])
-        journey(profile)
+        package = journey(profile)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP4, settings=target[0], engine=target[1])
+        restore(target, package)
+    for version in (1, 2, 3):
+        with cases.profile(root, url, container, cluster) as target:
+            migrate.upgrade(migrate.GROUP4, settings=target[0], engine=target[1])
+            legacy(target, version)
     print("Review migration, exact links, replay, restart and revocation passed")
 
 

@@ -73,6 +73,17 @@ function Contents({ checked: p }: { checked: RecoveryPreview }) {
 export function Recovery(props: ResearchProps) {
   const { item, overview, canEdit } = props;
   if (overview.case_id !== item.id) return null;
+  if (auth.isReview()) {
+    return (
+      <section aria-label="Private case recovery" className="max-w-prose space-y-2 text-sm">
+        <h3 className="font-semibold text-base">Private recovery package</h3>
+        <p>
+          Open Review and choose Report & recovery to preview the unencrypted v4 package. It includes this case, Defense
+          history and saved Review records. Private drafts stay on this profile.
+        </p>
+      </section>
+    );
+  }
   return <Export key={[item.id, item.revision, canEdit, overview.can_write].join("/")} {...props} />;
 }
 
@@ -162,11 +173,6 @@ function Export({ item, work }: ResearchProps) {
           Save this case with its original evidence and defense history. The package is unencrypted. For a redacted
           summary, use Case report. To restore a package, use Restore in Cases on a compatible profile.
         </p>
-        {auth.isReview() && (
-          <p className="font-medium">
-            Review links block both v1 case packages and v3 recovery packages. Keep your local Review profile.
-          </p>
-        )}
       </div>
       <Button ref={trigger} type="button" className="h-auto min-h-8 max-w-full whitespace-normal" onClick={() => run()}>
         <FileArchive aria-hidden />

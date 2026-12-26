@@ -1,6 +1,6 @@
 """Immutable local citations. All reads and appends use the locked case grant."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -29,6 +29,21 @@ def invalid():
                   "Select a complete UTF-8 passage in a supported page and Python member.")
 
 
+@dataclass(frozen=True)
+class PreviewBytes:
+    """A decoded package, never a directory or a fallback for a missing file."""
+    blobs: dict[str, bytes]
+
+
+def original_bytes(root, artifact):
+    if not isinstance(root, PreviewBytes):
+        return portable.blob_bytes(root, artifact)
+    raw = root.blobs.get(artifact.sha256)
+    if raw is None or len(raw) != artifact.bytes or sha256(raw).hexdigest() != artifact.sha256:
+        raise ValueError("Unverified original")
+    return raw
+
+
 def passage(root, origin, pin, *, member):
     """Verify the whole committed blob before slicing. Never parse or render markup or code."""
     if origin.id != pin.association_id or origin.publication_status != "committed":
@@ -46,7 +61,7 @@ def passage(root, origin, pin, *, member):
     elif not name.lower().endswith((".html", ".htm", ".txt")):
         invalid()
     try:
-        raw = portable.blob_bytes(root, case_package.artifact_for(origin))
+        raw = original_bytes(root, case_package.artifact_for(origin))
     except (OSError, ValueError):
         raise Problem(503, "artifact_unavailable", "storage", "Original bytes failed verification.") from None
     selected = raw[pin.start_byte:pin.end_byte]
@@ -157,8 +172,12 @@ class Links:
         page, member = self.resolve(request)
         saved = wire.SavedLink(request=request, page_sha256=page.passage_sha256,
                                member_sha256=member.passage_sha256)
+        latest = self.conn.execute(text("""SELECT created_at FROM review_links
+            WHERE case_id=:case ORDER BY created_at DESC LIMIT 1"""),
+            {"case": self.case_id}).mappings().one_or_none()
+        created = append_time(datetime.now(timezone.utc), latest["created_at"] if latest else None)
         link = wire.Link(id=uuid4(), case_id=self.case_id, case_revision=self.revision,
-                         created_at=datetime.now(timezone.utc), reason=request.reason, page=page, member=member)
+                         created_at=created, reason=request.reason, page=page, member=member)
         self.conn.execute(text("""INSERT INTO review_links
             (id,case_id,owner_id,case_revision,created_at,key_hash,request_hash,page_id,member_id,body)
             VALUES (:id,:case,:owner,:revision,:created,:key,:digest,:page,:member,CAST(:body AS jsonb))"""),
@@ -166,3 +185,13 @@ class Links:
              "key": key_hash, "digest": fingerprint, "page": page.association_id,
              "member": member.association_id, "body": saved.model_dump_json()})
         return link
+
+
+def append_time(now, latest):
+    """The case write lock protects the stream head across this append."""
+    if latest is None or now > latest:
+        return now
+    try:
+        return latest.astimezone(timezone.utc) + timedelta(microseconds=1)
+    except OverflowError:
+        raise Problem(409, "review_time_limit", "conflict", "Review history has reached its time limit.") from None

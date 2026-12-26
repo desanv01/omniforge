@@ -56,16 +56,32 @@ class _Supplement:
     session: store.Session
     revision: int
     checked: archive.Validated | None
+    review: dict | None = None
+
+    def workspace(self, conn):
+        from services.api.review.journal import Journal as ReviewJournal
+        from services.api.review.routes import _locked
+        return ReviewJournal(_locked(conn, self.session.root, self.session.principal, self.session.case_id))
 
     def check(self):
         self.session.check()
 
+    def preflight(self, conn, blobs):
+        from services.api.review.store import PreviewBytes
+        replace(self, session=replace(self.session, root=PreviewBytes(blobs))).install(conn)
+
     def install(self, conn):
         if self.checked is not None:
             archive.insert(store.Log(conn, self.session, self.revision, True), self.checked)
+        if self.review is not None:
+            from services.api.review import portable
+            portable.install(self.workspace(conn), self.review)
         self.check()
 
     def verify(self, conn):
+        if self.review is not None:
+            from services.api.review import portable
+            portable.verify(self.workspace(conn), self.review)
         if self.checked is not None:
             try:
                 archive.verify(store.Log(conn, self.session, self.revision, False), self.checked)
@@ -74,13 +90,15 @@ class _Supplement:
 
 
 def _capture(log, journal):
-    if log.session.schema == db.GROUP4_MIGRATION:
-        from services.api.review.capacity import require_legacy_export
-        require_legacy_export(log.conn, log.case_id)
     case = case_restore.current_case(log.conn, log.session.principal, log.case_id)
     package = case_restore.read_package(log.conn, log.session.root, case)
     history = journal.restored_history(log.case_id, conn=log.conn)
-    return replace(package, history=history), archive.export(log)
+    result = replace(package, history=history), archive.export(log)
+    if log.session.schema != db.GROUP4_MIGRATION:
+        return result
+    from services.api.review import portable
+    workspace = _Supplement(log.session, log.case_revision, None).workspace(log.conn)
+    return (*result, portable.capture(workspace), workspace.links.access_revision)
 
 
 def _export(engine, root, context, request, case_id, revision, expected=None):
@@ -89,15 +107,24 @@ def _export(engine, root, context, request, case_id, revision, expected=None):
         with session.transaction() as log:
             if log.case_revision != revision:
                 store.stale()
-            package, appendix = _capture(log, history)
+            captured = _capture(log, history)
         # Parsing, reproducibility checks and serialization hold no case lock.
-        data, summary = recovery.prepare(package, appendix)
-        if expected is not None and not compare_digest(expected, summary.sha256):
+        if session.schema == db.GROUP4_MIGRATION:
+            from services.api.review import envelope
+            data, summary = envelope.prepare(*captured[:3])
+            # The download token is scoped to this preview. Neither the session
+            # nor the local grant generation is part of the portable file.
+            approval = db.digest(["review-download-v1", str(session.principal.principal_id),
+                                  session.binding, str(captured[3]), summary.sha256])
+            summary = summary.model_copy(update={"confirmation": approval})
+        else:
+            data, summary = recovery.prepare(*captured)
+        if expected is not None and not compare_digest(expected, summary.confirmation):
             store.stale()
         # A review, exposure or operation can change without bumping the
         # revision of the parent case. Verify all sections before release.
         with session.transaction() as log:
-            if log.case_revision != revision or _capture(log, history) != (package, appendix):
+            if log.case_revision != revision or _capture(log, history) != captured:
                 store.stale()
     except (ValueError, OSError, RecursionError, OverflowError):
         raise Problem(409, "case_not_portable", "conflict",
@@ -110,11 +137,15 @@ def _export(engine, root, context, request, case_id, revision, expected=None):
     })
 
 
-def _decode(data, expected):
+def _decode(data, expected, review_edition=False):
     fingerprint = sha256(data).hexdigest()
     if expected is not None and not compare_digest(fingerprint, expected):
         raise Problem(409, "package_changed", "conflict", "The package changed after review.")
     try:
+        if review_edition:
+            from services.api.review import envelope
+            if data.startswith(envelope.PREFIX):
+                return envelope.decode(data)
         if data.startswith(recovery.PREFIX):
             checked = recovery.decode(data, allow_history=True)
             if checked.sha256 != fingerprint:
@@ -132,7 +163,7 @@ def _decode(data, expected):
     raise Problem(422, "invalid_package", "validation", "Package is incomplete, changed or unsupported.")
 
 
-async def _incoming(request, expected=None):
+async def _incoming(request, expected=None, *, review_edition=False):
     types = request.headers.getlist("content-type")
     if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
         raise Problem(415, "json_required", "validation", "Select a case JSON package.")
@@ -141,14 +172,20 @@ async def _incoming(request, expected=None):
         if len(data) + len(chunk) > recovery.MAX_PACKAGE:
             raise Problem(413, "package_too_large", "validation", "Package exceeds 128 MiB.")
         data.extend(chunk)
-    return await run_in_threadpool(_decode, data, expected)
+    return await run_in_threadpool(_decode, data, expected, review_edition)
 
 
-def mount(app, engine, root, principal, idem, save_idem, package_schema):
+def mount(app, engine, root, principal, idem, save_idem, package_schema, *, review_edition=False):
+    outbound = recovery.Preview
+    incoming = recovery.Preview | EarlierPackage
+    if review_edition:
+        from services.api.review import envelope
+        outbound = envelope.Preview
+        incoming = envelope.Preview | incoming
     pin = Header(alias="X-OmniForge-Package-SHA256", pattern=case_package.HASH)
     key_header = Header(alias="Idempotency-Key", min_length=1, max_length=128)
 
-    @app.get("/api/v1/cases/{case_id}/recovery-review", response_model=recovery.Preview,
+    @app.get("/api/v1/cases/{case_id}/recovery-review", response_model=outbound,
              operation_id="review_defense_recovery")
     def review_export(request: Request, case_id: UUID, expected_revision: int = Query(ge=1),
                       context=Depends(principal)):
@@ -163,9 +200,9 @@ def mount(app, engine, root, principal, idem, save_idem, package_schema):
         return _export(engine(), root, context, request, case_id, expected_revision, expected)
 
     def apply(request, context, content, key=None):
-        package, appendix, preview = content
+        package, appendix, preview = content[:3]
         session, journal = _scope(engine(), root, context, request, preview.case_id)
-        extra = _Supplement(session, preview.revision, appendix)
+        extra = _Supplement(session, preview.revision, appendix, content[3] if len(content) == 4 else None)
         extra.check()
         args = (session.engine, root, context, package, preview.sha256)
         if key is None:
@@ -176,10 +213,10 @@ def mount(app, engine, root, principal, idem, save_idem, package_schema):
         extra.check()
         return result
 
-    @app.post("/api/v1/cases/restore/preview", response_model=recovery.Preview | EarlierPackage,
+    @app.post("/api/v1/cases/restore/preview", response_model=incoming,
               operation_id="review_case_restore", openapi_extra=package_schema)
     async def review(request: Request, context=Depends(principal)):
-        return await run_in_threadpool(apply, request, context, await _incoming(request))
+        return await run_in_threadpool(apply, request, context, await _incoming(request, review_edition=review_edition))
 
     @app.post("/api/v1/cases/restore", status_code=201, response_model=Case,
               operation_id="restore_case_package", openapi_extra=package_schema)
@@ -187,4 +224,4 @@ def mount(app, engine, root, principal, idem, save_idem, package_schema):
         if (len(request.headers.getlist("x-omniforge-package-sha256")) != 1
                 or len(request.headers.getlist("idempotency-key")) != 1):
             store.stale()
-        return await run_in_threadpool(apply, request, context, await _incoming(request, expected), key)
+        return await run_in_threadpool(apply, request, context, await _incoming(request, expected, review_edition=review_edition), key)

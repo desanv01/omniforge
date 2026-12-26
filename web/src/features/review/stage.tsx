@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 
-import { Activity as ActivityIcon, AppWindow, FileCode2, Link2, ListChecks, Network, RefreshCw } from "lucide-react";
+import {
+  Activity as ActivityIcon,
+  AppWindow,
+  FileArchive,
+  FileCode2,
+  Link2,
+  ListChecks,
+  Network,
+  RefreshCw,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Artifact, CaseRecord } from "@/features/cases/client";
@@ -9,13 +18,22 @@ import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common
 import type { EvidenceLink } from "./api";
 import { Browser } from "./browser";
 import { Relationships } from "./relations/workspace";
+import { Reports } from "./reports";
 import { Source } from "./source/catalog";
 import type { DraftMemory } from "./source/editor";
 import { Findings, type ReviewDraft } from "./source/findings";
 import { activityPage, type Stage, useStage } from "./stage-client";
 
-const stages = ["Linked evidence", "Browser", "Source", "Findings", "Relationships", "Activity"] as const;
-const icons = [Link2, AppWindow, FileCode2, ListChecks, Network, ActivityIcon];
+const stages = [
+  "Linked evidence",
+  "Browser",
+  "Source",
+  "Findings",
+  "Relationships",
+  "Activity",
+  "Report & recovery",
+] as const;
+const icons = [Link2, AppWindow, FileCode2, ListChecks, Network, ActivityIcon, FileArchive];
 export type StageName = (typeof stages)[number];
 export function StageTabs({ active, change }: { active: StageName; change: (name: StageName) => void }) {
   return (
@@ -174,6 +192,9 @@ export function ReviewStage(props: StageProps) {
       )}
       {data && stage === "Relationships" && <Relationships stage={{ ...work, data }} links={props.links} />}
       {data && stage === "Activity" && <Activity key={data.version} stage={{ ...work, data }} />}
+      {data && stage === "Report & recovery" && (
+        <Reports stage={{ ...work, data }} api={props.api} item={props.item} accessRevision={props.accessRevision} />
+      )}
     </div>
   );
 }

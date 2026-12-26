@@ -8,7 +8,6 @@ from pydantic import Field
 
 from infra.source import verify_bundle
 from packages.contracts.evidence.models import Provenance
-from packages.contracts.export import portable
 from packages.contracts.source import snapshot as source
 from services.api import case_package, case_workspace, db
 from services.api.ai_disclosure import PRIVATE, compact
@@ -18,7 +17,7 @@ from services.api.errors import Problem
 from services.api.source.preview_catalog import MAX_RECORDS
 from . import journal, source_quality
 from .contracts import NewLink
-from .store import unavailable
+from .store import original_bytes, unavailable
 
 READS = {"source_preview", "source_read", "source_locate"}
 ACTIONS = READS | {"source_commit", "source_scan", "source_review"}
@@ -77,7 +76,7 @@ def _origin(j, pin, limit):
     if item.bytes > limit:
         _limit()
     try:
-        return item, portable.blob_bytes(j.links.root, case_package.artifact_for(item))
+        return item, original_bytes(j.links.root, case_package.artifact_for(item))
     except (ValueError, OSError):
         raise Problem(503, "artifact_unavailable", "storage", "Original bytes failed verification.") from None
 
