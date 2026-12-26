@@ -68,8 +68,8 @@ export function Origins({
             />
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {review ? "UTF-8 text, JSONL, HTML or Python" : "UTF-8 text or JSONL"} · {size(limit)} per file. Capture
-            time remains unknown. Each upload creates a distinct origin.
+            {review ? "UTF-8 text, JSONL, JSON source bundles, HTML or Python" : "UTF-8 text or JSONL"} · {size(limit)}{" "}
+            per file. Capture time remains unknown. Each upload creates a distinct origin.
           </p>
           {!!files.length && (
             <>

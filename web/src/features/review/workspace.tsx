@@ -15,6 +15,7 @@ import type { ReviewDraft } from "./source/findings";
 import { ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
+  initialStage?: StageName;
   item: CaseRecord;
   origins: Artifact[];
   limit: number;
@@ -25,13 +26,24 @@ type Props = WorkspaceProps & {
 };
 type List = { version: number; accessRevision: string; entries: EvidenceLink[] };
 
-export function Review({ api, deny, item, origins, limit, accessVersion, update, close, unsaved }: Props) {
+export function Review({
+  api,
+  deny,
+  item,
+  origins,
+  limit,
+  accessVersion,
+  update,
+  close,
+  unsaved,
+  initialStage,
+}: Props) {
   const [list, setList] = useState<List>();
   const [opened, setOpened] = useState<string>();
   const [left, setLeft] = useState<Preview>();
   const [right, setRight] = useState<Preview>();
   const [reason, setReason] = useState("");
-  const [stage, setStage] = useState<StageName>("Linked evidence");
+  const [stage, setStage] = useState<StageName>(initialStage ?? "Linked evidence");
   const [recording, setRecording] = useState<File>();
   const [draft, changeDraft] = useState<ReviewDraft>();
   const [scratch, changeScratch] = useState<Scratch>();
@@ -373,8 +385,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="min-w-0 flex-1 basis-64 text-muted-foreground text-xs">
-                    Links stay in this local preview profile. Saving a link blocks both v1 case packages and v3 recovery
-                    packages for this case.
+                    Use Report & recovery to save these links with their original evidence in a private v4 package.
                   </p>
                   <Button
                     disabled={!!busy || !left?.selection || !right?.selection || !reason.trim() || entries.length >= 32}

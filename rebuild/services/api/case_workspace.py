@@ -195,11 +195,13 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, def
     @app.get("/api/v1/cases/{case_id}/report.md", response_class=Response,
              operation_id="download_case_report", responses={200: {"content": {"text/markdown": {}}}})
     def report(case_id: UUID, context=Depends(principal), expected_revision: int | None = Query(None, ge=1)):
+        if review_edition:
+            raise Problem(409, "review_report_required", "conflict", "Preview a redacted report in Review.")
         return _download(engine(), root, context, case_id, expected_revision, report=True)
 
     if defense:
         from services.api.defense import package_routes
-        package_routes.mount(app, engine, root, principal, idem, save_idem, package_schema)
+        package_routes.mount(app, engine, root, principal, idem, save_idem, package_schema, review_edition=review_edition)
         return
 
     @app.post("/api/v1/cases/restore/preview", response_model=archive.Preview,

@@ -48,7 +48,14 @@ def preflight(conn, case_id, owner, revision):
         store.corrupt()
     try:
         snapshot = case_restore.snapshot(conn, Case.model_validate(dict(row)))
-        if _base_size(snapshot, archived["history"] if archived is not None else None) <= case_package.MAX_PACKAGE:
+        base = _base_size(snapshot, archived["history"] if archived is not None else None)
+        from services.api import db
+        if db.migration_at(conn) == db.GROUP4_MIGRATION:
+            from services.api.review import capacity
+            size, _ = capacity.reserved(conn, case_id)
+            if size > capacity.budget(conn, case_id, owner, base_bytes=base):
+                store.capacity()
+        if base <= case_package.MAX_PACKAGE:
             return
     except (ValueError, TypeError, OverflowError, RecursionError):
         pass

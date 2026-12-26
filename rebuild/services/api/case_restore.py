@@ -206,6 +206,21 @@ def review(engine, root, context, package, fingerprint, *, ai_journal=None, supp
     with engine.begin() as conn:
         state = _admit_destination(conn, root, context, package, fingerprint,
                                    review=True, ai_journal=ai_journal)
+        if state == "reviewed" and getattr(supplement, "review", None) is not None:
+            # Prove the actual serializers, permissions, chronology and capacity
+            # against the decoded originals before reserving a destination.
+            # No file is staged. A failure also rolls back the outer review.
+            trial = conn.begin_nested()
+            try:
+                _insert(conn, package, context.principal_id)
+                if package.history is not None:
+                    ai_journal.restore_history(package.snapshot.case.id, package.history, conn=conn)
+                supplement.preflight(conn, package.blobs)
+            except (SQLAlchemyError, ValueError, Problem, OSError, KeyError, TypeError):
+                raise Problem(422, "invalid_package", "validation",
+                              "The recovery history does not match the case or its originals.") from None
+            finally:
+                trial.rollback()
         if state == "committed":
             _readback(conn, root, context, package, ai_journal=ai_journal)
             if supplement is not None:

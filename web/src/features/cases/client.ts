@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { recoveryDetails } from "@/features/review/reports-data";
 import type { DefensiveCase, DefensiveCaseSummary } from "@/lib/defensive-api";
 
 // The embedded Next export builds with web/ as its entire context. Keep these
@@ -136,7 +137,13 @@ const recovery = preview
       p.contains_investigation_history === (p.base_format === "omniforge-case-v2"),
   );
 const defensePreview = z.union([recovery, incoming]);
-export type RecoveryPreview = z.infer<typeof recovery>;
+const reviewRecovery = recoveryDetails
+  .safeExtend({ case_id: id, base_format: recovery.shape.base_format })
+  .strict()
+  .refine((p) => p.contains_investigation_history === (p.base_format === "omniforge-case-v2"));
+const reviewPreview = z.union([reviewRecovery, defensePreview]);
+const recoveryPreview = z.union([reviewRecovery, recovery]);
+export type RecoveryPreview = z.infer<typeof recoveryPreview>;
 export type Preview =
   | (z.infer<typeof preview> & {
       format?: "omniforge-case-v1" | "omniforge-case-v2";
@@ -178,9 +185,11 @@ function problem(status: number, code?: unknown) {
     return new CaseError("Review access changed. Reload saved links and select both passages again.", status);
   if (code === "review_package_required")
     return new CaseError(
-      "Review links block both v1 case packages and v3 recovery packages. Keep this local Review profile to preserve the case.",
+      "This case requires v4 recovery. Open Review and choose Report & recovery to preview the package.",
       status,
     );
+  if (code === "review_recovery")
+    return new CaseError("Review history could not be verified. Check Activity and access before retrying.", status);
   if (code === "review_stale")
     return new CaseError(
       "The originals changed. Close Review and refresh the case before selecting both passages again.",
@@ -661,19 +670,25 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       const prefix = historic ? "defensive-case-" : kind === "investigation-package" ? "investigations-" : "case-";
       saveFile(blob, prefix + caseId + (kind === "report.md" ? ".md" : ".json"));
     },
-    async reviewRecovery(caseId: string, version: number, stop?: AbortSignal) {
+    async reviewRecovery(
+      caseId: string,
+      version: number,
+      stop?: AbortSignal,
+      edition: "defense" | "review" = "defense",
+    ) {
       const active = stop ? AbortSignal.any([signal, stop]) : signal;
       const path = `${base}/${id.parse(caseId)}/recovery-review?expected_revision=${revision.parse(version)}`;
-      const checked = await read(active, path, recovery);
+      const checked =
+        edition === "review" ? await read(active, path, reviewRecovery) : await read(active, path, recovery);
       verify(checked.case_id === caseId && checked.revision === version);
       active.throwIfAborted();
       return checked;
     },
     async downloadRecovery(checked: RecoveryPreview, stop?: AbortSignal) {
       const active = stop ? AbortSignal.any([signal, stop]) : signal;
-      const pin = recovery.parse(checked);
+      const pin = recoveryPreview.parse(checked);
       const path = `${base}/${pin.case_id}/recovery-package?expected_revision=${pin.revision}`;
-      const response = await request(active, path, { headers: { "X-OmniForge-Package-SHA256": pin.sha256 } });
+      const response = await request(active, path, { headers: { "X-OmniForge-Package-SHA256": pin.confirmation } });
       verify(response.headers.get("X-OmniForge-Package-SHA256") === pin.sha256);
       const blob = await response.blob();
       active.throwIfAborted();
@@ -685,7 +700,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       active.throwIfAborted();
       return { blob, filename: `recovery-${pin.case_id}.json` };
     },
-    async preview(file: File, defenseEnabled = false): Promise<Preview> {
+    async preview(file: File, defenseEnabled = false, reviewEnabled = false): Promise<Preview> {
       const limit = defenseEnabled ? recoveryMax : packageMax;
       if (file.size === 0 || file.size > limit)
         throw new CaseError(`Choose a case package of up to ${limit / 1048576} MiB.`);
@@ -693,7 +708,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       const options = { method: "POST", body: file, headers: { "Content-Type": "application/json" } };
       const path = `${base}/restore/preview`;
       const checked: Preview = defenseEnabled
-        ? await read(signal, path, defensePreview, options)
+        ? await read<Preview>(signal, path, reviewEnabled ? reviewPreview : defensePreview, options)
         : await read(signal, path, preview, options);
       verify(
         sum === checked.sha256 &&

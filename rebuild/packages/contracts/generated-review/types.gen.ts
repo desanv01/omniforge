@@ -3616,6 +3616,112 @@ export type ServicesApiReviewContractsLink = {
     schema_version?: 1;
 };
 
+/**
+ * Preview
+ */
+export type ServicesApiReviewEnvelopePreview = {
+    /**
+     * Appendix Bytes
+     */
+    appendix_bytes: number;
+    /**
+     * Appendix Sha256
+     */
+    appendix_sha256: string;
+    /**
+     * Artifacts
+     */
+    artifacts: number;
+    /**
+     * Associations
+     */
+    associations: number;
+    /**
+     * Base Bytes
+     */
+    base_bytes: number;
+    /**
+     * Base Format
+     */
+    base_format: 'omniforge-case-v1' | 'omniforge-case-v2';
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Confirmation
+     */
+    confirmation: string;
+    /**
+     * Contains Investigation History
+     */
+    contains_investigation_history: boolean;
+    /**
+     * Defense Entries
+     */
+    defense_entries: number;
+    /**
+     * Defense Exposures
+     */
+    defense_exposures: number;
+    /**
+     * Defense Operations
+     */
+    defense_operations: number;
+    /**
+     * Excluded Drafts
+     */
+    excluded_drafts: number;
+    /**
+     * Format
+     */
+    format?: 'omniforge-case-v4';
+    /**
+     * Notes
+     */
+    notes: number;
+    /**
+     * Package Bytes
+     */
+    package_bytes: number;
+    /**
+     * Review Activity
+     */
+    review_activity: number;
+    /**
+     * Review Bytes
+     */
+    review_bytes: number;
+    /**
+     * Review Entries
+     */
+    review_entries: number;
+    /**
+     * Review Links
+     */
+    review_links: number;
+    /**
+     * Review Sha256
+     */
+    review_sha256: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Total Bytes
+     */
+    total_bytes: number;
+};
+
 export type GetArtifactAssociationData = {
     body?: never;
     path: {
@@ -4150,7 +4256,7 @@ export type ReviewCaseRestoreResponses = {
      *
      * Successful Response
      */
-    200: ServicesApiDefenseRecoveryPreview | EarlierPackage;
+    200: ServicesApiReviewEnvelopePreview | ServicesApiDefenseRecoveryPreview | EarlierPackage;
 };
 
 export type ReviewCaseRestoreResponse = ReviewCaseRestoreResponses[keyof ReviewCaseRestoreResponses];
@@ -10854,7 +10960,7 @@ export type ReviewDefenseRecoveryResponses = {
     /**
      * Successful Response
      */
-    200: ServicesApiDefenseRecoveryPreview;
+    200: ServicesApiReviewEnvelopePreview;
 };
 
 export type ReviewDefenseRecoveryResponse = ReviewDefenseRecoveryResponses[keyof ReviewDefenseRecoveryResponses];
@@ -11246,7 +11352,7 @@ export type ReviewWorkspaceData = {
         /**
          * Action
          */
-        action: 'state' | 'preview' | 'decline' | 'admit' | 'observe' | 'cancel' | 'archive' | 'unarchive' | 'remove' | 'redacted' | 'activity' | 'source_preview' | 'source_read' | 'source_locate' | 'source_commit' | 'source_scan' | 'source_review' | 'edit_open' | 'edit_preview' | 'edit_rollback_preview' | 'edit_draft' | 'edit_discard' | 'edit_publish' | 'edit_rollback' | 'relation_asset' | 'relation_anchor' | 'relation_select' | 'relation_declare' | 'relation_options' | 'relation_view' | 'relation_verify';
+        action: 'state' | 'report' | 'preview' | 'decline' | 'admit' | 'observe' | 'cancel' | 'archive' | 'unarchive' | 'remove' | 'redacted' | 'activity' | 'source_preview' | 'source_read' | 'source_locate' | 'source_commit' | 'source_scan' | 'source_review' | 'edit_open' | 'edit_preview' | 'edit_rollback_preview' | 'edit_draft' | 'edit_discard' | 'edit_publish' | 'edit_rollback' | 'relation_asset' | 'relation_anchor' | 'relation_select' | 'relation_declare' | 'relation_options' | 'relation_view' | 'relation_verify';
         /**
          * Expected Revision
          */

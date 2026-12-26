@@ -11,11 +11,11 @@ from services.api import db
 from services.api.errors import Problem
 from . import browser_import
 from .contracts import WorkResult
-from .store import unavailable
+from .store import append_time, unavailable
 
 CAP = 16 << 20
 COUNT = 512
-READ = {"relation_options", "relation_view", "relation_verify", "edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
+READ = {"report", "relation_options", "relation_view", "relation_verify", "edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
 LIMIT = 9007199254740991
 
 
@@ -95,10 +95,14 @@ class Journal:
 
     def add(self, kind, data, record_id=None):
         identity = record_id or uuid4()
-        inserted = self.sql("""INSERT INTO review_records (case_id,owner_id,id,seq,kind,data,digest)
-            SELECT :case,:owner,:id,COALESCE(max(seq),0)+1,:kind,CAST(:data AS jsonb),:digest
-            FROM review_records WHERE case_id=:case ON CONFLICT (case_id,id) DO NOTHING RETURNING id""", id=identity, kind=kind, data=encoded(data),
-                 digest=db.digest(data)).scalar_one_or_none()
+        # A new anchor can cite a restored link whose clock was ahead of ours.
+        now, latest, seq = self.sql("""SELECT clock_timestamp(), GREATEST(max(at),
+            (SELECT max(created_at) FROM review_links WHERE case_id=:case)), COALESCE(max(seq),0)+1
+            FROM review_records WHERE case_id=:case""").one()
+        inserted = self.sql("""INSERT INTO review_records (case_id,owner_id,id,seq,at,kind,data,digest)
+            VALUES (:case,:owner,:id,:seq,:at,:kind,CAST(:data AS jsonb),:digest)
+            ON CONFLICT (case_id,id) DO NOTHING RETURNING id""", id=identity, seq=seq,
+            at=append_time(now, latest), kind=kind, data=encoded(data), digest=db.digest(data)).scalar_one_or_none()
         if inserted != identity:
             unavailable()
         self.sql("""INSERT INTO review_locations(case_id,owner_id,record_id)
@@ -106,18 +110,19 @@ class Journal:
         return str(identity)
 
     def remaining(self):
-        # Bound the exact UTF-8 JSON documents and reserve identity, flags and receipt fields.
-        size, count = self.sql("""SELECT COALESCE(sum(octet_length(data::text)+512),0),count(*)
-            FROM review_records WHERE case_id=:case AND kind<>'removed'""").one()
-        # The linked-evidence writer has its own independent ceiling of 32.
-        return CAP - int(size) - (32 * 17408) - (512 << 10), COUNT - count - 32
+        from .capacity import budget, reserved
+        used, count = reserved(self.links.conn, self.links.case_id)
+        cap = budget(self.links.conn, self.links.case_id, self.links.owner_id)
+        return cap - used, COUNT - count
 
     def visible_capacity(self, items):
         visible_ids = [identifier(row["id"]) for row in items]
         used = self.sql("""SELECT COALESCE(sum(octet_length(data::text)+512),0)
             FROM review_records WHERE case_id=:case AND owner_id=:owner
             AND id=ANY(CAST(:ids AS uuid[]))""", ids=visible_ids).scalar_one()
-        return max(0, CAP - used - 32 * 17408 - (512 << 10)), max(0, COUNT - len(items) - 32)
+        from .capacity import budget
+        cap = budget(self.links.conn, self.links.case_id, self.links.owner_id)
+        return max(0, cap - used - 32 * 17408 - (512 << 10)), max(0, COUNT - len(items) - 32)
 
     def action(self, id):
         row = self.sql("""SELECT *, deadline>clock_timestamp() AS fresh FROM review_actions
@@ -142,11 +147,16 @@ class Journal:
                           case_revision=self.links.revision, result=result)
 
     def receipt(self, key, fingerprint, action, binding, result, *, status="committed", token=None, id=None):
+        # Only the activity timestamp follows history. Approval expiry remains
+        # anchored to the actual database clock, even after a future-dated restore.
+        now, latest = self.sql("""SELECT clock_timestamp(),max(at) FROM review_actions
+            WHERE case_id=:case""").one()
         self.sql("""INSERT INTO review_actions
-            (case_id,owner_id,id,action,status,key_hash,request_hash,grant_id,binding,base_version,result,token,deadline)
-            VALUES (:case,:owner,:id,:action,:status,:key,:fp,:grant,:binding,:version,CAST(:result AS jsonb),:token,
+            (case_id,owner_id,id,at,action,status,key_hash,request_hash,grant_id,binding,base_version,result,token,deadline)
+            VALUES (:case,:owner,:id,:at,:action,:status,:key,:fp,:grant,:binding,:version,CAST(:result AS jsonb),:token,
             CASE WHEN CAST(:status AS varchar)='planned' THEN clock_timestamp()+interval '60 seconds' END)""",
-                 id=id or uuid4(), key=key, fp=fingerprint, grant=self.links.access_revision, binding=binding,
+                 id=id or uuid4(), at=append_time(now, latest), key=key, fp=fingerprint,
+                 grant=self.links.access_revision, binding=binding,
                  action=action, status=status, version=self.version, result=encoded(result), token=token)
 
     def require_slot(self):
@@ -310,6 +320,15 @@ def read_action(j, request, available):
     from . import relations
     if request.action in relations.READS:
         return relations.dispatch(j, request.action, payload)
+    if request.action == "report":
+        fields(payload)
+        items = visible(j)
+        groups = ("browser", "snapshot", "scan", "decision", "copy")
+        counts = {name: sum(r["kind"] == kind and not r["archived"] for r in items) for name,kind in zip(
+            ("recordings", "snapshots", "scans", "decisions", "copies"), groups)}
+        counts["links"] = len(j.links.listing().items)
+        return dict(schema_version=1, revision=j.links.revision, counts=counts, omissions=[
+            "Original bytes", "Names and identifiers", "Owner text", "Private drafts", "Relationships and locations"])
     if request.action == "activity":
         fields(payload, "cursor")
         return page(j, payload["cursor"])

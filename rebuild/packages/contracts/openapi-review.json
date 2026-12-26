@@ -6777,6 +6777,146 @@
         ],
         "title": "Link",
         "type": "object"
+      },
+      "services__api__review__envelope__Preview": {
+        "additionalProperties": false,
+        "properties": {
+          "appendix_bytes": {
+            "title": "Appendix Bytes",
+            "type": "integer"
+          },
+          "appendix_sha256": {
+            "title": "Appendix Sha256",
+            "type": "string"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "associations": {
+            "title": "Associations",
+            "type": "integer"
+          },
+          "base_bytes": {
+            "title": "Base Bytes",
+            "type": "integer"
+          },
+          "base_format": {
+            "enum": [
+              "omniforge-case-v1",
+              "omniforge-case-v2"
+            ],
+            "title": "Base Format",
+            "type": "string"
+          },
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "confirmation": {
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "contains_investigation_history": {
+            "title": "Contains Investigation History",
+            "type": "boolean"
+          },
+          "defense_entries": {
+            "title": "Defense Entries",
+            "type": "integer"
+          },
+          "defense_exposures": {
+            "title": "Defense Exposures",
+            "type": "integer"
+          },
+          "defense_operations": {
+            "title": "Defense Operations",
+            "type": "integer"
+          },
+          "excluded_drafts": {
+            "title": "Excluded Drafts",
+            "type": "integer"
+          },
+          "format": {
+            "const": "omniforge-case-v4",
+            "default": "omniforge-case-v4",
+            "title": "Format",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "package_bytes": {
+            "title": "Package Bytes",
+            "type": "integer"
+          },
+          "review_activity": {
+            "title": "Review Activity",
+            "type": "integer"
+          },
+          "review_bytes": {
+            "title": "Review Bytes",
+            "type": "integer"
+          },
+          "review_entries": {
+            "title": "Review Entries",
+            "type": "integer"
+          },
+          "review_links": {
+            "title": "Review Links",
+            "type": "integer"
+          },
+          "review_sha256": {
+            "title": "Review Sha256",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "case_id",
+          "title",
+          "revision",
+          "associations",
+          "artifacts",
+          "notes",
+          "total_bytes",
+          "sha256",
+          "confirmation",
+          "base_format",
+          "package_bytes",
+          "base_bytes",
+          "appendix_bytes",
+          "appendix_sha256",
+          "defense_entries",
+          "defense_exposures",
+          "defense_operations",
+          "contains_investigation_history",
+          "review_entries",
+          "review_links",
+          "review_bytes",
+          "review_activity",
+          "review_sha256",
+          "excluded_drafts"
+        ],
+        "title": "Preview",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -8459,6 +8599,9 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/services__api__review__envelope__Preview"
+                    },
                     {
                       "$ref": "#/components/schemas/services__api__defense__recovery__Preview"
                     },
@@ -36279,7 +36422,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/services__api__defense__recovery__Preview"
+                  "$ref": "#/components/schemas/services__api__review__envelope__Preview"
                 }
               }
             },
@@ -38246,6 +38389,7 @@
                   "action": {
                     "enum": [
                       "state",
+                      "report",
                       "preview",
                       "decline",
                       "admit",

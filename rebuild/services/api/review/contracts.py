@@ -79,7 +79,7 @@ class LinkPage(Strict):
 
 
 class Work(Strict):
-    action: Literal["state", "preview", "decline", "admit", "observe", "cancel", "archive", "unarchive",
+    action: Literal["state", "report", "preview", "decline", "admit", "observe", "cancel", "archive", "unarchive",
                     "remove", "redacted", "activity",
                     "source_preview", "source_read", "source_locate", "source_commit", "source_scan", "source_review",
                     "edit_open", "edit_preview", "edit_rollback_preview", "edit_draft", "edit_discard", "edit_publish", "edit_rollback",

@@ -23,7 +23,7 @@ def review(http, case, revision):
 
 def download(http, case, checked, status=200):
     path = case + "/recovery-package?expected_revision=" + str(checked["revision"])
-    result = cases.ok(http.get(path, headers={DIGEST: checked["sha256"]}), status, "pinned download")
+    result = cases.ok(http.get(path, headers={DIGEST: checked["confirmation"]}), status, "pinned download")
     if status == 200:
         CHECK(result.headers[DIGEST] == sha256(result.content).hexdigest() == checked["sha256"]
               and len(result.content) == checked["package_bytes"]
