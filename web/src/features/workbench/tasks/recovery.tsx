@@ -85,7 +85,7 @@ function problem(error: unknown) {
   if (status === 401 || status === 403 || status === 404)
     return "Access unavailable. Check your session and case permissions.";
   if (status === 409)
-    return "The case, grant or session changed, or the task deadline has not passed. Check unsettled sessions again.";
+    return "The case, grant or session changed, or the session deadline has not passed. Check unsettled sessions again.";
   return "Unable to verify cleanup status. Check unsettled sessions again before taking further action.";
 }
 
@@ -193,8 +193,8 @@ function Recovery({ canWrite = false, signal, request }: ResearchProps) {
         status and deadlines are available here.
       </p>
       <p className="text-muted-foreground">
-        Reconcile a task after its deadline or stop an IDE lease at any time. Cleanup stops active work and discards
-        unpublished changes and output.
+        Reconcile tasks after their deadline. Active IDE leases can stop now. For an IDE still starting or in an
+        uncertain state, wait until its deadline. Cleanup stops active work and discards unpublished changes and output.
       </p>
       {!canWrite && <p>Read only. Cleanup requires case write permission.</p>}
       {error && <Notice>{error}</Notice>}

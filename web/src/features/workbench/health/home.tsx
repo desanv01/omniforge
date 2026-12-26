@@ -12,6 +12,7 @@ import { date, Notice, path, type WorkspaceProps } from "@/features/cases/common
 import { AccessSettings } from "@/features/workbench/recovery/access";
 import { SessionRecovery } from "@/features/workbench/tasks/recovery";
 
+import { Operations } from "./operations";
 import { casesReady, type Service, type WorkbenchStatus } from "./status";
 
 const stateLabels = {
@@ -240,6 +241,7 @@ export function Home({ api, deny }: WorkspaceProps) {
             ))}
           </ul>
         </section>
+        <Operations api={api} />
         <Interrupted api={api} />
         <AccessSettings session={api.sessionId} signal={api.signal} />
       </div>

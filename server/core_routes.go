@@ -97,6 +97,9 @@ func (s *Server) coreRoutes() http.Handler {
 		if s.owner.workbench {
 			register("GET " + workbenchStatusPath)
 			register("GET /api/v1/workbench/unsettled")
+			register("GET /api/v1/workbench/diagnostics")
+			register("POST /api/v1/workbench/support-bundle/preview")
+			register("POST /api/v1/workbench/support-bundle/download")
 			register("POST /api/v1/cases/{id}/workbench/work")
 		}
 		if s.owner.review {
@@ -289,7 +292,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	recovery := s.owner.defense && strings.HasSuffix(r.URL.Path, "/recovery-package")
 	if bounded || recovery || s.owner.workbench {
 		limit := int64(defenseResponseLimit)
-		if r.URL.Path == workbenchStatusPath {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/workbench/") {
 			limit = workbenchStatusLimit
 		}
 		if s.owner.review && strings.HasSuffix(r.URL.Path, "/review/work") {

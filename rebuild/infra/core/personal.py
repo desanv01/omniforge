@@ -137,7 +137,7 @@ def _principal(settings, engine, principal, token, target=migrate.GROUP1):
 
 @contextmanager
 def _serve_core(root, session, ports, settings, principal, *, owner_port=None, ai_factory=None,
-                defense=False, review=False, workbench=False, history_settings=None, local_oidc=False):
+                defense=False, review=False, workbench=False, history_settings=None, local_oidc=False, previous_stop=None):
     import uvicorn
     from services.api.app import create_app
     token = profile.read(root / "core", "auth-token", ports).decode("ascii")
@@ -180,7 +180,7 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
         app = create_app(settings, runtime_engine=engine, expected_migration=target,
                          group1_principal_id=principal, investigation_runtime=runtime,
                          defense_owner=defense_owner, workbench_history=history_ready if workbench else None,
-                         workbench_backup=backup_status if workbench else None)
+                         workbench_backup=backup_status if workbench else None, workbench_previous_stop=previous_stop)
         cert_hash = _certificate(session, ports)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -325,6 +325,16 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         defense = defense or review
         need(not defense or port not in (8787, 8797), "reserved_port")
         need(ai_factory is None or investigations, "wrong_profile")
+        previous_stop = None
+        if workbench:
+            from infra.core import workbench_update
+            try:
+                stops = workbench_update._stopped(root, ids, ports)
+                previous_stop = max(workbench_update._utc(row["end"]) for row in stops.values())
+            except profile.ProfileError:
+                # A newly created database has never exited. Startup still
+                # performs all ownership and lifecycle checks independently.
+                pass
         history = stack.enter_context(_database(root / "history", ids["history"], ports))
         session = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
         ports.protect(session)
@@ -333,7 +343,7 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
             settings = stack.enter_context(_database(root / "core", ids["core"], ports))
             server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
                 owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense, review=review,
-                workbench=workbench, history_settings=history, local_oidc=local_oidc))
+                workbench=workbench, history_settings=history, local_oidc=local_oidc, previous_stop=previous_stop))
         go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations,
                                         defense=defense, review=review, workbench=workbench, history_only=history_only,
                                         local_oidc=local_oidc))

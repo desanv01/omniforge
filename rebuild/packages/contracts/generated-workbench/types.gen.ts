@@ -3751,6 +3751,32 @@ export type ServicesApiReviewEnvelopePreview = {
 /**
  * Preview
  */
+export type ServicesApiWorkbenchDiagnosticsPreview = {
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Content
+     */
+    content: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+    /**
+     * Nonce
+     */
+    nonce: string;
+    /**
+     * Sha256
+     */
+    sha256: string;
+};
+
+/**
+ * Preview
+ */
 export type ServicesApiWorkbenchEnvelopePreview = {
     /**
      * Appendix Bytes
@@ -11829,6 +11855,73 @@ export type GetSystemHealthResponses = {
 
 export type GetSystemHealthResponse = GetSystemHealthResponses[keyof GetSystemHealthResponses];
 
+export type WorkbenchDiagnosticsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/workbench/diagnostics';
+};
+
+export type WorkbenchDiagnosticsErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchDiagnosticsError = WorkbenchDiagnosticsErrors[keyof WorkbenchDiagnosticsErrors];
+
+export type WorkbenchDiagnosticsResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
 export type WorkbenchStatusData = {
     body?: never;
     path?: never;
@@ -11897,6 +11990,175 @@ export type WorkbenchStatusResponses = {
 };
 
 export type WorkbenchStatusResponse = WorkbenchStatusResponses[keyof WorkbenchStatusResponses];
+
+export type WorkbenchSupportDownloadData = {
+    /**
+     * Confirm
+     */
+    body: {
+        /**
+         * Nonce
+         */
+        nonce: string;
+        /**
+         * Sha256
+         */
+        sha256: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/workbench/support-bundle/download';
+};
+
+export type WorkbenchSupportDownloadErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchSupportDownloadError = WorkbenchSupportDownloadErrors[keyof WorkbenchSupportDownloadErrors];
+
+export type WorkbenchSupportDownloadResponses = {
+    /**
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type WorkbenchSupportDownloadResponse = WorkbenchSupportDownloadResponses[keyof WorkbenchSupportDownloadResponses];
+
+export type WorkbenchSupportPreviewData = {
+    /**
+     * Empty
+     */
+    body: {
+        [key: string]: never;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/workbench/support-bundle/preview';
+};
+
+export type WorkbenchSupportPreviewErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchSupportPreviewError = WorkbenchSupportPreviewErrors[keyof WorkbenchSupportPreviewErrors];
+
+export type WorkbenchSupportPreviewResponses = {
+    /**
+     * Successful Response
+     */
+    200: ServicesApiWorkbenchDiagnosticsPreview;
+};
+
+export type WorkbenchSupportPreviewResponse = WorkbenchSupportPreviewResponses[keyof WorkbenchSupportPreviewResponses];
 
 export type WorkbenchUnsettledData = {
     body?: never;

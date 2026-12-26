@@ -407,6 +407,23 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     signal,
     sessionId: session_id,
     canWrite: grant?.writable ?? true,
+    async workbenchDiagnostics(): Promise<unknown> {
+      return read(signal, "/api/v1/workbench/diagnostics", z.unknown());
+    },
+    async workbenchSupportPreview(): Promise<unknown> {
+      return read(signal, "/api/v1/workbench/support-bundle/preview", z.unknown(), json({}, crypto.randomUUID()));
+    },
+    async workbenchSupportDownload(payload: { nonce: string; sha256: string }): Promise<ArrayBuffer> {
+      const response = await request(
+        signal,
+        "/api/v1/workbench/support-bundle/download",
+        json(payload, crypto.randomUUID()),
+      );
+      const data = await response.arrayBuffer();
+      signal.throwIfAborted();
+      verify(data.byteLength <= 16384 && response.headers.get("content-type")?.split(";")[0] === "application/json");
+      return data;
+    },
     unsettled: () => read(signal, "/api/v1/workbench/unsettled", z.array(z.object({ id, revision })).max(128)),
     workbench(caseId: string, version: number) {
       const path = `${base}/${id.parse(caseId)}/workbench/work`;

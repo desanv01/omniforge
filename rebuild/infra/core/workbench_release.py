@@ -1,0 +1,150 @@
+"""Windows side-by-side launcher. Packaging pins the local inventory digest in launch.py."""
+from hashlib import sha256
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+CORE = HERE / "rebuild"
+EXE = HERE / "omniforge.exe"
+VIEWER = HERE / "omniforge-workbench-desktop.exe"
+PIN = "@WORKBENCH_INVENTORY_SHA256@"
+INVALID = "Release files changed or unavailable. Keep the profile stopped and restore the original release."
+
+
+def digest(path):
+    if not path.is_file() or path.resolve() != path or path.stat().st_nlink != 1:
+        raise SystemExit(INVALID)
+    with path.open("rb") as file:
+        h = sha256()
+        for piece in iter(lambda: file.read(1 << 20), b""):
+            h.update(piece)
+        return h.hexdigest()
+
+
+def inventory():
+    source = HERE / "inventory.json"
+    raw = source.read_bytes()
+    if sha256(raw).hexdigest() != PIN:
+        raise SystemExit(INVALID)
+    return json.loads(raw)["files"]
+
+
+def verify(binary):
+    if binary.name not in (EXE.name, VIEWER.name) or digest(binary) != inventory()[binary.name]:
+        raise SystemExit(INVALID)
+
+
+def check_runtime(desktop):
+    files = inventory()
+    for name, expected in files.items():
+        if name == VIEWER.name and not desktop:
+            continue
+        if digest(HERE / name) != expected:
+            raise SystemExit(INVALID)
+    for item in CORE.rglob("*"):
+        if item.suffix.lower() in (".py", ".pyc", ".pyd", ".pth", ".dll", ".exe", ".zip") and (
+                item.relative_to(HERE).as_posix() not in files):
+            raise SystemExit(INVALID)
+
+
+def install(root, binary, ports):
+    from infra.core import install_profile as profile
+    target = root / binary.name
+    verify(binary)
+    if not target.exists():
+        with binary.open("rb") as source, target.open("xb") as output:
+            shutil.copyfileobj(source, output)
+    profile.node(target)
+    ports.private(target)
+    verify(target)
+
+
+def run():
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode and
+            Path(sys.executable).resolve() == (CORE / ".venv/Scripts/python.exe").resolve()):
+        raise SystemExit("Use the Workbench launchers in this release.")
+    actions = ("browser", "desktop", "recovery", "backup", "restore", "verify")
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        raise SystemExit("Select one Workbench launcher.")
+    mode = sys.argv[1]
+    check_runtime(mode in ("desktop", "verify"))
+    if mode == "verify":
+        print("Pinned Workbench files match. No profile was opened.")
+        return 0
+    os.chdir(CORE)
+    sys.path.append(str(CORE / ".venv/Lib/site-packages"))
+    sys.path.insert(0, str(CORE))
+    from infra.core import install_profile as profile, personal, workbench_backup as backup
+    ports = profile.WindowsPorts()
+    home = Path(os.environ["LOCALAPPDATA"])
+    profile.need(home.is_absolute() and len(home.drive) == 2, "invalid_root")
+    primary = home / "OmniForge-Workbench-5"
+    prefix = "OmniForge-Workbench-5-Recovery-"
+    def select(allow_primary):
+        label = "Primary or recovery ID" if allow_primary else "Recovery ID"
+        key = input(label + " > ").strip().lower()
+        if allow_primary and key == "primary":
+            return primary
+        profile.need(re.fullmatch("[0-9a-f]{32}", key), "invalid_selection")
+        return home / (prefix + key)
+    folder = home / "OmniForge-Workbench-5-Backups"
+    if mode in ("backup", "restore"):
+        from uuid import uuid4
+        if mode == "backup":
+            source = select(True)
+            backup._profile(source, ports)
+            if not folder.exists():
+                profile.canonical(folder, new=True)
+                folder.mkdir()
+                ports.protect(folder)
+            target = folder / (uuid4().hex + ".ofbackup")
+            saved = backup.create(source, target, ports)
+            print("Created an unverified archive in the private backup folder. Record these locally.")
+            print(target.name, saved["sha256"])
+            print("Keep the original stopped. Restore into the unused recovery profile to verify.")
+        else:
+            key = uuid4().hex
+            restored = home / (prefix + key)
+            name = input("Local backup filename including .ofbackup > ").strip()
+            pin = input("Expected SHA-256 from creation > ").strip().lower()
+            profile.need(re.fullmatch(r"[a-f0-9]{32}\.ofbackup", name) and
+                         re.fullmatch(r"[a-f0-9]{64}", pin), "invalid_archive")
+            profile.canonical(restored, new=True)
+            source = None if input("Is the source unavailable? Type LOST or press Enter for verification > ") == "LOST" else select(True)
+            print("New recovery ID. Keep it locally even if interrupted.", key, flush=True)
+            receipt = backup.restore(folder / name, restored, ports, expected_sha256=pin, source_root=source)
+            profile.need(receipt["verified"], "restore_unconfirmed")
+            print("Verified independent restore. Open Start Workbench Recovery for a fresh sign-in.")
+        return 0
+    root = select(False) if mode == "recovery" else primary
+    if not root.exists():
+        profile.need(mode != "recovery", "restore_first")
+        personal.preflight(8827)
+        personal.prepare(root, ports, workbench=True)
+    backup._profile(root, ports)
+    profile.need(not (root / "restore.pending").exists() and not (root / "restore.pending").is_symlink(),
+                 "incomplete_restore")
+    install(root, EXE, ports)
+    print("First sign-in only. Read the setup file locally. Never share the code.")
+    print(root / "setup-code.txt", flush=True)
+    if mode == "desktop":
+        from infra.core import workbench_desktop
+        install(root, VIEWER, ports)
+        status = workbench_desktop.launch(root, ports, root / VIEWER.name, inventory()[VIEWER.name])
+        return 0 if status in (0, 5) else 1
+    sys.argv = ["personal", "run-workbench", str(root), "--port", "8827"]
+    return personal.main()
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(run())
+    except (Exception, KeyboardInterrupt) as failure:
+        profile = sys.modules.get("infra.core.install_profile")
+        code = failure.code if profile and type(failure) is profile.ProfileError else "unconfirmed"
+        print("Workbench unavailable (" + code + "). Preserve both profiles. See OPERATIONS.md.", file=sys.stderr)
+        raise SystemExit(1) from None

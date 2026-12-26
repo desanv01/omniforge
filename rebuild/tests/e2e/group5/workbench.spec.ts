@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -77,6 +77,25 @@ test("Workbench checks local health, saves the second citation and reopens it af
     await expect.poll(() => health.evaluate(el =>
       el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1
     )).toBe(true);
+  }
+  if (process.env.OF_GROUP5_OPERATIONS === "yes") {
+    const operations = page.getByRole("region", { name: "Operations", exact: true });
+    await button(page, "Check operations").click();
+    await button(page, "Preview support file").click();
+    const preview = operations.locator("pre");
+    await expect(preview).toBeVisible();
+    const content = (await preview.textContent())!;
+    expect(content).not.toContain(password);
+    expect(content).not.toContain(root);
+    expect(content).not.toContain(phrase);
+    const hash = createHash("sha256").update(content).digest("hex");
+    await expect(operations).toContainText(hash);
+    const waiting = page.waitForEvent("download");
+    await button(page, "Approve download").click();
+    const saved = await waiting;
+    expect(saved.suggestedFilename()).toBe("workbench-support.json");
+    expect(await readFile(await saved.path(), "utf8")).toBe(content);
+    await expect(preview).toHaveCount(0);
   }
   // Inject failure states into the browser only. All case reads and writes still go through the paired services.
   let blocked = true;
