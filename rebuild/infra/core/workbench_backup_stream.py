@@ -9,6 +9,7 @@ import struct
 from infra.core.install_profile import need
 
 MAGIC = b"OmniForge-Workbench-Backup-v1\n"
+OFFLINE_MAGIC = b"OmniForge-Separate-Recovery-v1\n"
 CHUNK = 1 << 20
 LIMIT = 16 << 30
 _U32 = struct.Struct(">I")
@@ -52,22 +53,31 @@ def unprotect(data):
 
 
 class Frames:
-    def __init__(self, file, *, writing):
+    def __init__(self, file, *, writing, recovery_key=None):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.keywrap import aes_key_wrap, aes_key_unwrap
+        if recovery_key is not None:
+            need(type(recovery_key) is bytes and len(recovery_key) == 32, "invalid_recovery_material")
+        magic = MAGIC if recovery_key is None else OFFLINE_MAGIC
         self.file = file
         self.fingerprint = sha256()
         self.index = self.size = 0
         if writing:
             key = secrets.token_bytes(32)
-            wrapped = protect(MAGIC + key)
-            self._write(MAGIC + _U32.pack(len(wrapped)) + wrapped)
+            wrapped = (protect(MAGIC + key) if recovery_key is None
+                       else aes_key_wrap(recovery_key, key))
+            self._write(magic + _U32.pack(len(wrapped)) + wrapped)
         else:
-            need(self._read(len(MAGIC)) == MAGIC, "unsupported_backup")
+            need(self._read(len(magic)) == magic, "unsupported_backup")
             length, = _U32.unpack(self._read(4))
             need(0 < length <= 65536, "invalid_backup")
-            opened = unprotect(self._read(length))
-            need(opened.startswith(MAGIC) and len(opened) == len(MAGIC) + 32, "invalid_key")
-            key = opened[len(MAGIC):]
+            if recovery_key is None:
+                opened = unprotect(self._read(length))
+                need(opened.startswith(MAGIC) and len(opened) == len(MAGIC) + 32, "invalid_key")
+                key = opened[len(MAGIC):]
+            else:
+                need(length == 40, "invalid_key")
+                key = aes_key_unwrap(recovery_key, self._read(length))
         self.aad = self.fingerprint.digest()
         self.cipher = AESGCM(key)
 

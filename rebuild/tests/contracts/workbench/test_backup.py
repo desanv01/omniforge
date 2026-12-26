@@ -71,6 +71,24 @@ class ProtectedBackupTests(TestCase):
         self.enterContext(patch.object(stream, "_dpapi", side_effect=self.protection))
         self.custody = AESGCM(AESGCM.generate_key(bit_length=256))
 
+    def test_independent_material_and_unrelated_account(self):
+        key = AESGCM.generate_key(bit_length=256)
+        item = backup.create(self.root, self.target, self.ports, recovery_key=key)
+        self.assertFalse(item["verified"])
+        self.assertNotIn(key, self.target.read_bytes())
+        self.assertNotIn(b"Second training citation", self.target.read_bytes())
+        self.custody = AESGCM(AESGCM.generate_key(bit_length=256))
+        for invalid in (None, b"", AESGCM.generate_key(bit_length=256)):
+            with self.assertRaises(profile.ProfileError):
+                backup.restore(self.target, self.dest, self.ports, expected_sha256=item["sha256"],
+                               recovery_key=invalid)
+            self.assertFalse(self.dest.exists())
+        receipt = backup.restore(self.target, self.dest, self.ports, expected_sha256=item["sha256"],
+                                 recovery_key=key)
+        self.assertTrue(receipt["verified"])
+        self.assertEqual((self.dest / self.blob).read_bytes(), self.body)
+        self.assertTrue(backup.status(self.dest, self.ports)["verified"])
+
     def protection(self, raw, protect):
         if protect:
             nonce = uuid4().bytes[:12]

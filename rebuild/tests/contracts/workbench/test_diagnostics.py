@@ -170,6 +170,19 @@ class Routes(TestCase):
         self.preview = self.base + "support-bundle/preview"
         self.release = self.base + "support-bundle/download"
 
+    def test_release_projection(self):
+        route = self.base + "release"
+        response = self.client.get(route, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["free_bytes"])
+        self.assertIsNone(response.json()["counts"])
+        self.assertNotIn(PROOF["sha256"], response.text)
+        self.assertEqual(response.json()["verified_backup"], PROOF["verified_at"])
+        self.assertEqual(self.client.get(route + "?target=another", headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get(route).status_code, 403)
+        self.verify.side_effect = [None, Problem(403, "revoked", "forbidden", "revoked")]
+        self.assertEqual(self.client.get(route, headers=self.headers).status_code, 403)
+
     def test_exact_preview_and_no_owner_or_archive_identifiers(self):
         data = self.client.get(self.base + "diagnostics", headers=self.headers).json()
         self.assertEqual(data["last_clean_stop"], NOW.isoformat())

@@ -17,7 +17,8 @@ EDITION = "personal-workbench-v1"
 SCHEMA = "0019_workbench_sessions"
 SEQUENCE = 6
 IMAGE = "sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197"
-ACTIONS = ("verify", "browser", "desktop", "recovery", "backup", "restore", "offline-save", "offline-open")
+ACTIONS = ("verify", "browser", "desktop", "recovery", "backup", "restore", "offline-save", "offline-open",
+           "rehearse", "pause-sample", "resume-sample")
 RUNTIME = "rebuild/.venv/Scripts/python.exe"
 VIEWER = "omniforge-workbench-desktop.exe"
 REQUIRED = {"inventory.json", "launch.py", "omniforge.exe", RUNTIME, "OPERATIONS.md", "dependencies.json"}
