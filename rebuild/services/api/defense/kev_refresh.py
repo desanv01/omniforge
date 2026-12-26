@@ -42,7 +42,7 @@ class Disclosure(Strict):
     retention: str = "Keep verified new originals in this case. Identical bytes reuse the prior catalog."
     cost: str = "One public file request could consume network allowance or service quota."
     qualified: Literal[False] = False
-    availability: Literal["simulation_only"] = "simulation_only"
+    availability: Literal["unavailable", "simulation_only"] = "unavailable"
 
 
 class Preview(Strict):
@@ -89,8 +89,8 @@ def cursor(log) -> Cursor:
                   encoded(body), original)
 
 
-def preview(saved: Cursor) -> Preview:
-    disclosure = Disclosure()
+def preview(saved: Cursor, *, scripted=False) -> Preview:
+    disclosure = Disclosure(availability="simulation_only" if scripted is True else "unavailable")
     target = disclosure.model_dump(mode="json")
     head = json.loads(saved.body) if saved.body is not None else None
     # The queue's generic origins are capped at 2 MiB. Bind the 25 MiB KEV
@@ -100,7 +100,9 @@ def preview(saved: Cursor) -> Preview:
     draft = Draft(action="kev_refresh", case_revision=saved.case_revision,
                   source_revision=1, source_sha256=digest(["kev-public-artifact-v1", HOST, PATH]),
                   dataset_revision=saved.revision, dataset_sha256=scope,
-                  request_sha256=digest(["kev-get-v1", target, scope]),
+                  # Earlier unavailable previews carried the same disclosure
+                  # as simulations. They cannot authorize this new protocol.
+                  request_sha256=digest(["kev-get-v2", target, scope]),
                   disclosure_sha256=digest(["kev-disclosure-v1", target]))
     return Preview(draft=draft, disclosure=disclosure, current_id=saved.current_id,
                    current_version=head["source_version"] if head else None)
@@ -121,6 +123,7 @@ class Reply:
 
 class ScriptedMirror:
     """One fixture reply. No callable, file, URL or network configuration."""
+    __slots__ = ("_reply", "requests")
 
     def __init__(self, reply: Reply):
         if type(reply) is not Reply:
@@ -203,9 +206,9 @@ def perform(saved: Cursor, approved: Preview, *, claim, current, transport=None,
     transaction. A claimed attempt with no confirmed receipt is reconciled
     through lifecycle.fail/recover. Never dispatch from a status lookup.
     """
-    if type(transport) is not ScriptedMirror:
+    if type(transport) is not ScriptedMirror or transport.requests:
         raise EngineError("kev_refresh_offline", 409)
-    if type(approved) is not Preview or approved != preview(saved):
+    if type(approved) is not Preview or approved != preview(saved, scripted=True):
         store.stale()
     prior = json.loads(saved.body) if saved.body is not None else None
     if prior is not None:
@@ -247,7 +250,7 @@ def validate(saved: Cursor, capture: Capture, origin: Origin | None = None) -> P
     Only new bytes need a new origin. The controller publishes it in the
     same transaction that will call append, with no early revision bump.
     """
-    if (type(capture) is not Capture or capture.draft != preview(saved).draft or
+    if (type(capture) is not Capture or capture.draft != preview(saved, scripted=True).draft or
             sha256(capture.original).hexdigest() != capture.sha256):
         store.stale()
     previous = json.loads(saved.body) if saved.body is not None else None
@@ -273,7 +276,7 @@ def append(log, prepared: Prepared) -> UUID:
     capture = prepared.capture
     saved = cursor(log)
     status = lifecycle.status(log, capture.operation_id)
-    if (status.draft != capture.draft or status.draft != preview(saved).draft
+    if (status.draft != capture.draft or status.draft != preview(saved, scripted=True).draft
             or status.attempt_id != capture.attempt_id or status.state != "staged"
             or not status.current_session or status.generation != capture.generation + 1
             or status.result_sha256 != prepared.result_sha256 or status.expires_at is None):
@@ -313,6 +316,9 @@ def append(log, prepared: Prepared) -> UUID:
 
 
 class Activity(Strict):
+    availability: Literal["unavailable", "simulation_only"]
+    active_id: UUID | None
+    active_state: State | None
     last_attempt_id: UUID | None
     last_attempted_at: datetime | None
     last_attempt_state: State | None
@@ -321,8 +327,8 @@ class Activity(Strict):
     last_entry_id: UUID | None
 
 
-def activity(log) -> Activity:
-    """Use the queue's durable claim and commit events, even on a duplicate."""
+def activity(log, *, available=False) -> Activity:
+    """A claim is an attempt, not proof of delivery. A preview only holds the slot."""
     def latest(phase):
         row = log.conn.execute(text("""SELECT o.id, e.created_at FROM defense_operations o
             JOIN defense_events e ON e.operation_id=o.id
@@ -339,7 +345,21 @@ def activity(log) -> Activity:
 
     last, attempted = latest("running")
     success, committed = latest("committed")
-    return Activity(last_attempt_id=last.id if last else None, last_attempted_at=attempted,
+    held = log.conn.execute(text("""SELECT o.id AS active_id FROM defense_operations o
+        WHERE o.case_id=:case AND o.owner_id=:owner AND o.action=:action
+          AND (o.state IN ('previewed','awaiting_confirmation','reserved','running','stopping','staged')
+            OR (o.state='unknown' AND NOT EXISTS (SELECT 1 FROM defense_events e
+                WHERE e.operation_id=o.id AND e.sequence=o.generation AND e.phase='abandoned')))
+        LIMIT 2"""), {"case": log.case_id, "owner": log.owner,
+                        "action": NAMES["kev_refresh"]}).mappings().all()
+    if len(held) > 1:
+        store.corrupt()
+    active = lifecycle.status(log, held[0]["active_id"]) if held else None
+    if active and (active.abandoned or active.draft.action != "kev_refresh"):
+        store.corrupt()
+    return Activity(availability="simulation_only" if available is True else "unavailable",
+                    active_id=active.id if active else None, active_state=active.state if active else None,
+                    last_attempt_id=last.id if last else None, last_attempted_at=attempted,
                     last_attempt_state=last.state if last else None,
                     last_success_id=success.id if success else None, last_successful_at=committed,
                     last_entry_id=success.entry_id if success else None)

@@ -9,7 +9,23 @@ const citation = {
   start: 7,
   end: 38,
 };
-const seed = { id: "CVE-2099-1001", title: "Invented record", citation };
+const seed = {
+  title: "Invented record",
+  citation,
+  review: {
+    id: "CVE-2099-1001",
+    item_revision: 1,
+    snapshot_id: "42d53f44-c738-442e-92c6-987f5f20e448",
+    snapshot_revision: 2,
+    snapshot_digest: "c".repeat(64),
+    decision_id: "ed46b66c-3829-436e-af97-c74102cec035",
+    decision_revision: 3,
+    decision_sha256: "d".repeat(64),
+    item_digest: "b".repeat(64),
+    passage_kind: "record",
+    passage_sha256: "a".repeat(64),
+  },
+};
 const step = { ...blankStage([]), question: "Was a record present?", alternative: "An export gap" };
 const draft = { ...newDefinition(seed), stages: [step] };
 const review = {
@@ -26,9 +42,25 @@ test("an advisory draft requires its selected citation and still needs an indepe
   assert.equal(canDefine(draft), true);
   assert.equal(canDefine({ ...draft, basis_citation: null }), false);
   assert.equal(canDefine({ ...draft, basis: "case" }), false);
-  const comparison = { ...draft, basis: "comparison", basis_citation: null };
+  const comparison = { ...draft, basis: "comparison", basis_citation: null, advisory: undefined };
   assert.equal(canDefine({ ...comparison, comparison_id: "id" }), false);
   assert.equal(canDefine({ ...comparison, comparison_id: "id", comparison_revision: 2 }), true);
+});
+
+test("a verified advisory keeps detached review pins when the owner edits the question", () => {
+  const end = 25 * 1024 * 1024;
+  const input = structuredClone(seed);
+  input.citation = { ...citation, start: end - 20, end };
+  const value = { ...newDefinition(input), title: "Independent question", stages: [step] };
+  input.review.item_revision++;
+  input.citation.end++;
+  assert.deepEqual(value.advisory, seed.review);
+  assert.equal(value.basis_citation.end, end);
+  assert.equal(canDefine(value), true);
+  assert.equal(canDefine({ ...value, basis: "finding" }), false);
+  assert.equal(canDefine({ ...value, advisory: undefined }), false);
+  assert.equal(canDefine({ ...draft, advisory: undefined }), true);
+  assert.equal(Object.hasOwn(newDefinition(), "advisory"), false);
 });
 
 test("only earlier dependencies qualify and removing a stage retires references", () => {

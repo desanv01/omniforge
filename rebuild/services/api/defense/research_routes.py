@@ -91,6 +91,8 @@ def mount(router, session, body, key_header):
             return library.detail(log, record_id, revision)
 
     post("/library", "defense_library_save", versions.Save, versions.Item, library.save, cap=2 << 20)
+    post("/library/exclusions", "defense_library_exclusions", versions.ExclusionRequest,
+         versions.ExclusionReview, library.exclusions, cap=4096)
     post("/library/{record_id}/revisions", "defense_library_revise", versions.Revise, versions.Item,
          library.revise, cap=2 << 20)
     post("/library/{record_id}/restore", "defense_library_restore", versions.Restore, versions.Item,
@@ -98,5 +100,7 @@ def mount(router, session, body, key_header):
     post("/library/{record_id}/replay", "defense_library_replay", versions.Replay, versions.ReplayResult,
          library.replay)
     post("/analyses/preview", "defense_analyze", research.Inspect, dict, research.inspect)
+    post("/analyses/unknowns", "defense_analysis_unknowns", research.UnknownRequest, research.UnknownPage,
+         research.unknowns, cap=256 * 1024)
     post("/analyses/suggest", "defense_suggest", research.Suggest, dict, research.inspect)
     post("/analyses/numeric", "defense_numeric", research.Numeric, dict, research.inspect)

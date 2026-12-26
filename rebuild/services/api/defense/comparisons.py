@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from services.api.errors import Problem
-from . import contracts as wire, engine, library
+from . import audit_trail, contracts as wire, engine, library
 from .engine_inputs import MAX_BYTES, digest, encoded
 from .store import corrupt, decode, message, stale, unavailable
 
@@ -33,7 +33,8 @@ def _content(selection, result):
 
 def validate_body(body, original, tuning):
     """Recheck schema, input bindings, all locators and seals without evaluating rules."""
-    if set(body) != {"selection", "result", "digest", "prior_exposure"}:
+    expected = {"selection", "result", "digest", "prior_exposure"}
+    if set(body) not in (expected, expected | {"audit_pin"}):
         corrupt()
     selection = _selection(body["selection"])
     result = body["result"]
@@ -90,7 +91,8 @@ def detail(log, comparison_id):
                                created_at=first["created_at"], revision=len(history),
                                rerun_of=first["parent_id"], restored=first["restored"],
                                decisions=decisions, prior_exposure=body["prior_exposure"],
-                               digest=body["digest"], result=body["result"])
+                               digest=body["digest"], result=body["result"],
+                               audit_trail=audit_trail.resolve(log, selection, original, body))
     except (ValueError, KeyError, TypeError):
         pass
     corrupt()
@@ -172,6 +174,7 @@ def compare(session, key, request, *, action="compare", target: UUID | None = No
             log.finish(args, None, scope, phase="previewed")
             return result
         body = {"selection": selected, "digest": fingerprint, "prior_exposure": prior, "result": result}
+        audit_trail.pin(log, selection, original, body)
         entry = log.append("comparison", selection.title, body, parent_id=target)
         log.finish(args, entry, scope)
         return detail(log, entry)

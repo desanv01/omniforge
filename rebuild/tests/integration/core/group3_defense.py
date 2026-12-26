@@ -183,12 +183,22 @@ def main():
         group3_operations.journey(profile, indexed, target)
         online = group3_verification.journey(profile)
         group3_recovery.check_sources(profile, online)
+        from tests.integration.core import group3_advisory_restore, group3_source_safety, group3_trace
+        group3_source_safety.journey(profile)
+        linked = group3_trace.journey(profile)
+        advisory = group3_advisory_restore.journey(profile)
         group3_recovery.capacity(profile)
         data, base, saved = group3_recovery.export(profile)
     with cases.profile(root, url, container, cluster) as target:
         migrate.upgrade(migrate.GROUP3, settings=target[0], engine=target[1])
         group3_recovery.interrupted(target, data)
         group3_recovery.finish(target, data, base, saved)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP3, settings=target[0], engine=target[1])
+        group3_trace.restore(target, *linked)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP3, settings=target[0], engine=target[1])
+        group3_advisory_restore.restore(target, *advisory)
     for history in (False, True):
         with cases.profile(root, url, container, cluster) as prior:
             migrate.upgrade(migrate.GROUP3, settings=prior[0], engine=prior[1])

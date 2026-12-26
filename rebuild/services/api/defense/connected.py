@@ -1,9 +1,8 @@
 """One approved request in the personal defense workspace.
 
-Only an acknowledged queue claim permits a dispatch. No network or vault is
-selected here. The application supplies a trusted, current profile reader,
-exclusive credential lease, transport and transactional evidence publisher.
-KEV accepts only the scripted mirror. Neither status nor archive replay ever
+Only an acknowledged queue claim permits a scripted exchange. No network,
+vault or general-purpose transport can be supplied. The application owns
+the transactional evidence publisher. Neither status nor archive replay ever
 dispatches. Recovery requires the application to have reconciled an absent
 worker across processes, in addition to the in-process ownership fence.
 """
@@ -24,13 +23,20 @@ from .inbox_models import SnapshotInfo
 from .lifecycle_models import Approval, Status
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Runtime:
-    binding: Callable[[], source.Profile | None] | None = field(default=None, repr=False)
-    transport: object | None = field(default=None, repr=False)
-    keys: object | None = field(default=None, repr=False)
+    mode: Literal["unavailable", "scripted"] = "unavailable"
+    binding: source.Profile | None = field(default=None, repr=False)
+    script: source.ScriptedPeer | None = field(default=None, repr=False)
     mirror: kev.ScriptedMirror | None = field(default=None, repr=False)
     publish: Callable[[store.Log, bytes, Origin, str], None] | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if (type(self.mode) is not str or self.mode not in ("unavailable", "scripted")
+                or self.binding is not None and type(self.binding) is not source.Profile
+                or self.script is not None and type(self.script) is not source.ScriptedPeer
+                or self.mirror is not None and type(self.mirror) is not kev.ScriptedMirror):
+            raise EngineError("connected_disabled", 409)
 
 
 class Start(Strict):
@@ -95,7 +101,7 @@ _TITLES = {"splunk_check": "Splunk identity check", "splunk_read": "Splunk histo
 def _profile(runtime):
     # Binding reads private profile metadata only, never the secret itself.
     try:
-        value = runtime.binding() if runtime.binding else None
+        value = runtime.binding
         if type(value) is source.Profile:
             return source.Profile.model_validate_json(value.model_dump_json())
     except Exception:
@@ -103,22 +109,30 @@ def _profile(runtime):
     raise EngineError("source_unconfigured", 409)
 
 
-def _available(runtime, action):
+def _available(runtime, action, *, claimed=False):
+    # Once the script has been consumed, it still identifies the original
+    # claim for settlement. It cannot back another fresh approval.
+    if type(runtime) is not Runtime or runtime.mode != "scripted":
+        return False
     if action == "kev_refresh":
-        return (type(runtime.mirror) is kev.ScriptedMirror and not runtime.mirror.requests
+        return (type(runtime.mirror) is kev.ScriptedMirror and (claimed or not runtime.mirror.requests)
                 and callable(runtime.publish))
-    return (runtime.keys is not None and runtime.transport is not None
+    return (type(runtime.script) is source.ScriptedPeer and (claimed or not runtime.script.opened)
+            and runtime.script.profile == runtime.binding
+            and runtime.script.generation == runtime.binding.credential_generation
             and (action == "splunk_check" or callable(runtime.publish)))
 
 
-def _plan(log, request, runtime):
+def _plan(log, request, runtime, *, claimed=False):
     if request.expected_case_revision != log.case_revision:
         store.stale()
+    scripted = _available(runtime, request.action, claimed=claimed)
     if request.action == "kev_refresh":
         saved = kev.cursor(log)
-        return saved, kev.preview(saved)
+        return saved, kev.preview(saved, scripted=scripted)
     profile = _profile(runtime)
-    plan = source.preview(profile, request.read or source.Check(), log.case_revision, queue._now(log))
+    plan = source.preview(profile, request.read or source.Check(), log.case_revision, queue._now(log),
+                          availability="simulation_only" if scripted else "unavailable")
     if plan.draft.action != request.action:
         store.stale()
     return profile, plan
@@ -128,7 +142,8 @@ def preview(session, key, request: Start, runtime: Runtime) -> Preview:
     with session.transaction(write=True) as log:
         _, plan = _plan(log, request, runtime)
         status = queue.preview(log, key, plan.draft)
-        available = (status.approval_digest is not None and queue._now(log) < status.expires_at
+        available = (plan.disclosure.availability == "simulation_only"
+                     and status.approval_digest is not None and queue._now(log) < status.expires_at
                      and _available(runtime, request.action))
         return Preview(status=status, disclosure=plan.disclosure, available=available)
 
@@ -143,6 +158,11 @@ def _external(log, operation_id):
 def current(session, operation_id: UUID) -> Status:
     with session.transaction() as log:
         return _external(log, operation_id)
+
+
+def activity(session, runtime: Runtime) -> kev.Activity:
+    with session.transaction() as log:
+        return kev.activity(log, available=_available(runtime, "kev_refresh"))
 
 
 def _command(log, operation_id, key, action, request):
@@ -199,7 +219,7 @@ def _bump_case(log):
 def _dispatch(session, runtime, request, reserved, saved, approved):
     """Never hold the case lock during the transport, evaluation or parsing."""
     def fresh(log):
-        _, plan = _plan(log, request, runtime)
+        _, plan = _plan(log, request, runtime, claimed=True)
         if plan != approved:
             store.stale()
         return plan.draft
@@ -231,7 +251,7 @@ def _dispatch(session, runtime, request, reserved, saved, approved):
         name = "cisa-kev.json"
     else:
         capture = source.perform(saved, request.read or source.Check(), approved, claim=claim,
-                                 current=running, keys=runtime.keys, transport=runtime.transport)
+                                 current=running, script=runtime.script)
         pin = _origin(capture.original) if request.read else None
         body = _observation(saved, request, capture, pin)
         seal = digest(body)
@@ -255,10 +275,8 @@ def _dispatch(session, runtime, request, reserved, saved, approved):
             entry_id = kev.append(log, prepared)
         else:
             entry_id = log.append(action, _TITLES[action], body)
-            # The lease ended with the transport. Fence rotation before commit.
-            credential = runtime.keys.status()
-            if (credential.state != "ready" or credential.generation != live.draft.credential_generation
-                    or runtime.keys.source_pin != live.draft.source_sha256 or fresh(log) != live.draft):
+            # Re-derive the entire script binding, including generation.
+            if fresh(log) != live.draft:
                 store.stale()
         done = queue.commit(log, staged.id, staged.generation, staged.draft, entry_id)
         if pin is not None:
@@ -291,7 +309,9 @@ def approve(session, key, operation_id: UUID, request: Confirm, runtime: Runtime
                 return status
             start = request.request
             saved, approved = _plan(log, start, runtime)
-            if not _available(runtime, start.action):
+            if approved.draft != status.draft:
+                store.stale()
+            if approved.disclosure.availability != "simulation_only" or not _available(runtime, start.action):
                 raise EngineError("connected_disabled", 409)
             stack.enter_context(operations._own(log.case_id, operation_id))
             reserved = queue.reserve(log, operation_id, request.expected_generation,

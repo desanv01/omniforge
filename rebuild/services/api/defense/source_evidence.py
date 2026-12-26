@@ -19,7 +19,7 @@ from packages.contracts.detection import log_window_observation as window
 from packages.contracts.detection.event_provenance import EventProvenance
 from packages.contracts.evidence.capture import parse_capture
 from . import engine_inputs
-from .contracts import Hash, Locator, Origin, Selection, Strict
+from .contracts import Hash, Link, Locator, Origin, Selection, Strict
 from .engine_inputs import EngineError, digest, encoded
 
 MAX_BYTES = window.MAX_BYTES
@@ -273,12 +273,6 @@ def observe(log, selection: Supplied) -> Evidence:
     return parse_export(log.origin(selection.origin, limit=MAX_BYTES), selection)
 
 
-class Link(Strict):
-    event_id: Hash
-    projected: Locator
-    source: Locator
-
-
 @dataclass(frozen=True)
 class Projection:
     original: bytes = field(repr=False)
@@ -327,12 +321,20 @@ def bind_projection(projection: Projection, selection: Selection) -> Binding:
     """Use a fresh project_audit result. Repeat from the supplied origin at restore."""
     if type(projection) is not Projection or not isinstance(selection, Selection):
         raise EngineError("audit_projection_changed", 409)
-    origin = next(selection.origins())
+    if selection.options.format != "jsonl" or selection.tuning_association_id is not None:
+        raise EngineError("audit_projection_changed", 409)
+    return bind_evaluation_origin(projection, next(selection.origins()))
+
+
+def bind_evaluation_origin(projection: Projection, origin: Origin) -> Binding:
+    """Verify this evaluation attachment only. Never infer any tuning provenance."""
+    if type(projection) is not Projection or type(origin) is not Origin:
+        raise EngineError("audit_projection_changed", 409)
     source = projection.evidence.selection
     if (source.channel != "audit" or projection.evidence.status != "observed_supplied_window"
             or not origin.association_id.int
-            or origin.association_id == source.origin.association_id or selection.options.format != "jsonl"
-            or origin.sha256 != projection.projection_sha256 or selection.tuning_association_id is not None
+            or origin.association_id == source.origin.association_id
+            or origin.sha256 != projection.projection_sha256
             or project_audit(projection._supplied, source) != projection):
         raise EngineError("audit_projection_changed", 409)
     binding = Binding(source=source, evidence_sha256=projection.evidence.digest, projection=origin,

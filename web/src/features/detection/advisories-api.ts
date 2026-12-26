@@ -58,6 +58,7 @@ const review = z.object({
 });
 const decision = review.extend({
   decision_id: id,
+  decision_sha256: hash.optional(),
   revision: rev,
   created_at: timestamp,
   asset_digest: hash.nullable(),
@@ -97,6 +98,10 @@ const detail = z.object({
   inventory: snapshot.nullable(),
   current: z.boolean(),
   item: summary,
+  passage: z
+    .object({ start: count, end: rev, digest: hash, kind: z.enum(["record", "identifier"]) })
+    .refine((p) => p.end > p.start && p.end - p.start <= 65536 && p.end <= 25 * 1024 * 1024)
+    .optional(),
   excerpt: text,
   required_action: text,
   due_date: text.nullable(),

@@ -16,8 +16,22 @@ export function matches(a: Origin, b: Origin) {
     a.association_id === b.association_id && a.association_revision === b.association_revision && a.sha256 === b.sha256
   );
 }
-export const citation = origin
+export const catalogCitation = origin
   .extend({ start: count, end: rev })
-  .refine((r) => r.start < r.end && r.end - r.start <= 65536 && r.end <= 2097152);
+  .refine((r) => r.start < r.end && r.end - r.start <= 65536 && r.end <= 25 * 1024 * 1024);
+export const citation = catalogCitation.refine((r) => r.end <= 2097152);
 export type Citation = z.infer<typeof citation>;
-export type AdvisorySeed = { id: string; title: string; citation: Citation; digest: string; decision: string };
+export const advisoryBasis = z.object({
+  id: z.string().regex(/^CVE-[0-9]{4}-[0-9]{4,19}$/),
+  item_revision: rev,
+  item_digest: hash,
+  decision_id: id,
+  decision_revision: rev,
+  decision_sha256: hash,
+  snapshot_id: id,
+  snapshot_revision: rev,
+  snapshot_digest: hash,
+  passage_kind: z.enum(["record", "identifier"]),
+  passage_sha256: hash,
+});
+export type AdvisorySeed = { title: string; citation: Citation; review: z.infer<typeof advisoryBasis> };

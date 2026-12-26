@@ -14,6 +14,43 @@ export const names = {
 };
 export type Start = { action: (typeof actions)[number]; expected_case_revision: number; read?: Interval };
 const identity = { source_sha256: hash, source_revision: rev };
+const availability = z.enum(["unavailable", "simulation_only"]);
+const phase = z.enum([
+  "previewed",
+  "awaiting_confirmation",
+  "reserved",
+  "running",
+  "staged",
+  "committed",
+  "stopping",
+  "canceled",
+  "failed",
+  "stale",
+  "blocked",
+  "unknown",
+]);
+const activity = z
+  .strictObject({
+    availability,
+    active_id: id.nullable(),
+    active_state: phase.nullable(),
+    last_attempt_id: id.nullable(),
+    last_attempted_at: timestamp.nullable(),
+    last_attempt_state: phase.nullable(),
+    last_success_id: id.nullable(),
+    last_successful_at: timestamp.nullable(),
+    last_entry_id: id.nullable(),
+  })
+  .refine(
+    (row) =>
+      !!row.active_id === !!row.active_state &&
+      !!row.last_attempt_id === !!row.last_attempted_at &&
+      !!row.last_attempt_id === !!row.last_attempt_state &&
+      !!row.last_success_id === !!row.last_successful_at &&
+      !!row.last_success_id === !!row.last_entry_id &&
+      (!row.last_success_id || !!row.last_attempt_id),
+  );
+export type Activity = z.infer<typeof activity>;
 const status = z
   .object({
     id,
@@ -31,20 +68,7 @@ const status = z
       origins: z.array(origin).max(0),
     }),
     generation: rev,
-    state: z.enum([
-      "previewed",
-      "awaiting_confirmation",
-      "reserved",
-      "running",
-      "staged",
-      "committed",
-      "stopping",
-      "canceled",
-      "failed",
-      "stale",
-      "blocked",
-      "unknown",
-    ]),
+    state: phase,
     attempt_id: id,
     entry_id: id.nullable(),
     result_sha256: hash.nullable(),
@@ -65,6 +89,7 @@ const status = z
 const text = z.string().min(1).max(512);
 const scope = {
   qualified: z.literal(false),
+  availability,
   timeout_seconds: z.literal(20),
   leaving: text,
   cost: text,
@@ -98,9 +123,10 @@ const kev = z.strictObject({
   format: text,
   max_bytes: z.literal(26214400),
   max_advisories: z.literal(8192),
-  availability: z.literal("simulation_only"),
 });
-const preview = z.object({ status, disclosure: z.union([splunk, kev]), available: z.boolean() });
+const preview = z
+  .strictObject({ status, disclosure: z.union([splunk, kev]), available: z.boolean() })
+  .refine((plan) => !plan.available || plan.disclosure.availability === "simulation_only");
 export type Plan = z.infer<typeof preview>;
 export type Status = z.infer<typeof status>;
 export type Step = "stop" | "recover" | "abandon";
@@ -181,6 +207,7 @@ export function connected(api: Client, caseID: string) {
   const http = api.defense(caseID);
   const path = (key: string) => "sources/" + id.parse(key);
   return {
+    activity: () => http.get("sources/activity", activity),
     async preview(request: Start) {
       const p = await http.post("sources/preview", request, preview);
       const d = p.disclosure,

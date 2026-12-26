@@ -7,6 +7,8 @@ from pydantic import Field, model_validator
 
 from .contracts import Hash, Origin, Revision, Strict, Summary
 from .engine_inputs import MAX_BYTES, instant_utc
+from .inbox_models import CVE
+from .intel import MAX_BYTES as MAX_CATALOG
 from .store import message
 
 
@@ -16,15 +18,34 @@ Basis = Literal["manual", "case", "finding", "history", "asset", "advisory", "co
 Conclusion = Literal["observed", "inferred", "insufficient", "failed"]
 
 
-class Citation(Origin):
-    start: int = Field(ge=0, lt=MAX_BYTES)
-    end: int = Field(ge=1, le=MAX_BYTES)
+class BasisCitation(Origin):
+    start: int = Field(ge=0, lt=MAX_CATALOG)
+    end: int = Field(ge=1, le=MAX_CATALOG)
 
     @model_validator(mode="after")
     def bounds(self):
         if not 1 <= self.end - self.start <= 65536:
             raise ValueError("Choose an exact range of at most 64 KiB")
         return self
+
+
+class Citation(BasisCitation):
+    start: int = Field(ge=0, lt=MAX_BYTES)
+    end: int = Field(ge=1, le=MAX_BYTES)
+
+
+class AdvisoryBasis(Strict):
+    id: CVE
+    item_revision: Revision
+    item_digest: Hash
+    decision_id: UUID
+    decision_revision: Revision
+    decision_sha256: Hash
+    snapshot_id: UUID
+    snapshot_revision: Revision
+    snapshot_digest: Hash
+    passage_kind: Literal["record", "identifier"]
+    passage_sha256: Hash
 
 
 class Evidence(Citation):
@@ -76,7 +97,10 @@ class Definition(Strict):
     title: str = Field(min_length=1, max_length=160)
     question: Text
     basis: Basis
-    basis_citation: Citation | None = None
+    basis_citation: BasisCitation | None = None
+    # Absence must serialize exactly as before, both for old idempotency keys
+    # and for byte-identical validation of existing package records.
+    advisory: AdvisoryBasis | None = Field(default=None, exclude_if=lambda v: v is None)
     comparison_id: UUID | None = None
     comparison_revision: Revision | None = None
     equipment: Text | None = None
@@ -92,6 +116,10 @@ class Definition(Strict):
         attached = self.basis in ("finding", "history", "asset", "advisory")
         if attached != (self.basis_citation is not None):
             raise ValueError("Supply an exact citation for an attached basis")
+        if self.advisory is not None and self.basis != "advisory":
+            raise ValueError("Only an advisory can carry a review reference")
+        if self.advisory is None and self.basis_citation and self.basis_citation.end > MAX_BYTES:
+            raise ValueError("Only a verified advisory may reference a large catalog")
         if any((self.basis == "comparison") != (v is not None)
                for v in (self.comparison_id, self.comparison_revision)):
             raise ValueError("Supply an exact comparison revision")

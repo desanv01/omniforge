@@ -4,7 +4,7 @@ import { BookOpen, Check, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { type Artifact, CaseError, type CaseRecord, type Passage } from "@/features/cases/client";
+import type { Artifact, CaseRecord, Passage } from "@/features/cases/client";
 import { date, ScrollTarget, size, type useWork } from "@/features/cases/common";
 
 import type { Overview } from "./api";
@@ -100,7 +100,7 @@ export function Attachment({
   );
 }
 
-function read(reader: Reader, c: Citation, show: (p: Passage) => void, expected?: string, required?: string) {
+function read(reader: Reader, c: Citation, show: (p: Passage) => void, expected?: string) {
   reader.work.run("Checking original bytes…", async (api) => {
     const passage = await api.passage(
       reader.item.id,
@@ -110,8 +110,6 @@ function read(reader: Reader, c: Citation, show: (p: Passage) => void, expected?
       expected ? { digest: expected } : undefined,
     );
     api.signal.throwIfAborted();
-    if (required && !passage.text.includes(JSON.stringify(required)))
-      throw new CaseError("Include the exact advisory ID and its enclosing JSON quotes in your range.");
     show(passage);
   });
 }
@@ -136,7 +134,17 @@ function PassageView({ passage, close }: { passage: Passage; close: () => void }
     </ScrollTarget>
   );
 }
-export function CitationLink({ reader, citation, digest }: { reader: Reader; citation: Citation; digest?: string }) {
+export function CitationLink({
+  reader,
+  citation,
+  digest,
+  accept,
+}: {
+  reader: Reader;
+  citation: Citation;
+  digest?: string;
+  accept?: () => void;
+}) {
   const [passage, setPassage] = useState<Passage>();
   const button = useRef<HTMLButtonElement>(null);
   const source = reader.origins.find((o) => matches(pin(o), citation));
@@ -156,20 +164,27 @@ export function CitationLink({ reader, citation, digest }: { reader: Reader; cit
         }}
       >
         <BookOpen />
-        Open original
+        {accept ? "Verify range" : "Open original"}
       </Button>
       {passage &&
         matches(pin(passage.origin), citation) &&
         passage.start === citation.start &&
         passage.end === citation.end &&
         (!digest || passage.digest === digest) && (
-          <PassageView
-            passage={passage}
-            close={() => {
-              setPassage(undefined);
-              button.current?.focus();
-            }}
-          />
+          <>
+            <PassageView
+              passage={passage}
+              close={() => {
+                setPassage(undefined);
+                button.current?.focus();
+              }}
+            />
+            {accept && digest && (
+              <Button type="button" onClick={accept}>
+                Use in investigation
+              </Button>
+            )}
+          </>
         )}
     </div>
   );
@@ -179,18 +194,12 @@ export function CitationLink({ reader, citation, digest }: { reader: Reader; cit
 // Changing either bound, the selected file or the caller's context drops the preview.
 export function CitationPicker({
   reader,
-  locked,
-  required,
   accept,
-  button = "Use passage",
 }: {
   reader: Reader;
-  locked?: Origin;
-  required?: string;
   accept: (citation: Citation, digest: string, whole: boolean) => void;
-  button?: string;
 }) {
-  const [origin, setOrigin] = useState<Origin | undefined>(locked);
+  const [origin, setOrigin] = useState<Origin>();
   const file = reader.origins.find((o) => origin && matches(pin(o), origin) && o.publication_status === "committed");
   const [start, setStart] = useState("0");
   const [end, setEnd] = useState(file && file.bytes <= 65536 ? String(file.bytes) : "");
@@ -217,22 +226,18 @@ export function CitationPicker({
     +end <= file.bytes;
   return (
     <div className="min-w-0 space-y-3 rounded-lg border bg-muted/20 p-3">
-      {locked ? (
-        <p className="font-medium">{file?.original_name ?? "Original attachment unavailable"}</p>
-      ) : (
-        <Attachment
-          name="Citation file"
-          origins={reader.origins}
-          max={2097152}
-          selected={origin}
-          onChange={(f) => {
-            reset();
-            setOrigin(f ? pin(f) : undefined);
-            setStart("0");
-            setEnd(f && f.bytes <= 65536 ? String(f.bytes) : "");
-          }}
-        />
-      )}
+      <Attachment
+        name="Citation file"
+        origins={reader.origins}
+        max={2097152}
+        selected={origin}
+        onChange={(f) => {
+          reset();
+          setOrigin(f ? pin(f) : undefined);
+          setStart("0");
+          setEnd(f && f.bytes <= 65536 ? String(f.bytes) : "");
+        }}
+      />
       <p className="text-muted-foreground text-xs">
         {file ? file.bytes + " bytes · " : ""}Choose a UTF-8 range of up to 65,536 bytes in a file up to 2 MiB. The end
         byte is excluded.
@@ -277,15 +282,9 @@ export function CitationPicker({
                 if (!ok || !origin) return;
                 reset();
                 const ticket = live.current;
-                read(
-                  reader,
-                  { ...origin, start: +start, end: +end },
-                  (p) => {
-                    if (ticket === live.current) setPassage(p);
-                  },
-                  undefined,
-                  required,
-                );
+                read(reader, { ...origin, start: +start, end: +end }, (p) => {
+                  if (ticket === live.current) setPassage(p);
+                });
               }}
             >
               <BookOpen />
@@ -318,7 +317,7 @@ export function CitationPicker({
                   }}
                 >
                   <Check />
-                  {button}
+                  Use passage
                 </Button>
               </>
             )}

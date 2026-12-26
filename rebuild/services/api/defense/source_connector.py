@@ -1,10 +1,10 @@
 """One fixed Splunk identity check or one approved historical channel read.
 
-No configuration discovery or transport by default. Only the server supplies
-Profile, the single-use lifecycle claim, credential lease and transport. The
-owner approves the entire disclosure before claim, including identity probes.
-The selected account's index restrictions require independent operator review.
+Only the server supplies Profile and the single-use lifecycle claim. The
+simulation accepts one in-memory script. No real credential or transport
+is admissible under this disclosure.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -30,6 +30,7 @@ INFO = "/services/server/info?output_mode=json"
 SELF = "/services/authentication/current-context?output_mode=json"
 EXPORT = "/services/search/v2/jobs/export"
 FIELDS = ("event_id", "_time", "_raw")
+Availability = Literal["unavailable", "simulation_only"]
 
 
 class Check(Strict):
@@ -70,6 +71,7 @@ class Profile(Strict):
 
 
 class Disclosure(Strict):
+    availability: Availability
     destination: str
     source_id: SourceID
     source_revision: Revision
@@ -101,7 +103,8 @@ def _epoch(stamp):
     return f"{delta.days * 86400 + delta.seconds}.{delta.microseconds:06d}"
 
 
-def preview(profile: Profile, request: Check | Read, case_revision: int, now: datetime) -> Preview:
+def preview(profile: Profile, request: Check | Read, case_revision: int, now: datetime, *,
+            availability: Availability = "unavailable") -> Preview:
     if type(profile) is not Profile or type(request) not in (Read, Check):
         raise EngineError("source_unconfigured", 409)
     # Revalidate even if the server built a model using an unchecked copy.
@@ -121,7 +124,7 @@ def preview(profile: Profile, request: Check | Read, case_revision: int, now: da
             "earliest_time": _epoch(request.start), "latest_time": _epoch(request.end),
             "preview": "false", "output_mode": "json", "output_time_format": "%Y-%m-%dT%H:%M:%S.%6N%z",
         }
-    disclosure = Disclosure(
+    disclosure = Disclosure(availability=availability,
         destination=f"https://{profile.host}:{profile.port}", source_id=profile.source_id,
         source_revision=profile.revision, server_guid=profile.server_guid,
         product_version=profile.product_version, leaf_sha256=profile.leaf_sha256,
@@ -129,12 +132,13 @@ def preview(profile: Profile, request: Check | Read, case_revision: int, now: da
         path=EXPORT if reading else SELF, filters=form, channel=request.channel if reading else None,
         max_rows=MAX_ROWS if reading else 0, max_bytes=MAX_BYTES if reading else 0,
         max_identity_bytes_each=IDENTITY_BYTES, timeout_seconds=TIMEOUT,
-        leaving="Source credential and two identity checks." + (
-            " Fixed index, source type, fields and UTC window. One extra row detects overflow." if reading else ""),
-        cost="One historical search may consume service quota." if reading else "Two service requests may be metered.",
+        leaving="No data leaves the simulation. A live check would send a source credential and two identity requests."
+                + (" A read would also send a fixed index, source type, fields and UTC window."
+                   " One extra row detects overflow." if reading else ""),
+        cost="A live historical search could use service quota." if reading else "A live service could meter both checks.",
         retention="Retain the response as private case evidence." if reading else "Retain only the identity receipt.")
     draft = Draft(action="splunk_read" if reading else "splunk_check", case_revision=case_revision,
-                  request_sha256=digest(["splunk-request-v1", request.model_dump(mode="json"), form]),
+                  request_sha256=digest(["splunk-request-v2", availability, request.model_dump(mode="json"), form]),
                   source_sha256=profile.source_pin, source_revision=profile.revision,
                   credential_generation=profile.credential_generation,
                   disclosure_sha256=digest(["splunk-disclosure-v1", disclosure.model_dump(mode="json")]))
@@ -236,28 +240,84 @@ def _utc():
     return datetime.now(timezone.utc)
 
 
-def perform(profile: Profile, request: Check | Read, approved: Preview, *, claim, current, keys,
-            transport=None, now=_utc, clock=monotonic) -> Capture:
+@dataclass(slots=True)
+class ScriptedPeer:
+    """In-memory replies and a fixed synthetic marker. No external key or I/O port."""
+    profile: Profile = field(repr=False)
+    bodies: tuple[bytes, bytes, bytes] = field(repr=False)
+    generation: int = field(init=False)
+    opened: bool = field(init=False, default=False)
+    locked: bool = field(init=False, default=False)
+    calls: list = field(init=False, default_factory=list, repr=False)
+    opens: int = field(init=False, default=0)
+    closes: int = field(init=False, default=0)
+
+    def __post_init__(self):
+        if (type(self.profile) is not Profile or not self.profile.host.endswith(".invalid")
+                or type(self.bodies) is not tuple or len(self.bodies) != 3
+                or any(type(body) is not bytes for body in self.bodies)):
+            raise EngineError("source_disabled", 409)
+        self.generation = self.profile.credential_generation
+
+    @property
+    def source_pin(self):
+        return self.profile.source_pin
+
+    @property
+    def peer(self):
+        return Peer(self.profile.host, self.profile.port, self.profile.leaf_sha256, True)
+
+    @contextmanager
+    def lease(self, generation):
+        _need(not self.locked and self.generation == generation)
+        marker = SecretValue(b"synthetic-splunk-simulation-only")
+        self.locked = True
+        try:
+            yield marker
+            _need(self.generation == generation)
+        finally:
+            marker.clear()
+            self.locked = False
+
+    @contextmanager
+    def open(self, profile, request, deadline):
+        _need(self.locked and not self.opened and profile == self.profile)
+        self.opened = True
+        self.opens += 1
+        try:
+            yield self
+        finally:
+            self.closes += 1
+
+    def exchange(self, method, path, data, key, limit, deadline):
+        _need(self.locked and self.opened and not self.closes)
+        self.calls.append((method, path, data))
+        return Reply(200, self.bodies[len(self.calls)-1], True)
+
+
+def perform(profile: Profile, request: Check | Read, approved: Preview, *, claim, current,
+            script: ScriptedPeer, now=_utc, clock=monotonic) -> Capture:
     """claim(draft) must atomically consume a reserved attempt and return Status.
 
     current(status) rechecks the same running operation, owner, active profile
     and cancellation. An ambiguous exception consumes this attempt. The caller
     owns durable uncertainty and must never dispatch it again.
     """
-    if transport is None:
+    if (type(script) is not ScriptedPeer or script.opened or type(approved) is not Preview
+            or approved.disclosure.availability != "simulation_only"):
         raise EngineError("source_disabled", 409)
     try:
-        return _perform(profile, request, approved, claim, current, keys, transport, now, clock)
+        return _perform(profile, request, approved, claim, current, script, now, clock)
     except Exception:
         pass
     raise EngineError("source_attempt_unconfirmed", 409)
 
 
-def _perform(profile, request, approved, claim, current, keys, transport, now, clock):
+def _perform(profile, request, approved, claim, current, script, now, clock):
     start = clock()
     deadline = start + TIMEOUT
-    plan = preview(profile, request, approved.draft.case_revision, now())
-    _need(type(approved) is Preview and plan == approved and keys.source_pin == profile.source_pin)
+    plan = preview(profile, request, approved.draft.case_revision, now(), availability="simulation_only")
+    _need(plan == approved and profile == script.profile and script.generation == profile.credential_generation)
     draft = plan.draft
     owned = claim(draft.model_copy(deep=True))
     _need(type(owned) is Status and owned.state == "running" and owned.draft == draft and owned.current_session
@@ -273,8 +333,8 @@ def _perform(profile, request, approved, claim, current, keys, transport, now, c
         stamp = now()
         tick = clock()
         _need(last <= tick < deadline and owned.updated_at <= stamp < owned.expires_at
-              and profile.source_pin == draft.source_sha256 == keys.source_pin
-              and profile.credential_generation == draft.credential_generation)
+              and profile.source_pin == draft.source_sha256 == script.source_pin
+              and profile.credential_generation == draft.credential_generation == script.generation)
         last = tick
         return stamp
 
@@ -283,10 +343,10 @@ def _perform(profile, request, approved, claim, current, keys, transport, now, c
     raw = None
     identity = observed = None
     finished = False
-    with keys.lease(profile.credential_generation) as key:
+    with script.lease(profile.credential_generation) as key:
         _need(type(key) is SecretValue)
         check()
-        with transport.open(profile, request, deadline) as channel:
+        with script.open(profile, request, deadline) as channel:
             def send(method, path, data, limit):
                 check()
                 peer = channel.peer

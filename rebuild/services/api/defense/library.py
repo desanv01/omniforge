@@ -15,7 +15,7 @@ from sqlalchemy import text
 from . import library_evidence as evidence
 from .engine_inputs import MAX_BYTES, EngineError, digest, encoded
 from .library_models import (
-    AnalysisRecord, DatasetSpec, Draft, FilterSpec, Item, Listing, ProfileSpec, Replay,
+    AnalysisRecord, DatasetSpec, Draft, ExclusionRequest, ExclusionReview, FilterSpec, Item, Listing, ProfileSpec, Replay,
     ReplayResult, Restore, Revise, Save, Saved, Summary,
 )
 from .library_refs import Pin, Pins
@@ -24,9 +24,10 @@ from .store import corrupt, decode, stale, unavailable
 
 __all__ = ["Save", "Revise", "Restore", "Replay", "ReplayResult", "Item", "Listing", "Pin", "Pins",
            "save", "revise", "restore", "detail", "overview", "replay", "validate_snapshot",
-           "validate_materialization", "labels_for", "validate_result"]
+           "validate_materialization", "labels_for", "validate_result", "exclusions"]
 
 _KINDS = {"library_profile", "library_filter", "library_rule", "library_dataset"}
+_REVIEW = "library_exclusions"
 
 
 def _saved(row, body):
@@ -219,15 +220,62 @@ def _exposure(log, draft):
     return _reviewed(log, source)
 
 
+def exclusions(session, key: str, request: ExclusionRequest) -> ExclusionReview:
+    """Review omitted rows only. Never run a rule, filter, or exposure transition."""
+    wire = request.model_dump(mode="json")
+    spec = DatasetSpec(kind="dataset", profile=request.profile, tuning=request.tuning)
+    with session.transaction(write=True) as log:
+        log.operation(_REVIEW, key, wire)
+        if request.expected_case_revision != log.case_revision:
+            stale()
+        data, _ = _resolve(log, spec, current=True)
+        case, revision = log.case_id, log.case_revision
+    members, _, _ = evidence.membership(data)
+    result = evidence.review(case, revision, spec, data, members)
+    scope = {"digest": result.review_sha256}
+    with session.transaction(write=True) as log:
+        args, prior = log.operation(_REVIEW, key, wire)
+        if ((log.case_id, log.case_revision) != (case, revision)
+                or _resolve(log, spec, current=True)[0] != data):
+            stale()
+        if prior:
+            if prior["state"] != "previewed" or bytes(prior["scope"]) != encoded(scope):
+                stale()
+        else:
+            log.finish(args, None, scope, phase="previewed")
+    return result
+
+
+def require_preview(log, action, request, scope):
+    """Check the request before recomputation and the exact scope before release."""
+    seen = log.conn.execute(text("""SELECT EXISTS(SELECT 1 FROM defense_operations
+        WHERE case_id=:case AND owner_id=:owner AND action=:action AND request_digest=:request
+        AND state='previewed' AND (:pending OR scope=:scope))"""),
+        {"case": log.case_id, "owner": log.owner, "action": action,
+         "request": digest([action, request]), "pending": scope is None, "scope": encoded(scope)}).scalar_one()
+    if not seen:
+        stale()
+
+
 def _write(session, key, item_id, request, action):
-    wire = [str(item_id), request.model_dump(mode="json")]
+    # Preserve historical request digests when no new review is supplied.
+    pin = getattr(request, "exclusion_review_sha256", None)
+    wire = [str(item_id), request.model_dump(mode="json", exclude=set() if pin else {"exclusion_review_sha256"})]
     with session.transaction(write=True) as log:
         _, old = log.operation(action, key, wire)
         if old:
             return _prior(log, old)
         draft, _ = _proposal(log, item_id, request)
+        case, revision = log.case_id, log.case_revision
     # Deliberate CPU boundary. Original bytes and model inputs are detached.
     snapshot = evidence.prepare(draft.value.spec, draft.data)
+    review = None
+    if isinstance(draft.value.spec, DatasetSpec) and snapshot.excluded and not isinstance(request, Restore):
+        review = evidence.review(case, revision, draft.value.spec, draft.data, snapshot.members)
+        if pin != review.review_sha256:
+            raise EngineError("review_exclusions", 409)
+    elif pin is not None:
+        stale()
     with session.transaction(write=True) as log:
         args, old = log.operation(action, key, wire)
         if old:
@@ -235,6 +283,12 @@ def _write(session, key, item_id, request, action):
         checked, previous = _proposal(log, item_id, request)
         if checked != draft:
             stale()
+        if review:
+            if log.case_revision != review.case_revision or log.case_id != review.case_id:
+                stale()
+            reviewed = ExclusionRequest(expected_case_revision=review.case_revision, profile=review.profile,
+                                        tuning=review.tuning)
+            require_preview(log, _REVIEW, reviewed.model_dump(mode="json"), {"digest": review.review_sha256})
         saved = Saved(**draft.value.model_dump(), parent=draft.parent, restored_from=draft.restored,
                       prior_exposure=_exposure(log, draft), snapshot=snapshot)
         body = saved.model_dump(mode="json")
@@ -262,6 +316,14 @@ def _current_query(log, item_id, request):
     data, _ = _resolve(log, version.saved.spec, current=True)
     evidence.validate_binding(version.saved, data)
     return version.pin, version.saved, data
+
+
+def replay_capture(log, pin):
+    request = Replay(expected_revision=pin.revision)
+    current, saved, data = _current_query(log, pin.id, request)
+    if current != pin or not isinstance(saved.spec, FilterSpec):
+        stale()
+    return data, saved.spec.query, saved.snapshot.receipt.receipt()
 
 
 def replay(session, key: str, item_id: UUID, request: Replay) -> ReplayResult:

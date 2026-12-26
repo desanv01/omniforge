@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from .contracts import Condition, Count, Hash, Locator, Options, Origin, Revision, Rule, Strict
+from .contracts import Condition, Count, Exclusion, Hash, Locator, Options, Origin, Revision, Rule, Strict
 from .engine_inputs import MAX_RULE, _invalid_number, _unique, encoded, validate_rule
 from .library_refs import Pin
 from .store import message
@@ -125,12 +125,41 @@ class Draft(Strict):
         return self
 
 
+class ExclusionRequest(Strict):
+    expected_case_revision: Revision
+    profile: Pin
+    tuning: Origin | None = None
+
+
+class Omitted(Exclusion):
+    split: Literal["evaluation", "tuning"]
+    event_id: str = Field(pattern="^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+
+
+class ExclusionSelection(Strict):
+    case_id: UUID
+    case_revision: Revision
+    profile: Pin
+    origin: Origin
+    tuning: Origin | None
+    mapping_sha256: Hash
+    split_sha256: Hash
+    excluded: list[Omitted] = Field(max_length=1000)
+
+
+class ExclusionReview(ExclusionSelection):
+    review_sha256: Hash
+
+
+# The review binds a write, not the portable definition or saved history.
 class Save(Draft):
     expected_case_revision: Revision
+    exclusion_review_sha256: Hash | None = None
 
 
 class Revise(Draft):
     expected_revision: Revision
+    exclusion_review_sha256: Hash | None = None
 
 
 class Restore(Strict):

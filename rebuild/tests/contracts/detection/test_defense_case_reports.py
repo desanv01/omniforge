@@ -22,8 +22,13 @@ class ReportTests(TestCase):
         self.log = fixtures.Log()
 
     def _save(self, title, spec):
+        review = {}
+        if spec.get("acknowledge_exclusions"):
+            request = library.ExclusionRequest.model_validate_json(encoded({
+                "expected_case_revision": 7, "profile": spec["profile"]}))
+            review["exclusion_review_sha256"] = library.exclusions(self.log, "review", request).review_sha256
         request = library.Save.model_validate_json(encoded({"title": title, "reason": "Owner library reason",
-                                                            "spec": spec, "expected_case_revision": 7}))
+                                                            "spec": spec, "expected_case_revision": 7, **review}))
         return library.save(self.log, title, request)
 
     def _comparison(self):
@@ -179,7 +184,10 @@ class ReportTests(TestCase):
             self.log.append("decision", selection.title,
                             {**prior, "decision": "needs_evidence", "reason": "Look again"}, previous=last)
         old = library.detail(self.log, selection.library.dataset.id)
-        revised = library.Revise(title=old.title, reason="New version", spec=old.spec, expected_revision=1)
+        review = library.exclusions(self.log, "later-review", library.ExclusionRequest(
+            expected_case_revision=7, profile=old.spec.profile))
+        revised = library.Revise(title=old.title, reason="New version", spec=old.spec, expected_revision=1,
+                                 exclusion_review_sha256=review.review_sha256)
         library.revise(self.log, "later", old.id, revised)
         report = api.build(self.log)
         decisions = report["comparisons"][0]["decisions"]

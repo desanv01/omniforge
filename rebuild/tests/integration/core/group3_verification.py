@@ -116,26 +116,26 @@ def connected_sources(http):
     wait = unavailable["status"]
     post(http, base + "/sources/" + wait["id"] + "/control",
          {"expected_generation": wait["generation"], "step": "stop"})
-    peer, keys = source.Adapter(), source.FixtureKeys()
-    peer.bodies[-1] = encoded(dict(preview=False, lastrow=True, result=dict(
+    peer = source.scripted()
+    raw = encoded(dict(preview=False, lastrow=True, result=dict(
         event_id="fictional", _time="2025-01-01T09:30:00.000000+0000", _raw="invented"))) + b"\n"
+    peer.bodies = (*peer.bodies[:2], raw)
     body = encoded(intel.catalog(intel.advisory()))
     mirror = kev_refresh.ScriptedMirror(kev_refresh.Reply(200, body, len(body)))
-    with patch("adapters.secrets.flash._present", return_value=True):
-        keys.change("enroll", hidden_input=lambda: source.SecretValue(source.TOKEN))
-        runtime = connected.Runtime(binding=lambda: source.PROFILE, transport=peer, keys=keys,
-                                    mirror=mirror, publish=verification_routes.publication.publish)
-        deps = http.app.dependency_overrides
-        deps[verification_routes.source_runtime] = lambda: runtime
-        try:
-            captured = workflow(http, base, start)
-            CHECK(len(captured["splunk"]["evidence"]["events"]) == 1
-                  and source.TOKEN not in encoded(captured) and len(peer.calls) == 3
-                  and peer.opens == peer.closes and not keys._ports.locked, "synthetic read custody")
-            receipt = workflow(http, base, {**saved, "expected_case_revision": 3})
-            CHECK(receipt["snapshot"] is not None and len(mirror.requests) == 1, "one scripted refresh")
-        finally:
-            deps.pop(verification_routes.source_runtime)
+    runtime = connected.Runtime(mode="scripted", binding=source.PROFILE, script=peer,
+                                mirror=mirror, publish=verification_routes.publication.publish)
+    deps = http.app.dependency_overrides
+    deps[verification_routes.source_runtime] = lambda: runtime
+    try:
+        captured = workflow(http, base, start)
+        CHECK(len(captured["splunk"]["evidence"]["events"]) == 1
+              and b"synthetic-splunk-simulation-only" not in encoded(captured)
+              and source.TOKEN not in encoded(captured) and len(peer.calls) == 3
+              and peer.opens == peer.closes and not peer.locked, "synthetic read custody")
+        receipt = workflow(http, base, {**saved, "expected_case_revision": 3})
+        CHECK(receipt["snapshot"] is not None and len(mirror.requests) == 1, "one scripted refresh")
+    finally:
+        deps.pop(verification_routes.source_runtime)
     return base
 
 

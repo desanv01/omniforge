@@ -12,8 +12,10 @@ const notice = {
   dueDate: "2027-01-10", knownRansomwareCampaignUse: "Unknown", notes: "https://example.invalid/record",
   cwes: ["CWE-20"],
 };
-const catalog = JSON.stringify({
-  title: "Training", catalogVersion: "2026.12.25.1", dateReleased: "2026-12-25T00:00:00Z",
+// An earlier decoy ID and multibyte text must not shift the chosen JSON
+// object. Its offset is beyond the ordinary 2 MiB stage-evidence boundary.
+const catalog = " ".repeat(2 << 20) + JSON.stringify({
+  title: "Résumé · " + cve, catalogVersion: "2026.12.25.1", dateReleased: "2026-12-25T00:00:00Z",
   count: 1, vulnerabilities: [notice],
 });
 const inventory = JSON.stringify({
@@ -76,6 +78,12 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
   let blocked = 0;
   let executions = 0;
   let scenarioID = "";
+  let firstDecision = "";
+  let firstDigest = "";
+  let catalogID = "";
+  let catalogDigest = "";
+  let decisionDigest = "";
+  let rawDispatches = 0;
   page.on("pageerror", e => errors.push(e.name));
   await page.route("**/*", async route => {
     const request = route.request();
@@ -86,6 +94,8 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     }
     if (request.method() === "POST" && url.pathname.endsWith("/steps") && request.postDataJSON().step === "execute")
       executions++;
+    if (request.method() === "POST" && url.pathname.includes("/defense/scenarios") &&
+        request.postData()?.includes(notice.shortDescription)) rawDispatches++;
     return route.continue();
   });
 
@@ -119,6 +129,10 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
       await chooseFile(page, "Saved snapshot", file);
       const body = await observe(page, "advisories/import", "POST", () => button(page, "Import snapshot").click());
       expect(body.snapshot).toMatchObject({ kind, revision: 1, total: 1, origin: { sha256: hash(raw) } });
+      if (kind === "kev") {
+        catalogID = body.snapshot.id;
+        catalogDigest = body.snapshot.digest;
+      }
       await expect(page.getByText("Snapshot imported.", { exact: true })).toBeVisible();
     }
     await page.getByRole("searchbox", { name: "Search advisories" }).fill(cve);
@@ -135,6 +149,9 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     await field(page, "Review reason").fill(disposition);
     const result = await observe(page, "advisories/review", "POST", () => button(page, "Save review").click());
     expect(result.decision).toMatchObject({ id: cve, state: "needs_evidence", asset_id: "host-1", priority: "high", link_case: true });
+    firstDecision = result.decision.decision_id;
+    decisionDigest = result.decision.decision_sha256;
+    firstDigest = result.decision.item_digest;
     await expect(page.getByText("Review recorded.", { exact: true })).toBeVisible();
     await page.locator("summary").filter({ hasText: "v1 · needs evidence" }).click();
     await expect(page.getByText(disposition, { exact: true })).toBeVisible();
@@ -144,7 +161,10 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
   await test.step("select exact advisory bytes and establish dependent questions", async () => {
     await page.locator("summary").filter({ hasText: "Investigate reviewed advisory" }).press("Enter");
     const selected = JSON.stringify(notice);
-    await verifyPassage(page, catalog, selected);
+    expect(range(catalog, selected).start).toBeGreaterThan(2 << 20);
+    await expect(button(page, "Use in investigation")).toHaveCount(0);
+    await button(page, "Verify range").press("Enter");
+    await expect(page.getByRole("region", { name: "Verified source passage" }).locator("pre")).toHaveText(selected);
     await button(page, "Use in investigation").click();
     await expect(combo(page, "Basis")).toHaveValue("advisory");
     await field(page, "Investigation title").fill(mystery);
@@ -157,6 +177,14 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     const entry = await observe(page, "scenarios", "POST", () => button(page, "Save investigation").click());
     scenarioID=entry.id;
     expect(entry.basis_citation).toMatchObject({ ...range(catalog, selected), sha256: hash(catalog) });
+    expect(entry.advisory).toEqual({
+      id: cve, item_revision: 1, item_digest: firstDigest, snapshot_id: catalogID,
+      snapshot_revision: 1, decision_id: firstDecision, decision_revision: 1,
+      snapshot_digest: catalogDigest, decision_sha256: decisionDigest,
+      passage_kind: "record", passage_sha256: hash(selected),
+    });
+    expect(entry.history[0].definition.advisory).toEqual(entry.advisory);
+    expect(JSON.stringify(entry)).not.toContain(notice.shortDescription);
     expect(entry.history[0].basis_sha256).toBe(hash(selected));
     await expect(page.getByText("step-2 · blocked", { exact: true })).toBeVisible();
   });
@@ -209,6 +237,35 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     expect(revised.timeline.map((row: {historical: boolean}) => row.historical)).toEqual([true, true]);
     await expect(page.getByText("step-2 · blocked", { exact: true })).toBeVisible();
     await expect(page.locator("summary").filter({ hasText: "Review v3 · step-1 · observed · Historical" })).toBeVisible();
+  });
+
+  await test.step("a later advisory review retires the pinned decision and permits explicit revision", async () => {
+    await button(page, "Advisories").click();
+    await page.getByRole("button", { name: /^CVE-2099-1001 / }).click();
+    await field(page, "Review reason").fill("Review the revised local evidence.");
+    const next = await observe(page, "advisories/review", "POST", () => button(page, "Save review").click());
+    expect(next.decision).toMatchObject({ previous_id: firstDecision, revision: 2 });
+    await expect(page.getByText("Review recorded.", { exact: true })).toBeVisible();
+    await button(page, "Investigations").click();
+    const old = await observe(page, "scenarios/" + scenarioID, "GET", () =>
+      page.getByRole("button").filter({ hasText: mystery }).click());
+    expect(old.stale).toBe(true);
+    expect(old.advisory.decision_id).toBe(firstDecision);
+    await expect(page.getByText(/This advisory basis is historical/)).toBeVisible();
+    await expect(button(page, "Review stage")).toHaveCount(0);
+    await button(page, "Revise definition").click();
+    await field(page, "Revision reason").fill("Use the second review.");
+    await expect(button(page, "Save revision")).toBeDisabled();
+    await button(page, "Check current advisory").click();
+    await button(page, "Verify range").click();
+    await button(page, "Use in investigation").click();
+    const updated = await observe(page, "scenarios/" + scenarioID + "/revisions", "POST",
+      () => button(page, "Save revision").click());
+    expect(updated.stale).toBe(false);
+    expect(updated.advisory.decision_id).toBe(next.decision.decision_id);
+    expect(updated.history[0].definition.advisory.decision_id).toBe(firstDecision);
+    expect(updated.history[0].historical).toBe(true);
+    await expect(button(page, "Review stage").first()).toBeVisible();
   });
 
   await test.step("reserve and pause a new saved comparison", async () => {
@@ -269,5 +326,6 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     });
   });
   expect(errors).toEqual([]);
+  expect(rawDispatches).toBe(0);
   expect(blocked).toBe(0);
 });

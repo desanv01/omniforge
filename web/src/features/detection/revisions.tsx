@@ -13,6 +13,7 @@ import { FilterFields, filterDraft, NumericRule, Preview } from "./revisions-ana
 import {
   type Analysis,
   type Entry,
+  type ExclusionReview,
   type Fix,
   type Numeric,
   type Recommendation,
@@ -45,6 +46,11 @@ import { OptionalCheck } from "./revisions-verification";
 type Props = ResearchProps & { display: (c: Comparison) => void };
 type Service = ReturnType<typeof revisions>;
 type Side = "baseline" | "candidate";
+const exclusionReasons = {
+  duplicate: "Duplicate event",
+  missing_time: "Missing event time",
+  out_of_window: "Outside the time window",
+};
 
 export function Revisions(props: Props) {
   const { work, item, origins, canEdit } = props;
@@ -62,7 +68,8 @@ export function Revisions(props: Props) {
   const [changes, correct] = useState<Fix[]>([]);
   const [suggestion, propose] = useState<Recommendation>();
   const [raw, keep] = useState<Partial<Record<Side, string>>>({});
-  const [exclusions, accept] = useState(false);
+  const [review, setReview] = useState<ExclusionReview>();
+  const [accepted, accept] = useState<string>();
   const [ackScore, ack] = useState(false);
   const [disclosed, reveal] = useState<Set<string>>(() => new Set());
   const started = useRef(false);
@@ -102,6 +109,26 @@ export function Revisions(props: Props) {
   const excluded = linked
     ? (manifest?.excluded ?? 0)
     : (stats ? stats.total - stats.accepted : 0) + (tuneReport?.excluded.length ?? 0);
+  const eligible = !!(
+    fresh &&
+    validTuning &&
+    tuningChecked &&
+    stats?.accepted &&
+    !stats.quality.rejected &&
+    !stats.quality.conflicting
+  );
+  const omissions =
+    eligible &&
+    review?.case_id === item.id &&
+    review.case_revision === item.revision &&
+    profile &&
+    same(profile, review.profile) &&
+    sameData(tuning, review.tuning) &&
+    sameData(source.origin, review.origin) &&
+    review.excluded.length === excluded
+      ? review
+      : undefined;
+  const acknowledged = !!omissions && accepted === omissions.review_sha256;
   const canSuggest = !!(fresh && ok.dataset && ok.baseline && tuning && validTuning && !reviewed);
   const comparable = !!(fresh && validTuning && ok.compare && dataset && baseline && candidate && manifest);
   const dirty = Object.entries(saved).some(
@@ -120,13 +147,17 @@ export function Revisions(props: Props) {
     else if (v.spec.kind !== "profile" && parent?.spec.kind === "profile" && same(parent, v.spec.profile))
       mark(parent.spec.origin.sha256);
   }
+  function resetReview() {
+    setReview(undefined);
+    accept(undefined);
+  }
   function resetReports() {
     offer(undefined);
     preview(undefined);
     inspect(undefined);
     checkTuning(undefined);
     propose(undefined);
-    accept(false);
+    resetReview();
     ack(false);
   }
   function goto(next: Tab) {
@@ -188,7 +219,7 @@ export function Revisions(props: Props) {
     if (!sameData(tuning, tuningOf(next))) {
       checkTuning(undefined);
       propose(undefined);
-      accept(false);
+      resetReview();
       ack(false);
       correct(
         dataset?.spec.kind === "dataset" && sameData(dataset.spec.tuning, tuningOf(next))
@@ -270,13 +301,13 @@ export function Revisions(props: Props) {
       if (!fresh || !profile) return;
       const common = ref(profile);
       if (slot === "dataset") {
-        if (!validTuning || !tuningChecked || (excluded && !exclusions)) return;
+        if (!eligible || (excluded && !acknowledged)) return;
         spec = {
           kind: "dataset",
           profile: common,
           tuning,
           corrections: changes,
-          acknowledge_exclusions: !!excluded && exclusions,
+          acknowledge_exclusions: !!excluded && acknowledged,
         };
       } else if (slot === "filter") spec = { kind: "filter", profile: common, query };
       else spec = { kind: "rule", profile: common, rule: value[slot], raw_source: raw[slot] ?? null };
@@ -284,7 +315,8 @@ export function Revisions(props: Props) {
     const prior = asNew ? undefined : saved[slot];
     if (prior && !live(prior, history)) return;
     request("Saving " + slot + "…", async (service, signal) => {
-      const entry = await service.save(title, reason, spec, prior);
+      const receipt = slot === "dataset" && excluded && acknowledged ? omissions?.review_sha256 : undefined;
+      const entry = await service.save(title, reason, spec, prior, receipt);
       const h = await service.list();
       signal.throwIfAborted();
       setRows(h.items);
@@ -303,7 +335,7 @@ export function Revisions(props: Props) {
         propose(undefined);
         ack(false);
         if (slot === "dataset") {
-          accept(false);
+          resetReview();
           if (changes.length) mark(source.origin.sha256);
         }
       }
@@ -333,8 +365,10 @@ export function Revisions(props: Props) {
     offer(undefined);
     const otherSplit = kind === "tuning";
     const input = otherSplit && tuning ? { ...source, origin: tuning } : source;
-    if (otherSplit) checkTuning(undefined);
-    else preview(undefined);
+    if (otherSplit) {
+      checkTuning(undefined);
+      resetReview();
+    } else preview(undefined);
     const filter = saved.filter;
     request("Checking supplied events…", async (service, signal) => {
       let result: Analysis;
@@ -644,22 +678,63 @@ export function Revisions(props: Props) {
               />
             </>
           )}
-          {!!excluded && (
-            <label className="flex items-start gap-2">
-              <input type="checkbox" checked={exclusions} onChange={(e) => accept(e.target.checked)} />I reviewed the{" "}
-              {excluded} exclusions and accept the partial dataset.
-            </label>
+          {eligible && !!excluded && (
+            <section className="space-y-3 rounded-lg border p-3" aria-label="Dataset exclusions">
+              <h5 className="font-medium">
+                {excluded} {excluded === 1 ? "event" : "events"} excluded from scoring
+              </h5>
+              {omissions ? (
+                <>
+                  <ol className="max-h-72 divide-y overflow-y-auto" aria-label="Excluded events">
+                    {omissions.excluded.map((row) => (
+                      <li key={row.split + "/" + row.start} className="space-y-1 py-2">
+                        <p>
+                          <strong>{row.event_id}</strong> · {exclusionReasons[row.reason]}
+                        </p>
+                        <p className="text-muted-foreground text-sm">
+                          {row.split === "evaluation" ? "Evaluation" : "Tuning"} · bytes [{row.start}, {row.end})
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={acknowledged}
+                      onChange={(e) => accept(e.target.checked ? omissions.review_sha256 : undefined)}
+                    />
+                    I reviewed the excluded events and accept the partial dataset.
+                  </label>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm">Check event IDs and reasons without opening labels or event fields.</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      resetReview();
+                      request("Checking exclusions…", async (service, signal) => {
+                        const result = await service.exclusions(profile, tuning);
+                        signal.throwIfAborted();
+                        verify(
+                          result.excluded.length === excluded &&
+                            result.excluded.every(
+                              (r) => r.end <= ((r.split === "evaluation" ? origin : other)?.bytes ?? 0),
+                            ),
+                        );
+                        setReview(result);
+                        work.setMessage("Check the excluded events before saving.");
+                      });
+                    }}
+                  >
+                    Review exclusions
+                  </Button>
+                </>
+              )}
+            </section>
           )}
-          {savePane(
-            "dataset",
-            "Event dataset",
-            !validTuning ||
-              !tuningChecked ||
-              !stats.accepted ||
-              !!stats.quality.rejected ||
-              !!stats.quality.conflicting ||
-              (!!excluded && !exclusions),
-          )}
+          {savePane("dataset", "Event dataset", !eligible || (!!excluded && !acknowledged))}
           {!linked && (
             <p className="text-muted-foreground text-sm">
               After saving, review event membership or record justified label corrections in a new revision.

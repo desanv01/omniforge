@@ -7,7 +7,8 @@ import { ScrollTarget } from "@/features/cases/common";
 
 import { selectClass } from "./editor";
 import { Choice, CitationLink, label, type ResearchProps } from "./research";
-import type { Analysis, Filters, Numeric, Source } from "./revisions-api";
+import { matches, pin } from "./research-contracts";
+import { type Analysis, type Filters, type Numeric, revisions, type Source, type UnknownPage } from "./revisions-api";
 
 export function filterDraft(): Filters {
   return { filters: [], group_by: null, bucket: null, sort_by: "source", descending: false, limit: 50 };
@@ -134,9 +135,88 @@ export function FilterFields({ value, change }: { value: Filters; change: (v: Fi
   );
 }
 
-export function Preview({ result: v, source, reader }: { result: Analysis; source: Source; reader: ResearchProps }) {
+type PreviewProps = { result: Analysis; source: Source; reader: ResearchProps };
+
+function Original({
+  reader,
+  source,
+  row,
+}: Pick<PreviewProps, "reader" | "source"> & { row: { start: number; end: number; sha256: string } }) {
+  const file = reader.origins.find((o) => matches(pin(o), source.origin) && o.publication_status === "committed");
+  if (!file || row.start >= row.end || row.end > file.bytes || row.end - row.start > 1048576)
+    return (
+      <p>
+        Bytes [{row.start}, {row.end}) · {file ? "Outside the readable range" : "Original version unavailable"}
+      </p>
+    );
   return (
-    <ScrollTarget>
+    <CitationLink reader={reader} digest={row.sha256} citation={{ ...source.origin, start: row.start, end: row.end }} />
+  );
+}
+
+function Unknowns({ result, reader, source }: PreviewProps) {
+  const [loaded, set] = useState<{ result: Analysis; page: UnknownPage }>();
+  const page = loaded?.result === result && matches(loaded.page.origin, source.origin) ? loaded.page : undefined;
+  function load(n: number) {
+    reader.work.run("Checking unknown records…", async (api) => {
+      set(undefined);
+      const next = await revisions(api, reader.item.id, reader.item.revision).unknowns(result, source.origin, n);
+      api.signal.throwIfAborted();
+      set({ result, page: next });
+    });
+  }
+  return (
+    <section aria-label="Unknown filter results" className="space-y-2 border-t pt-3">
+      <h5 className="font-medium">Unknown · {result.unknown}</h5>
+      <p>A missing filter field prevents a decision. These events are separate from matches and nonmatches.</p>
+      {!page ? (
+        <Button type="button" variant="outline" onClick={() => load(1)}>
+          Inspect unknown records
+        </Button>
+      ) : (
+        <ScrollTarget>
+          <div className="space-y-2">
+            <p role="status">
+              Showing {(page.page - 1) * 100 + 1}–{(page.page - 1) * 100 + page.rows.length} of {page.total} in filter
+              order.
+            </p>
+            {page.rows.map((row) => (
+              <details key={row.start} className="border-b pb-1.5">
+                <summary className="cursor-pointer">
+                  <strong>{row.event_id}</strong> · Missing {row.missing.join(", ")}
+                </summary>
+                <Original reader={reader} source={source} row={row} />
+              </details>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              {page.page > 1 && (
+                <Button type="button" variant="outline" onClick={() => load(page.page - 1)}>
+                  Previous unknown records
+                </Button>
+              )}
+              {page.page * 100 < page.total && (
+                <Button type="button" variant="outline" onClick={() => load(page.page + 1)}>
+                  Next unknown records
+                </Button>
+              )}
+            </div>
+          </div>
+        </ScrollTarget>
+      )}
+    </section>
+  );
+}
+
+export function Preview({ result: v, source, reader }: PreviewProps) {
+  if (
+    reader.item.id !== v.anchor.caseId ||
+    reader.item.revision !== v.anchor.revision ||
+    source.origin.sha256 !== v.source_sha256 ||
+    (v.anchor.preview && !matches(v.anchor.preview.profile.origin, source.origin))
+  )
+    return <p>Refresh this preview for the current source.</p>;
+  return (
+    <ScrollTarget key={v.receipt.result_sha256}>
       <section
         aria-label="Local record summary"
         className="min-w-0 space-y-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]"
@@ -217,10 +297,11 @@ export function Preview({ result: v, source, reader }: { result: Analysis; sourc
             ))}
           </details>
         )}
+        {!!v.total && <p>Opening an original reveals its contents and records the source as reviewed.</p>}
+        {v.unknown > 0 && <Unknowns result={v} source={source} reader={reader} />}
         <h5 className="font-medium">
           Showing {v.returned} of {v.filtered} matches{v.capped ? " · display limit reached" : ""}
         </h5>
-        {v.returned > 0 && <p>Opening an original reveals its contents and records the source as reviewed.</p>}
         {v.rows.map((row) => (
           <details key={row.start} className="border-b pb-1.5">
             <summary className="cursor-pointer">
@@ -233,20 +314,20 @@ export function Preview({ result: v, source, reader }: { result: Analysis; sourc
               </p>
             ))}
             <p>Supplied lag · {row.supplied_lag_ns === null ? "unknown" : row.supplied_lag_ns + " ns"}</p>
-            <CitationLink
-              reader={reader}
-              digest={row.sha256}
-              citation={{ ...source.origin, start: row.start, end: row.end }}
-            />
+            <Original reader={reader} source={source} row={row} />
           </details>
         ))}
         {v.excluded.length > 0 && (
           <details>
             <summary>Excluded records · {v.excluded.length}</summary>
+            <p className="my-2">Unreadable UTF-8 cannot be displayed as text.</p>
             {v.excluded.map((r) => (
-              <p key={r.start}>
-                {r.event_id ?? "Unparsed"} · [{r.start}, {r.end}) · {label(r.reason)} {r.code && label(r.code)}
-              </p>
+              <details key={r.start} className="border-b py-1.5">
+                <summary className="cursor-pointer">
+                  {r.event_id ?? "Unparsed"} · [{r.start}, {r.end}) · {label(r.reason)} {r.code && label(r.code)}
+                </summary>
+                <Original reader={reader} source={source} row={r} />
+              </details>
             ))}
           </details>
         )}

@@ -47,6 +47,13 @@ class Queries(Script):
         if q.startswith("INSERT INTO defense_entries"):
             self.entries[p["id"]] = dict(p)
             return Rows()
+        if q.startswith("SELECT o.id AS active_id"):
+            return Rows(dict(active_id=op["id"]) for op in self.operations.values()
+                        if op["case_id"] == p["case"] and op["owner_id"] == p["owner"]
+                        and op["action"] == p["action"] and op["state"] in {
+                            "previewed", "awaiting_confirmation", "reserved", "running",
+                            "stopping", "staged", "unknown"}
+                        and self.events[op["id"]][-1]["phase"] != "abandoned")
         if q.startswith("SELECT o.id, e.created_at"):
             result = [dict(id=op["id"], created_at=event["created_at"]) for op in self.operations.values()
                       if op["case_id"] == p["case"] and op["owner_id"] == p["owner"] and op["action"] == p["action"]
@@ -83,18 +90,18 @@ class RefreshTests(TestCase):
         self.count += 1
         self.conn.now += timedelta(seconds=1)
         self.saved = refresh.cursor(self.log)
-        self.plan = refresh.preview(self.saved)
+        self.plan = refresh.preview(self.saved, scripted=True)
         pending = lifecycle.preview(self.log, str(self.count), self.plan.draft)
         self.reserved = lifecycle.reserve(self.log, pending.id, pending.generation, self.plan.draft,
                                           approval=confirmation(pending))
 
     def perform(self, port, **kwargs):
         def claim(draft):
-            self.assertEqual(draft, refresh.preview(refresh.cursor(self.log)).draft)
+            self.assertEqual(draft, refresh.preview(refresh.cursor(self.log), scripted=True).draft)
             return lifecycle.claim(self.log, self.reserved.id, self.reserved.generation, draft)
 
         def current(status):
-            fresh = refresh.preview(refresh.cursor(self.log)).draft
+            fresh = refresh.preview(refresh.cursor(self.log), scripted=True).draft
             return lifecycle.check_running(self.log, status.id, status.generation, fresh)
         params = dict(claim=claim, current=current, transport=port, now=lambda: self.conn.now, clock=lambda: 1)
         params.update(kwargs)

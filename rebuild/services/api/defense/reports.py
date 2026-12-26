@@ -69,6 +69,15 @@ def markdown(saved):
                            f"{row.sha256} {row.label} {row.baseline} -> {row.candidate}"))
     for item in result.excluded:
         out.append(literal(f"Excluded {item.event_id} [{item.start},{item.end}) {item.sha256} {item.reason}"))
+    if saved.audit_trail is not None:
+        trace = saved.audit_trail
+        out.extend(["", "## Supplied audit export", "",
+                    f"Window {trace.window_id} · binding SHA-256 {trace.binding_sha256}",
+                    f"Association {trace.source.association_id} revision {trace.source.association_revision}",
+                    f"Original SHA-256 {trace.source.sha256}", ""])
+        for link in trace.links:
+            out.append(literal(f"Projected [{link.projected.start},{link.projected.end}) {link.projected.sha256} "
+                               f"from supplied [{link.source.start},{link.source.end}) {link.source.sha256}"))
     out.extend(["", "## Owner review", ""])
     if not saved.decisions:
         out.append("No preference recorded.")

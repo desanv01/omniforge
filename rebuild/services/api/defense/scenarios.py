@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from services.api.errors import Problem
-from . import comparisons
+from . import comparisons, inbox, intel
 from .contracts import Origin, Summary
 from .engine_inputs import MAX_BYTES, encoded, instant_utc
 from .scenarios_models import (
@@ -52,6 +52,77 @@ def _correlation(raw, index):
     _invalid()
 
 
+class _Advisories:
+    """One verified inbox index, scoped to this transaction or immutable replay."""
+
+    def __init__(self, log):
+        # Package validation and case reports supply complete scoped groups.
+        # Never fall through to a live database when replaying an archive.
+        if hasattr(log, "groups"):
+            entries = [(r, b) for series in log.groups.values()
+                       for r, b in series if r["kind"] in inbox.KINDS]
+        else:
+            entries = [(r, decode(r)) for r in inbox._rows(log, full=True)]
+        if any(r["case_id"] != log.case_id or r["owner_id"] != log.owner for r, _ in entries):
+            corrupt()
+        self.index = inbox._checked(entries)
+        self.passages = {}
+        self.verified_inventories = set()
+        self.verified_findings = set()
+
+    def check(self, log, pin, citation, saved_at):
+        series = self.index.reviews.get(pin.id, ())
+        snapshot = self.index.entries.get(pin.snapshot_id)
+        if (not snapshot or snapshot[0]["kind"] != "intel_kev"
+                or snapshot[0]["revision"] != pin.snapshot_revision or pin.decision_revision > len(series)):
+            stale()
+        decision = series[pin.decision_revision - 1][1]
+        cursor = snapshot[1]
+        origin = inbox._origin(cursor)
+        if (decision.decision_id != pin.decision_id or decision.snapshot_id != pin.snapshot_id
+                or decision.decision_sha256 != pin.decision_sha256 or cursor["digest"] != pin.snapshot_digest
+                or decision.item_digest != pin.item_digest
+                or cursor["heads"].get(pin.id) != [pin.item_revision, False, pin.item_digest]
+                or (citation.association_id, citation.association_revision, citation.sha256)
+                != (origin.association_id, origin.association_revision, origin.sha256)):
+            stale()
+        # A newer decision, catalog, or linked inventory retires the launch.
+        # On replay, the selected review must have been current at definition time.
+        next_rows = []
+        for history, version in ((series, pin.decision_revision),
+                                 (self.index.feeds["kev"], pin.snapshot_revision)):
+            if version < len(history):
+                next_rows.append(history[version][0])
+        if decision.asset_id:
+            inventory, receipt = self.index.entries[decision.inventory_id]
+            if decision.inventory_id not in self.verified_inventories:
+                raw = log.origin(inbox._origin(receipt), limit=intel.MAX_BYTES)
+                intel.replay(raw, receipt=receipt)
+                self.verified_inventories.add(decision.inventory_id)
+            version = inventory["revision"]
+            inventories = self.index.feeds["inventory"]
+            if version < len(inventories):
+                next_rows.append(inventories[version][0])
+        if decision.finding and decision.finding not in self.verified_findings:
+            raw = log.origin(decision.finding, limit=intel.MAX_BYTES)
+            if type(raw) is not bytes or len(raw) > intel.MAX_BYTES or sha256(raw).hexdigest() != decision.finding.sha256:
+                corrupt()
+            self.verified_findings.add(decision.finding)
+        if saved_at is not None and (decision.created_at > saved_at
+                                     or any(row["created_at"] < saved_at for row in next_rows)):
+            corrupt()
+        if pin.snapshot_id not in self.passages:
+            raw = log.origin(origin, limit=intel.MAX_BYTES)
+            intel.replay(raw, receipt=cursor)
+            # Index only reviewed IDs. Retain no record text or source buffers.
+            self.passages[pin.snapshot_id] = inbox.item_passages(raw, self.index.reviews)
+        selected = self.passages[pin.snapshot_id].get(pin.id)
+        if (not selected or (citation.start, citation.end, pin.passage_kind, pin.passage_sha256)
+                != (selected.start, selected.end, selected.kind, selected.digest)):
+            _invalid()
+        return selected.digest, bool(next_rows)
+
+
 class _Inputs:
     """One transaction-local set of reverified originals. No cross-request cache."""
 
@@ -61,6 +132,7 @@ class _Inputs:
         self.artifacts = {}
         self.links = {}
         self.correlations = {}
+        self.advisories = None
 
     def span(self, ref: Citation, *, whole=False):
         key = (ref.association_id, ref.association_revision, ref.sha256)
@@ -86,12 +158,22 @@ class _Inputs:
             return span
         _invalid()
 
-    def definition(self, value, reason):
+    def definition(self, value, reason, saved_at=None):
         span_sha = comparison_digest = None
         changed = False
         if reason is not None:
             message(reason, "reason")
-        if value.basis_citation is not None:
+        if value.advisory is not None:
+            if self.advisories is None:
+                if hasattr(self.log, "groups"):
+                    # The report/package graph can replay multiple scenarios.
+                    if not hasattr(self.log, "_scenario_advisories"):
+                        self.log._scenario_advisories = _Advisories(self.log)
+                    self.advisories = self.log._scenario_advisories
+                else:
+                    self.advisories = _Advisories(self.log)
+            span_sha, changed = self.advisories.check(self.log, value.advisory, value.basis_citation, saved_at)
+        elif value.basis_citation is not None:
             span_sha = sha256(self.span(value.basis_citation)).hexdigest()
         if value.comparison_id is not None:
             if value.comparison_id not in self.links:
@@ -203,7 +285,7 @@ def _history(log, entries, inputs):
         if row["kind"] == ("scenario" if number == 1 else "scenario_revision"):
             saved = SavedDefinition.model_validate_json(raw)
             definition = saved.definition
-            checked, changed = inputs.definition(definition, saved.reason)
+            checked, changed = inputs.definition(definition, saved.reason, row["created_at"])
             if (checked.model_dump(mode="json") != body or row["title"] != definition.title
                     or (number == 1) != (saved.reason is None)):
                 corrupt()

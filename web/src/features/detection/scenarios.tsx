@@ -13,6 +13,34 @@ import { DefinitionEditor } from "./scenario-editor";
 import { ReviewEditor } from "./scenario-review";
 
 type RecordProps = { props: ResearchProps; record: Scenario };
+function AdvisoryReference({ definition }: { definition: Pick<Scenario, "basis" | "advisory"> }) {
+  if (definition.basis !== "advisory") return null;
+  const a = definition.advisory;
+  if (!a) return <p>Manual advisory citation · no verified review linked.</p>;
+  return (
+    <div className="space-y-1 break-words [overflow-wrap:anywhere]">
+      <p>
+        {a.id} · item v{a.item_revision} · catalog v{a.snapshot_revision} · review v{a.decision_revision}
+      </p>
+      <p>
+        {a.passage_kind === "record"
+          ? "Original advisory record"
+          : "Original CVE identifier only (record exceeds 64 KiB)"}
+      </p>
+      <details>
+        <summary className="cursor-pointer font-medium">Advisory reference</summary>
+        <p>
+          Decision {a.decision_id} · Snapshot {a.snapshot_id}
+        </p>
+        <p>Item SHA-256 {a.item_digest}</p>
+        <p>Decision SHA-256 {a.decision_sha256}</p>
+        <p>Snapshot SHA-256 {a.snapshot_digest}</p>
+        <p>Passage SHA-256 {a.passage_sha256}</p>
+      </details>
+    </div>
+  );
+}
+
 function Timeline({ props, record: s }: RecordProps) {
   const [role, setRole] = useState<"all" | "supporting" | "contradictory">("all");
   const [scope, setScope] = useState<"current" | "historical" | "all">("all");
@@ -111,6 +139,7 @@ function History({ props, record: s }: RecordProps) {
             Basis · {h.definition.basis} · Equipment {h.definition.equipment ?? "unknown"} · Sensors{" "}
             {h.definition.sensors ?? "unknown"}
           </p>
+          <AdvisoryReference definition={h.definition} />
           {h.definition.basis_citation && (
             <CitationLink reader={props} citation={h.definition.basis_citation} digest={h.basis_sha256 ?? undefined} />
           )}
@@ -191,6 +220,7 @@ function Investigation({
         <p>
           Basis · {s.basis} · Equipment {s.equipment ?? "unknown"} · Sensors {s.sensors ?? "unknown"}
         </p>
+        <AdvisoryReference definition={s} />
         {s.basis_citation && (
           <CitationLink reader={props} citation={s.basis_citation} digest={head?.basis_sha256 ?? undefined} />
         )}
@@ -202,8 +232,10 @@ function Investigation({
       </div>
       {s.stale && (
         <Notice>
-          The comparison revision has changed. Review the current inputs and save a new definition before recording
-          stage judgments.
+          {s.advisory
+            ? "This advisory basis is historical. Check the current catalog, review and any linked inventory."
+            : "The comparison revision has changed."}{" "}
+          Review the current inputs and save a new definition before recording stage judgments.
         </Notice>
       )}
       {!!s.failure_count && (

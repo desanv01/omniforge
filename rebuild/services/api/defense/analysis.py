@@ -17,7 +17,7 @@ from .engine_inputs import (
 from .analysis_rules import numeric_preview, suggest, sysmon_query_proof
 
 
-__all__ = ["preview", "replay", "reference_projection", "numeric_preview", "suggest"]
+__all__ = ["preview", "replay", "unknowns", "reference_projection", "numeric_preview", "suggest"]
 
 _LIMITS = {"max_bytes": MAX_BYTES, "max_rows": MAX_ROWS, "max_fields": 64, "max_filters": 12,
            "max_returned": 100, "max_groups": 32, "max_group_bytes": 128, "max_buckets": 100}
@@ -169,12 +169,14 @@ def _ordered(rows, query):
     return sorted(present, key=value, reverse=query["descending"]) + absent
 
 
-def _aggregate(rows, query, quality):
+def _aggregate(rows, query, quality, unknown_rows=None):
     expression = _compile({"any": [{"all": query["filters"]}]})
     matched, projection, groups, buckets = [], [], Counter(), Counter()
     values = {}
     for ordinal, (item, metadata) in enumerate(rows):
         state, missing = _match(item.fields, expression)
+        if state == "unknown" and unknown_rows is not None:
+            unknown_rows.append((item, {"event_id": item.event_id, **item.locator, "missing": missing}))
         if missing or {"clock_disagreement", "future_event", "future_ingest"}.intersection(metadata["flags"]):
             quality["partial"] += 1
         group = None
@@ -216,12 +218,12 @@ def _aggregate(rows, query, quality):
     return matched, summary, reference
 
 
-def _analyze(original, options, query, observed_at, expected):
+def _analyze(original, options, query, observed_at, expected, *, unknown_rows=None):
     options, query, pins = _admit(original, options, query, observed_at, expected)
     observed = instant_utc(observed_at) if observed_at is not None else None
     items, rejected = inspect_records(original, options)
     rows, fields, excluded, quality = _review(items, rejected, options, query, observed)
-    matched, aggregate, reference = _aggregate(rows, query, quality)
+    matched, aggregate, reference = _aggregate(rows, query, quality, unknown_rows)
     sysmon = None
     if options["format"] == "sysmon":
         sysmon = sysmon_query_proof(original, items[0], options, query, observed_at, len(matched))
@@ -259,6 +261,16 @@ def replay(original: bytes, *, options, query, expected_receipt: dict, observed_
     if expected_receipt is None:
         raise EngineError("stale_preview", 409)
     return _analyze(original, options, query, observed_at, expected_receipt)[0]
+
+
+def unknowns(original: bytes, *, options, query, observed_at, result_sha256, expected_receipt=None):
+    """Keep supplemental metadata outside the sealed v1 preview and aggregate."""
+    pending = []
+    result, _ = _analyze(original, options, query, observed_at, expected_receipt, unknown_rows=pending)
+    if (type(result_sha256) is not str or result["receipt"]["result_sha256"] != result_sha256
+            or len(pending) != result["unknown"]):
+        raise EngineError("stale_preview", 409)
+    return result, [metadata for _, metadata in _ordered(pending, _query(query))]
 
 
 def reference_projection(original: bytes, *, options, query, expected_receipt: dict, observed_at=None) -> dict:

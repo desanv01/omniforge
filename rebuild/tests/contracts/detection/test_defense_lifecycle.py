@@ -39,6 +39,11 @@ class Script:
         p = params or {}
         if q == "SELECT clock_timestamp()":
             return Rows([self.now])
+        if q == ("SELECT * FROM defense_entries WHERE case_id=:case AND owner_id=:owner "
+                 "AND kind='source_window' ORDER BY id LIMIT 513 FOR SHARE"):
+            # These local reruns have ordinary attachments and no projections.
+            assert p == {"case": UUID(int=1), "owner": UUID(int=2)}
+            return Rows()
         if q.startswith("SELECT count(*)"):
             return Rows([len(self.operations)])
         if q.startswith("INSERT INTO defense_operations"):

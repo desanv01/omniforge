@@ -63,6 +63,7 @@ class SavedReview(Review):
 
 class Decision(SavedReview):
     decision_id: UUID
+    decision_sha256: Hash | None = Field(default=None, exclude_if=lambda v: v is None)
     revision: Revision
     created_at: datetime
 
@@ -142,12 +143,26 @@ class Hint(Strict):
     assertions: list[Assertion]
 
 
+class ItemPassage(Strict):
+    start: int = Field(ge=0, lt=25 << 20)
+    end: int = Field(ge=1, le=25 << 20)
+    digest: Hash
+    kind: Literal["record", "identifier"]
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if not 1 <= self.end - self.start <= 65536:
+            raise ValueError("Invalid advisory passage")
+        return self
+
+
 class AdvisoryDetail(Strict):
     case_id: UUID
     snapshot: SnapshotInfo
     inventory: SnapshotInfo | None
     current: bool
     item: AdvisorySummary
+    passage: ItemPassage | None = Field(default=None, exclude_if=lambda v: v is None)
     excerpt: str
     required_action: str
     due_date: str | None
