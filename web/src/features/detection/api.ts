@@ -78,6 +78,7 @@ const result = z.object({
   source_sha256: hash,
   mapping_sha256: hash,
   dataset_sha256: hash,
+  label_revision_sha256: hash,
   same_eligibility: z.boolean(),
   baseline_rule_sha256: hash,
   candidate_rule_sha256: hash,
@@ -105,11 +106,13 @@ const selection = z.object({
   options,
 });
 const decision = z.enum(["keep_baseline", "accept_candidate", "needs_evidence"]);
-const comparison = summary
+const libraryPin = z.object({ id, revision, digest: hash });
+export const comparison = summary
   .extend({
     ...selection.shape,
     case_id: id,
     result,
+    library: z.object({ dataset: libraryPin, baseline: libraryPin, candidate: libraryPin }).nullish(),
     decisions: z.array(z.object({ decision, reason: z.string(), created_at: time, author: z.string() })),
   })
   .refine((c) => c.result.source_sha256 === c.sha256);

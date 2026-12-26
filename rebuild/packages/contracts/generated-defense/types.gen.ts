@@ -1141,6 +1141,10 @@ export type Item = {
      */
     digest: string;
     /**
+     * Evaluation Reviewed
+     */
+    evaluation_reviewed: boolean;
+    /**
      * Historical
      */
     historical: boolean;

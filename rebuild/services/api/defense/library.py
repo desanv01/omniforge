@@ -103,12 +103,18 @@ def _resolve(log, spec, *, current):
     return data, bool(linked and linked.historical)
 
 
+def _reviewed(log, source):
+    return log.conn.execute(text("""SELECT EXISTS(SELECT 1 FROM defense_exposures
+        WHERE case_id=:case AND sha256=:source)"""), {"case": log.case_id, "source": source}).scalar_one()
+
+
 def _display(log, version):
     data, historical_profile = _resolve(log, version.saved.spec, current=False)
     evidence.validate_binding(version.saved, data)
     return Item(**version.saved.model_dump(), **version.pin.model_dump(), case_id=log.case_id,
                 created_at=version.row["created_at"], author="Owner", historical=version.historical,
-                stale_profile=historical_profile, blind_status="not_established")
+                stale_profile=historical_profile, blind_status="not_established",
+                evaluation_reviewed=_reviewed(log, data.profile.origin.sha256))
 
 
 def validate_snapshot(log, item_id: UUID, revision: int | None = None) -> Item:
@@ -210,8 +216,7 @@ def _exposure(log, draft):
         log.reveal(spec.tuning.sha256, "library_tuning")
     if spec.corrections:
         return log.reveal(source, "library_correction")
-    return log.conn.execute(text("""SELECT EXISTS(SELECT 1 FROM defense_exposures
-        WHERE case_id=:case AND sha256=:source)"""), {"case": log.case_id, "source": source}).scalar_one()
+    return _reviewed(log, source)
 
 
 def _write(session, key, item_id, request, action):

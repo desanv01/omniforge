@@ -2226,6 +2226,10 @@
             "title": "Digest",
             "type": "string"
           },
+          "evaluation_reviewed": {
+            "title": "Evaluation Reviewed",
+            "type": "boolean"
+          },
           "historical": {
             "title": "Historical",
             "type": "boolean"
@@ -2347,6 +2351,7 @@
           "author",
           "historical",
           "stale_profile",
+          "evaluation_reviewed",
           "blind_status"
         ],
         "title": "Item",

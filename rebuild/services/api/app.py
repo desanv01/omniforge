@@ -498,6 +498,13 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 case_restore.current_case(conn, context, item["case_id"])
                 if permitted_association(conn, principal_id, association_id) != item:
                     raise Problem(409, "evidence_changed", "conflict", "Evidence changed during the read")
+                if defense:
+                    # A label may be visible in any byte range, including a
+                    # correction opened without saving it. Audit the whole
+                    # source before release under the existing case lock.
+                    conn.execute(text("""INSERT INTO defense_exposures(case_id,sha256,first_action)
+                        VALUES (:case,:source,'range_read') ON CONFLICT DO NOTHING"""),
+                        {"case": item["case_id"], "source": item["sha256"]})
         return Response(data, media_type="application/octet-stream", headers={
             "X-Artifact-SHA256": item["sha256"], "X-Start-Byte": str(start_byte),
             "X-End-Byte": str(end_byte), "X-Total-Bytes": str(item["bytes"]),

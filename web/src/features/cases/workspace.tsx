@@ -274,8 +274,8 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
           original data.
           {auth.isDefense() && (
             <strong className="mt-1 block text-foreground">
-              The standard v1 package omits detection comparisons and decisions. Keep this Defense profile to preserve
-              them.
+              The standard v1 package omits comparisons, decisions, advisories, investigations, saved versions and
+              operations. Keep your Defense profile to preserve them.
             </strong>
           )}
         </p>

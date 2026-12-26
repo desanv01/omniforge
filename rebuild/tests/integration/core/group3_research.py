@@ -83,7 +83,7 @@ def library(http):
     return base, changed["id"]
 
 
-def suggestions(http):
+def suggestions(http, *, opening_original=False):
     base, request = create(http)
     data = b"\n".join(json.dumps({"event_id": "T" + str(i), "label": kind, "fields": {
         "action": "idle", "status": value}}).encode() for i, (kind, value) in enumerate(
@@ -98,6 +98,17 @@ def suggestions(http):
     body = {"dataset": dataset, "baseline": left, "fields": ["status"], "expected_case_revision": 3}
     suggestion = post(http, base + "/analyses/suggest", body)
     CHECK(suggestion["status"] == "proposed" and suggestion["supports"] == [2], "tuning only")
+    if opening_original:
+        path = base + "/library/" + dataset["id"]
+        CHECK(not get(http, path)["evaluation_reviewed"], "evaluation still unviewed")
+        read = "/api/v1/artifacts/" + request["association_id"] + "/ranges"
+        cases.ok(http.get(read, params={"start_byte": 0, "end_byte": 12}), 200, "open original")
+        current = get(http, path)
+        CHECK(current["evaluation_reviewed"] and not current["prior_exposure"]
+              and pin(current) == dataset, "durable disclosure, immutable version")
+        CHECK(post(http, base + "/analyses/suggest", body, status=409)["code"] == "fresh_evaluation_required",
+              "no tuning after opening original without correction")
+        return
     saved = save({"kind": "filter", "profile": src,
                   "query": {"filters": [request["baseline"]["any"][0]["all"][0]], "group_by": "action"}})
     CHECK(not saved["prior_exposure"] and saved["snapshot"]["filtered"] == 5, "first filter disclosure")
@@ -171,6 +182,7 @@ def journey(profile):
     with client(profile) as http:
         indexed, comparison = library(http)
         suggestions(http)
+        suggestions(http, opening_original=True)
         base, path, last = notices(http)
     with client(profile) as http:
         CHECK(get(http, path) == last, "scenario reopen")

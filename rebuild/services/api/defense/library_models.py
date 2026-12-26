@@ -229,6 +229,7 @@ class Item(Saved):
     author: Literal["Owner"]
     historical: bool
     stale_profile: bool
+    evaluation_reviewed: bool
     blind_status: Literal["not_established"]
 
     def pin(self):
