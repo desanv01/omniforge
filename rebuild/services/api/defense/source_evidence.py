@@ -1,8 +1,8 @@
-"""Owner-supplied, historical Splunk windows. No connector or authority here.
+"""Owner-supplied historical windows. No connector or authority here.
 
-The results envelope uses the existing versioned offline parser. For v2
-export lines only, build a virtual results envelope and keep original line
-locators separately. Its receipt digest is never the original byte digest.
+The existing offline parser observes a results envelope. Export lines and
+tabular records use a virtual envelope and keep their original byte locators.
+Its receipt digest is never the original byte digest.
 """
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -18,7 +18,7 @@ from infra.detection import import_events
 from packages.contracts.detection import log_window_observation as window
 from packages.contracts.detection.event_provenance import EventProvenance
 from packages.contracts.evidence.capture import parse_capture
-from . import engine_inputs
+from . import engine_inputs, source_tabular
 from .contracts import Hash, Link, Locator, Origin, Selection, Strict
 from .engine_inputs import EngineError, digest, encoded
 
@@ -58,7 +58,7 @@ class Supplied(Read):
     source_id: SourceID
     observed_at: Stamp
     transport_complete: bool
-    format: Literal["results", "export"] = "results"
+    format: Literal["results", "export", "csv", "jsonl"] = "results"
 
     @model_validator(mode="after")
     def observation(self):
@@ -192,10 +192,14 @@ def _lines(raw, reasons):
 
 
 def _mapped(raw, selection, reasons):
-    text = raw.decode()
-    import_events._depth(text)
-    lines = selection.format == "export"
-    rows, terminal = _lines(raw, reasons) if lines else _results(text, reasons)
+    if selection.format in source_tabular.PROFILES:
+        # CSV quoting is not JSON syntax. Validate framing and byte spans
+        # before passing decoded values into the common provenance mapper.
+        rows, terminal = source_tabular.rows(raw, selection.format, reasons)
+    else:
+        text = raw.decode()
+        import_events._depth(text)
+        rows, terminal = _lines(raw, reasons) if selection.format == "export" else _results(text, reasons)
     if reasons:
         return None, {}, terminal
     context = window.Context(selection.channel + ":" + selection.source_id, window.PROFILES[PROFILE],
@@ -208,20 +212,22 @@ def _mapped(raw, selection, reasons):
                 or type(row["_raw"]) is not str or type(row["_time"]) is not str):
             raise ValueError()
         stamp = row["_time"]
-        if lines and re.search(r"[+-][0-9]{4}$", stamp):
+        if selection.format == "export" and re.search(r"[+-][0-9]{4}$", stamp):
             stamp = stamp[:-2] + ":" + stamp[-2:]
         item = EventProvenance(context.source_id, row["event_id"], MAPPING, row["_raw"].encode(),
                                stamp, selection.observed_at)
         by_receipt[item.identity] = (row, start, end)
         results.append({**row, "_time": stamp})
-    envelope = encoded(dict(results=results, init_offset=0, messages=[], preview=False)) if lines else raw
+    envelope = raw if selection.format == "results" else encoded(
+        dict(results=results, init_offset=0, messages=[], preview=False))
     receipt = window.observe(envelope, context=context)
     reasons.update(receipt.reasons)
     return receipt, by_receipt, terminal
 
 
 def _parse(raw, selection):
-    if type(selection) is not Supplied or type(raw) is not bytes:
+    if (type(selection) is not Supplied or type(raw) is not bytes or type(selection.format) is not str
+            or selection.format not in ("results", "export", *source_tabular.PROFILES)):
         raise EngineError("invalid_source")
     if len(raw) > MAX_BYTES:
         raise EngineError("source_too_large", 413)
@@ -253,10 +259,14 @@ def _parse(raw, selection):
     if reasons.intersection({"duplicate_event_identity", "conflicting_event_identity"}):
         events, originals = [], {}
     delay = instant(selection.observed_at) - instant(selection.end)
+    if selection.format == "results":
+        profile, version = PROFILE, window.PROFILES[PROFILE]
+    elif selection.format == "export":
+        profile, version = "splunk-v2-export-jsonl-v1", "splunk-enterprise-v2-export-unqualified"
+    else:
+        profile, version = source_tabular.PROFILES[selection.format], source_tabular.VERSION
     fields = dict(selection=selection, size=len(raw), receipt_sha256=receipt.digest if receipt else None,
-                  profile=PROFILE if selection.format == "results" else "splunk-v2-export-jsonl-v1",
-                  source_version=window.PROFILES[PROFILE] if selection.format == "results"
-                  else "splunk-enterprise-v2-export-unqualified",
+                  profile=profile, source_version=version,
                   mapping_version=MAPPING, reasons=sorted(reasons), terminal=terminal,
                   observation_delay_seconds=delay.days * 86400 + delay.seconds,
                   status="unresolved" if reasons else receipt.status, events=events)

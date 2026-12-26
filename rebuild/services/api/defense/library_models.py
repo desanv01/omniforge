@@ -136,6 +136,11 @@ class Omitted(Exclusion):
     event_id: str = Field(pattern="^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 
+class ClockDisagreements(Strict):
+    evaluation: Count
+    tuning: Count
+
+
 class ExclusionSelection(Strict):
     case_id: UUID
     case_revision: Revision
@@ -145,6 +150,8 @@ class ExclusionSelection(Strict):
     mapping_sha256: Hash
     split_sha256: Hash
     excluded: list[Omitted] = Field(max_length=1000)
+    # Absence preserves exact V1 responses and their review digests.
+    clock_disagreements: ClockDisagreements | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ExclusionReview(ExclusionSelection):

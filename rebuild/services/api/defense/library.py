@@ -221,18 +221,23 @@ def _exposure(log, draft):
 
 
 def exclusions(session, key: str, request: ExclusionRequest) -> ExclusionReview:
-    """Review omitted rows only. Never run a rule, filter, or exposure transition."""
+    """Review omissions and aggregate clock disagreements without revealing labels."""
     wire = request.model_dump(mode="json")
     spec = DatasetSpec(kind="dataset", profile=request.profile, tuning=request.tuning)
     with session.transaction(write=True) as log:
-        log.operation(_REVIEW, key, wire)
+        _, previous = log.operation(_REVIEW, key, wire)
         if request.expected_case_revision != log.case_revision:
             stale()
         data, _ = _resolve(log, spec, current=True)
         case, revision = log.case_id, log.case_revision
-    members, _, _ = evidence.membership(data)
-    result = evidence.review(case, revision, spec, data, members)
+    members, _, _, clocks = evidence.membership(data)
+    result = evidence.review(case, revision, spec, data, members, clocks)
     scope = {"digest": result.review_sha256}
+    if clocks and previous and bytes(previous["scope"]) != encoded(scope):
+        # Reproduce only an existing V1 receipt. It cannot authorize a new
+        # write requiring clock review. Never issue a fresh V1 for these rows.
+        result = evidence.review(case, revision, spec, data, members, None)
+        scope = {"digest": result.review_sha256}
     with session.transaction(write=True) as log:
         args, prior = log.operation(_REVIEW, key, wire)
         if ((log.case_id, log.case_revision) != (case, revision)
@@ -241,6 +246,8 @@ def exclusions(session, key: str, request: ExclusionRequest) -> ExclusionReview:
         if prior:
             if prior["state"] != "previewed" or bytes(prior["scope"]) != encoded(scope):
                 stale()
+        elif previous:
+            stale()
         else:
             log.finish(args, None, scope, phase="previewed")
     return result
@@ -268,13 +275,17 @@ def _write(session, key, item_id, request, action):
         draft, _ = _proposal(log, item_id, request)
         case, revision = log.case_id, log.case_revision
     # Deliberate CPU boundary. Original bytes and model inputs are detached.
-    snapshot = evidence.prepare(draft.value.spec, draft.data)
+    spec = draft.value.spec
     review = None
-    if isinstance(draft.value.spec, DatasetSpec) and snapshot.excluded and not isinstance(request, Restore):
-        review = evidence.review(case, revision, draft.value.spec, draft.data, snapshot.members)
-        if pin != review.review_sha256:
-            raise EngineError("review_exclusions", 409)
-    elif pin is not None:
+    if isinstance(spec, DatasetSpec) and not isinstance(request, Restore):
+        snapshot, clocks = evidence.prepare_dataset(spec, draft.data)
+        if snapshot.excluded or clocks:
+            review = evidence.review(case, revision, spec, draft.data, snapshot.members, clocks)
+            if not spec.acknowledge_exclusions or pin != review.review_sha256:
+                raise EngineError("review_exclusions", 409)
+    else:
+        snapshot = evidence.prepare(spec, draft.data)
+    if review is None and pin is not None:
         stale()
     with session.transaction(write=True) as log:
         args, old = log.operation(action, key, wire)

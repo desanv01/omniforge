@@ -242,6 +242,10 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   const canEdit = !!limit && canWrite && overview?.can_write === true;
   const research = overview && { item, origins, work, canEdit, overview };
   const ready = origins.some((o) => matchesSource(value, o));
+  const tuningQuality = preview?.tuning.quality;
+  const tuningExclusions = tuningQuality ? tuningQuality.total - tuningQuality.accepted : 0;
+  const disagreements = (preview?.quality.clock_disagreement ?? 0) + (tuningQuality?.clock_disagreement ?? 0);
+  const partial = !!preview && (preview.excluded.length > 0 || tuningExclusions > 0 || disagreements > 0);
   const loaded = overview !== undefined;
   const load = useCallback(() => {
     run("Checking comparison history…", async (api) => {
@@ -377,10 +381,10 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   function submit(freeze: boolean) {
     const input = { ...value, title: value.title.trim() };
     if (!input.title || !ready || !canEdit) return;
-    if (freeze && (!preview || (preview.excluded.length > 0 && !accepted))) return;
+    if (freeze && (!preview || (partial && !accepted))) return;
     if (freeze)
       action("Freezing and comparing rules…", async (service, _, signal) => {
-        const c = await service.compare(input, item.revision, accepted && !!preview?.excluded.length);
+        const c = await service.compare(input, item.revision, accepted && partial);
         signal.throwIfAborted();
         display(c);
         setMessage("Comparison saved.");
@@ -579,23 +583,39 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
               {preview && (
                 <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
                   <Quality result={preview} />
-                  {!!preview.excluded.length && (
+                  {partial && (
                     <>
-                      <details>
-                        <summary className="cursor-pointer font-medium">
-                          Inspect exclusions ({preview.excluded.length})
-                        </summary>
-                        <ol className="mt-2 max-h-56 divide-y overflow-y-auto">
-                          {preview.excluded.map((row) => (
-                            <li key={row.start} className="py-1.5 text-sm">
-                              {row.event_id} · {row.reason.replaceAll("_", " ")} · bytes [{row.start}, {row.end})
-                            </li>
-                          ))}
-                        </ol>
-                      </details>
+                      {tuningQuality && (
+                        <p className="text-sm">
+                          Tuning · {tuningQuality.accepted} of {tuningQuality.total} accepted · {tuningExclusions}{" "}
+                          excluded · {tuningQuality.clock_disagreement} clock disagreements.
+                        </p>
+                      )}
+                      {disagreements > 0 && (
+                        <p role="note" className="text-sm">
+                          Ingest precedes the event on {disagreements} accepted {disagreements === 1 ? "row" : "rows"}.
+                          Treat the timing as uncertain.
+                        </p>
+                      )}
+                      {preview.excluded.length > 0 && (
+                        <details>
+                          <summary className="cursor-pointer font-medium">
+                            Inspect exclusions ({preview.excluded.length})
+                          </summary>
+                          <ol className="mt-2 max-h-56 divide-y overflow-y-auto">
+                            {preview.excluded.map((row) => (
+                              <li key={row.start} className="py-1.5 text-sm">
+                                {row.event_id} · {row.reason.replaceAll("_", " ")} · bytes [{row.start}, {row.end})
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
+                      )}
                       <label className="flex items-center gap-2">
-                        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />I
-                        reviewed the exclusions and want to use this subset.
+                        <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+                        {disagreements > 0
+                          ? "I reviewed the clock disagreements and any exclusions and accept the partial selection."
+                          : "I reviewed the exclusions and want to use this subset."}
                       </label>
                     </>
                   )}
@@ -620,9 +640,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                   type="submit"
                   value="freeze"
                   size="lg"
-                  disabled={
-                    !ready || !canEdit || !value.title.trim() || !preview || (!accepted && !!preview.excluded.length)
-                  }
+                  disabled={!ready || !canEdit || !value.title.trim() || !preview || (!accepted && partial)}
                 >
                   <GitCompareArrows />
                   Freeze and compare

@@ -37,6 +37,45 @@ def supplied(raw, **values):
 
 
 class SourceEvidenceTests(TestCase):
+    def test_existing_window_seals_survive_new_profile_registration(self):
+        # Pre-integration receipts for these exact fixtures. Prior unresolved
+        # windows are also retained history and must not silently change state.
+        line = encoded(dict(preview=False, lastrow=True, result=row(stamp="2024-05-01T10:03:00.000000+0200")))
+        for profile, raw, successful, unresolved in (
+                ("results", envelope(row()),
+                 "372e4d5f411afec707468ffce0ee38935602e81df6e7cdf7521fa709f8b24c09",
+                 "ca4487b59674b4963d073344b65e427d59daf0ff4806f3de6a283b8b42b1d0df"),
+                ("export", line + b"\r\n",
+                 "3d48efdc321a8fbbf5d45fba2172d75cebb6e2b91898894e112bcd5cdecd78da",
+                 "a46e045d99d4dfe97a7f7ebcc76747f4051f12c45e1987281dbce2376cfaea1f")):
+            evidence = source.parse_export(raw, supplied(raw, format=profile))
+            self.assertEqual((evidence.status, evidence.digest), ("observed_supplied_window", successful))
+            prefixed = b"\xef\xbb\xbf" + raw
+            old = source.parse_export(prefixed, supplied(prefixed, format=profile))
+            self.assertEqual((old.status, old.digest), ("unresolved", unresolved))
+
+    def test_replay_requires_one_explicit_profile(self):
+        raw = encoded(row()) + b"\n"
+        for profile in ("results", "export", "csv"):
+            evidence = source.parse_export(raw, supplied(raw, format=profile))
+            self.assertEqual((evidence.status, evidence.events), ("unresolved", []))
+        with self.assertRaises(ValidationError):
+            supplied(raw, format="guess")
+        with self.assertRaises(EngineError):
+            source.parse_export(raw, supplied(raw).model_copy(update={"format": "guess"}))
+        first = source.parse_export(raw, supplied(raw, format="jsonl"))
+        later = dict(start=END, end="2024-05-01T10:00:00Z", observed_at="2024-05-01T10:02:00Z")
+        for profile, data in (("jsonl", encoded(row(stamp=END)) + b"\n"),
+                              ("csv", b"event_id,_time,_raw\none,2024-05-01T09:00:00Z,review\n")):
+            evidence = source.parse_export(data, supplied(data, format=profile, origin=origin(data, 2), **later))
+            self.assertEqual(evidence.status, "observed_supplied_window")
+            if profile == "jsonl":
+                pair = source.later_window(UUID(int=1), first, UUID(int=2), evidence)
+                self.assertEqual(pair.policy_effect, "not_established")
+            else:
+                with self.assertRaises(EngineError):
+                    source.later_window(UUID(int=1), first, UUID(int=2), evidence)
+
     def test_original_byte_offsets_projection_and_real_engine(self):
         doc = json.loads(envelope(row(raw='{"action":"login","example":"café"}'), row("two", '{"action":"end"}')))
         raw = json.dumps(doc, indent=2, ensure_ascii=False).encode()

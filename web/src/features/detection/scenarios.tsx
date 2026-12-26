@@ -5,12 +5,12 @@ import { ArrowLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Notice, ScrollTarget } from "@/features/cases/common";
 
-import { selectClass } from "./editor";
-import { Choice, CitationLink, label, type ResearchProps, Time } from "./research";
+import { CitationLink, label, type ResearchProps, Time } from "./research";
 import type { AdvisorySeed } from "./research-contracts";
 import { type Review, type Scenario, type ScenarioList, scenarios } from "./scenario-api";
 import { DefinitionEditor } from "./scenario-editor";
 import { ReviewEditor } from "./scenario-review";
+import { Timeline } from "./scenario-timeline";
 
 type RecordProps = { props: ResearchProps; record: Scenario };
 function AdvisoryReference({ definition }: { definition: Pick<Scenario, "basis" | "advisory"> }) {
@@ -38,86 +38,6 @@ function AdvisoryReference({ definition }: { definition: Pick<Scenario, "basis" 
         <p>Passage SHA-256 {a.passage_sha256}</p>
       </details>
     </div>
-  );
-}
-
-function Timeline({ props, record: s }: RecordProps) {
-  const [role, setRole] = useState<"all" | "supporting" | "contradictory">("all");
-  const [scope, setScope] = useState<"current" | "historical" | "all">("all");
-  const [source, setSource] = useState("");
-  const events = s.timeline.filter(
-    (t) =>
-      (!source || t.association_id === source) &&
-      (role === "all" || role === t.role) &&
-      (scope === "all" || (scope === "historical") === t.historical),
-  );
-  const name = (id: string) => props.origins.find((o) => o.id === id)?.original_name ?? id;
-  return (
-    <section className="min-w-0 space-y-3 border-t pt-4">
-      <h4 className="font-semibold text-lg">
-        Evidence timeline · {events.length} of {s.timeline.length}
-      </h4>
-      {!s.timeline.length ? (
-        <p>No citations recorded yet.</p>
-      ) : (
-        <>
-          <p className="text-muted-foreground text-sm">
-            Citations are ordered by annotated event time. Missing times appear last. Source counts include earlier
-            reviews.
-          </p>
-          <details>
-            <summary className="cursor-pointer font-medium">Distribution by source</summary>
-            {s.source_counts.map((c) => (
-              <p key={c.association_id} className="mt-2">
-                {name(c.association_id)} · {c.supporting} supporting · {c.contradictory} contradictory · {c.historical}{" "}
-                historical · {c.missing_time} missing time
-              </p>
-            ))}
-          </details>
-          <div className="grid min-w-0 gap-3 @2xl:grid-cols-3">
-            <Choice
-              name="Role"
-              values={["all", "supporting", "contradictory"] as const}
-              value={role}
-              change={setRole}
-            />
-            <Choice name="Reviews" values={["all", "current", "historical"] as const} value={scope} change={setScope} />
-            <label className="grid min-w-0 gap-1.5">
-              Source
-              <select className={selectClass} value={source} onChange={(e) => setSource(e.target.value)}>
-                <option value="">All sources</option>
-                {s.source_counts.map((c) => (
-                  <option key={c.association_id} value={c.association_id}>
-                    {name(c.association_id)} · {c.association_id.slice(0, 8)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {!events.length && <p>No citations match these filters.</p>}
-          <ol className="max-h-[60vh] divide-y overflow-auto">
-            {events.map((t) => {
-              const r = s.reviews.find((r) => r.revision === t.review_revision);
-              const e = r?.evidence[t.evidence_index];
-              if (!r || !e) return null;
-              return (
-                <li key={r.revision + "/" + t.evidence_index} className="space-y-2 py-3">
-                  <p className="font-medium">
-                    {t.occurred_at_utc ? <Time value={t.occurred_at_utc} /> : "Time unknown"}{" "}
-                    {t.time_conflict && " · Conflicting timestamps"}
-                  </p>
-                  <p>
-                    {t.stage_id} · review {t.review_revision} · {t.role} · {t.historical ? "Historical" : "Current"}
-                  </p>
-                  {e.note && <p>{e.note}</p>}
-                  <CitationLink reader={props} citation={e} digest={r.evidence_sha256[t.evidence_index]} />
-                </li>
-              );
-            })}
-          </ol>
-        </>
-      )}
-    </section>
   );
 }
 

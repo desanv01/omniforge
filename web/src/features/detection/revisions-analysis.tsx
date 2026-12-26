@@ -9,6 +9,8 @@ import { selectClass } from "./editor";
 import { Choice, CitationLink, label, type ResearchProps } from "./research";
 import { matches, pin } from "./research-contracts";
 import { type Analysis, type Filters, type Numeric, revisions, type Source, type UnknownPage } from "./revisions-api";
+import { sameData } from "./revisions-state";
+import { SourceQuality } from "./source-quality-panel";
 
 export function filterDraft(): Filters {
   return { filters: [], group_by: null, bucket: null, sort_by: "source", descending: false, limit: 50 };
@@ -212,7 +214,7 @@ export function Preview({ result: v, source, reader }: PreviewProps) {
     reader.item.id !== v.anchor.caseId ||
     reader.item.revision !== v.anchor.revision ||
     source.origin.sha256 !== v.source_sha256 ||
-    (v.anchor.preview && !matches(v.anchor.preview.profile.origin, source.origin))
+    !sameData(source, v.anchor.source)
   )
     return <p>Refresh this preview for the current source.</p>;
   return (
@@ -247,17 +249,7 @@ export function Preview({ result: v, source, reader }: PreviewProps) {
         </p>
         <details>
           <summary className="cursor-pointer font-medium">Data quality and fields</summary>
-          <p className="py-2 text-muted-foreground text-xs">
-            Primary exclusions count each row once. Other flags can overlap.
-          </p>
-          <dl className="grid gap-2 @lg:grid-cols-2">
-            {Object.entries(v.quality).map(([key, n]) => (
-              <div key={key} className="flex justify-between border-b py-1">
-                <dt>{label(key)}</dt>
-                <dd className="font-mono">{n}</dd>
-              </div>
-            ))}
-          </dl>
+          <SourceQuality result={v} source={v.anchor.source} />
           {v.fields.map((f) => (
             <p key={f.field} className="mt-1">
               <code>{f.field}</code> · {f.present} present · {f.missing} missing

@@ -1,4 +1,4 @@
-"""Exclusion-only review over invented originals and the scripted owner log."""
+"""Label-free subset review over invented originals and the scripted owner log."""
 from hashlib import sha256
 import unittest
 from unittest.mock import patch
@@ -92,6 +92,40 @@ class ExclusionTests(unittest.TestCase):
         with self.assertRaisesRegex(EngineError, "review_exclusions"):
             self.save(None, key="new")
         self.assertEqual(len(self.log.entries), 2)
+
+    def test_tuning_clock_counts_only_use_accepted_rows_and_bind_review(self):
+        def clock(key, day):
+            return encoded({"event_id": key, "fields": {"private_field": "hidden-" + key},
+                            "occurred_at": f"2026-01-{day:02d}T10:00:00Z",
+                            "ingested_at": "2026-01-01T09:59:59Z", "label": "attack"})
+
+        row = clock("private_trial", 1)
+        self.body["tuning"] = self.log.attach(b"\n".join((row, row, clock("outside", 3))))
+        result = self.review()
+        wire = result.model_dump(mode="json")
+        self.assertEqual(wire["clock_disagreements"], {"evaluation": 0, "tuning": 1})
+        self.assertEqual(wire.pop("review_sha256"), digest(["defense-exclusion-review-v2", wire]))
+        self.assertEqual([r.reason for r in result.excluded],
+                         ["missing_time", "out_of_window", "duplicate", "out_of_window"])
+        for term in ("private_field", "selected", "hidden-", "attack", "disputed", "ingested_at"):
+            self.assertNotIn(term, result.model_dump_json())
+        self.assertFalse(self.log.exposed)
+        wire["clock_disagreements"]["tuning"] = 2
+        with self.assertRaisesRegex(EngineError, "review_exclusions"):
+            self.save(digest(["defense-exclusion-review-v2", wire]))
+
+        # Successful V1 operation keys replay their original shape even if
+        # the current engine also finds an accepted row with a clock issue.
+        wire.pop("clock_disagreements")
+        v1 = digest(["defense-exclusion-review-v1", wire])
+        self.log.operations["library_exclusions", "preview"]["scope"] = encoded({"digest": v1})
+        self.assertEqual(self.review().model_dump(mode="json"), {**wire, "review_sha256": v1})
+        with self.assertRaisesRegex(EngineError, "review_exclusions"):
+            self.save(v1)
+        with self.assertRaises(Problem):
+            self.save(result.review_sha256)
+        self.assertEqual(self.review("updated"), result)
+        self.assertEqual(self.save(result.review_sha256).snapshot.excluded, 4)
 
     def test_requires_earlier_matching_review_and_acknowledgment(self):
         receipt = self.review().review_sha256

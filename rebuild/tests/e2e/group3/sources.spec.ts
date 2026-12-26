@@ -58,7 +58,9 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     }
     return route.continue();
   });
-  await test.step("sign in and save two UTF-8 originals", async () => {
+  const csvRow = 'training-2,2024-05-01T08:04:00Z,"service, café\r\nconfirmed"';
+  const tabular = "\uFEFFevent_id,_time,_raw\r\n" + csvRow + "\r\n";
+  await test.step("sign in and save UTF-8 originals", async () => {
     const status = await page.request.get("/api/auth/status", { maxRedirects: 0 });
     expect(status.status()).toBe(200);
     expect(await status.json()).toMatchObject({ initialized: true, integrated: true, defense: true });
@@ -73,9 +75,11 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     await page.locator("#evidence-files").setInputFiles([
       { name: "events.json", mimeType: "application/json", buffer: Buffer.from(source) },
       { name: "later.json", mimeType: "application/json", buffer: Buffer.from(empty) },
+      { name: "alerts.csv", mimeType: "text/csv", buffer: Buffer.from(tabular) },
+      { name: "records.jsonl", mimeType: "application/x-ndjson", buffer: Buffer.from(JSON.stringify(row)+"\n") },
     ]);
     await button(page, "Upload evidence").click();
-    await expect(page.getByText("Committed 2 origins.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Committed 4 origins.", { exact: true })).toBeVisible();
     await button(page, "Detection").click();
     await expect(button(page, "Source windows")).toBeEnabled();
     await button(page, "Source windows").press("Enter");
@@ -110,6 +114,26 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     await expect(activity).toContainText("No attempt recorded");
     await expect(page.getByRole("region", { name: "Source operation" })).toContainText("canceled");
     await button(page, "Saved exports").click();
+  });
+  await test.step("admit multiline CSV and standalone JSON rows under distinct profiles", async () => {
+    for (const [format, file, channel, record] of [
+      ["csv", "alerts.csv", "alert", csvRow],
+      ["jsonl", "records.jsonl", "audit", JSON.stringify(row)],
+    ]) {
+      await combo(page, "Export format").selectOption(format);
+      await select(page, file, channel, start, middle, "2024-05-01T09:02:00Z");
+      const saved = await post(page, "windows", "Save window");
+      expect(saved.evidence).toMatchObject({
+        profile: "supplied-event-" + format + "-v1", source_version:"owner-supplied-event-rows-v1",
+        status: "observed_supplied_window", selection: { channel, format },
+        events: [{ sha256: hash(record) }], source_coverage: "unknown",
+      });
+      const receipt = page.getByRole("region", { name: "Window evidence" });
+      await receipt.getByText(/^Event 1 ·/).click();
+      await receipt.getByRole("button", { name:"Open original", exact:true }).click();
+      await expect(receipt.locator("pre")).toHaveText(record);
+    }
+    await combo(page, "Export format").selectOption("results");
   });
   const later = await test.step("empty supplied audit and unresolved alert stay distinct", async () => {
     await select(page, "later.json", "audit", middle, end, "2024-05-01T10:02:00Z");

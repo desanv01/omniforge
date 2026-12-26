@@ -20,7 +20,7 @@ Ctrl+C in the launcher stops the processes and their owned databases. Launch wit
 
 1. In Cases, create a fresh case. Open **Detection** and select **Attach 8-event sample**.
 2. Compare the service-start rule with the candidate that also requires an unapproved start. Preview reveals evaluation labels. Treat these events as reviewed from then on.
-3. Inspect missing times, exclusions and counts. Acknowledge any exclusions before freezing. Select **Freeze and compare**.
+3. Inspect the quality counts in both the evaluation and tuning files. If any rows were excluded or ingestion predates the event, review those limits and explicitly accept the partial selection before choosing **Freeze and compare**. Editing the input clears confirmation.
 4. Check the expected counts below. Open P3 and N2 with the keyboard or mouse. Confirm the highlighted JSON, original file, half-open byte range and hashes. Go back to results.
 5. Keep the baseline and record why P3 matters. Export the Markdown review. Treat the file as private, because event identifiers and owner text remain visible.
 6. Stop and restart the app. Return to the same case, open Detection, then History. Reopen the review. Opening reads stored outcomes. **Rerun** performs a fresh evaluation of the pinned inputs and saves a new linked result.
@@ -45,6 +45,23 @@ A JSONL example follows. Use one object per line and a unique event identifier. 
 Branches are alternatives. Conditions inside each branch must all hold. Supported comparisons are equality and substring checks with an explicit case option. This evaluator has its own version. Missing fields can yield an unknown outcome. The review records exclusions, unknowns, the paired subset, counts and nullable rates separately. If different events are scored, or no pair is eligible, no direct comparison or candidate preference is available. In a bounded time window both endpoints are inclusive.
 
 A review records a preference. A fresh replay can differ after an engine change. To resolve an interrupted save, reopen history before starting a new one. The browser reuses the pending key for the same request. Changing a request while keeping its key causes a conflict.
+
+## Source windows and original records
+
+In **Detection → Source windows**, select an attached file, its format, the audit or alert channel, source ID, observation time and interval. Source windows include the start and exclude the end. The comparison editor has a separate, inclusive interval. Timestamps need an explicit UTC offset. Record only the completeness of the file you received. A complete file cannot establish upstream coverage.
+
+| Format | Required contents |
+| --- | --- |
+| Results | A results JSON object with `init_offset`, `preview`, `messages` and `results`. |
+| Export | A supported export stream with a final `lastrow` marker. |
+| CSV | The exact header `event_id,_time,_raw`. Quote fields containing commas, newlines or double quotes. Double embedded quotes. |
+| JSONL | One object containing exactly the three string fields `event_id`, `_time`, `_raw` on each line. |
+
+The CSV and JSONL profiles accept an optional leading UTF-8 BOM, LF or CRLF, a final newline, 1 to 200 data rows and up to 65,535 bytes per record. Both the supplied file and its mapped results must fit within 1 MiB. A malformed tail leaves an unresolved observation. No valid prefix is promoted to a complete result.
+
+Only a complete in-window audit selection with suitable flat JSON in `_raw` can create a separate evaluation attachment. Refresh the case after creating it. In a saved comparison, open an event and expand **Supplied audit event** to see the two checked ranges. Older comparisons without a recorded source link retain only their original citation. Alerts remain separate observations. Comparing two saved windows does not establish whether a policy caused the difference.
+
+**Connection preview** can show availability and saved activity. Last attempt and last success are distinct. This release keeps actual Splunk reads and KEV refresh disabled. The supplied-file workflows work offline.
 
 ## Save and restore a private case
 
@@ -72,6 +89,10 @@ Import a saved advisory catalog and optional inventory as case files. **Advisori
 In **Investigations**, start with a question or a reviewed advisory. Set out the stages in order and declare which earlier observations they need. Inspect supporting and conflicting citations in the original attachment. Record missing intervals and alternatives. A blocked dependency stays visible. Keep judgments about observation, detection and prevention separate.
 
 These views operate on the files you supply. Use the private recovery package for advisory, stage and revision history and inert operation summaries.
+
+### Follow an earlier judgment
+
+Starting from a reviewed advisory records the catalog, item, owner decision and cited passage. A later review can make the earlier investigation historical. Open that version to see its original rationale, then explicitly revise to use a newer review. Case reports distinguish reviewed decisions from earlier manual citations. Timeline filters for missing or conflicting times refer to the entire review history, including annotations hidden by a filter.
 
 ## Verification
 

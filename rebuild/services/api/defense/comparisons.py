@@ -150,8 +150,14 @@ def compare(session, key, request, *, action="compare", target: UUID | None = No
     result = engine.compare(original, selected["baseline"], selected["candidate"],
                             options=selected["options"], tuning=tuning, labels=labels)
     wire.Result.model_validate(result)
-    if action == "compare" and result["excluded"] and not request.acknowledge_exclusions:
-        raise Problem(409, "review_exclusions", "conflict", "Review excluded events before saving.")
+    # Tuning omits individual locators, but retains the full selection counts.
+    # Eligibility here is independent of supplied labels and either rule's output.
+    if action == "compare" and not request.acknowledge_exclusions and any(
+        q["total"] > q["accepted"] or q["clock_disagreement"]
+        for q in (result["quality"], result["tuning"]["quality"]) if q is not None
+    ):
+        raise Problem(409, "review_exclusions", "conflict",
+                      "Review exclusions and clock disagreements in both sets before saving.")
     fingerprint = _content(selection, result)
     scope = {"source": selection.sha256, "digest": fingerprint}
 

@@ -527,6 +527,20 @@ export type CasePage = {
 };
 
 /**
+ * ClockDisagreements
+ */
+export type ClockDisagreements = {
+    /**
+     * Evaluation
+     */
+    evaluation: number;
+    /**
+     * Tuning
+     */
+    tuning: number;
+};
+
+/**
  * Comparison
  */
 export type Comparison = {
@@ -1068,6 +1082,7 @@ export type ExclusionReview = {
      * Case Revision
      */
     case_revision: number;
+    clock_disagreements?: ClockDisagreements | null;
     /**
      * Excluded
      */
@@ -2747,7 +2762,7 @@ export type Supplied = {
     /**
      * Format
      */
-    format?: 'results' | 'export';
+    format?: 'results' | 'export' | 'csv' | 'jsonl';
     /**
      * Observed At
      */
@@ -9957,7 +9972,7 @@ export type DefenseSaveWindowData = {
             /**
              * Format
              */
-            format?: 'results' | 'export';
+            format?: 'results' | 'export' | 'csv' | 'jsonl';
             /**
              * Observed At
              */

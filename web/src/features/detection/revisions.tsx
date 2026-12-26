@@ -22,6 +22,7 @@ import {
   type Spec,
   type Summary,
   same,
+  type Version,
 } from "./revisions-api";
 import type { FreshPreview } from "./revisions-checks";
 import { type Persist, RawRule, Save, Suggestions } from "./revisions-controls";
@@ -42,6 +43,8 @@ import {
   withTuning,
 } from "./revisions-state";
 import { OptionalCheck } from "./revisions-verification";
+import { sourceQuality } from "./source-quality";
+import { SourceQuality } from "./source-quality-panel";
 
 type Props = ResearchProps & { display: (c: Comparison) => void };
 type Service = ReturnType<typeof revisions>;
@@ -69,6 +72,7 @@ export function Revisions(props: Props) {
   const [suggestion, propose] = useState<Recommendation>();
   const [raw, keep] = useState<Partial<Record<Side, string>>>({});
   const [review, setReview] = useState<ExclusionReview>();
+  const [savedClocks, setSavedClocks] = useState<{ dataset: Version; revision: number; tuning: number }>();
   const [accepted, accept] = useState<string>();
   const [ackScore, ack] = useState(false);
   const [disclosed, reveal] = useState<Set<string>>(() => new Set());
@@ -81,10 +85,11 @@ export function Revisions(props: Props) {
   const other = origins.find((o) => tuning && matches(tuning, pin(o)) && o.publication_status === "committed");
   const validSource = sourceValid(value) && !!origin && origin.bytes <= 2097152;
   const ok = ready(value, saved, history, query, changes, raw);
-  const fresh = validSource && ok.profile;
+  const fresh = validSource && ok.profile && profile?.case_id === item.id;
   const manifest = dataset?.snapshot.kind === "dataset" ? dataset.snapshot : undefined;
   const stats = profile?.snapshot.kind === "profile" ? profile.snapshot : undefined;
   const linked =
+    dataset?.case_id === item.id &&
     dataset?.spec.kind === "dataset" &&
     sameData(tuning, dataset.spec.tuning) &&
     !!profile &&
@@ -96,24 +101,47 @@ export function Revisions(props: Props) {
     !!(linked && dataset && reviewedAtRead(dataset));
   const validTuning =
     !tuning || !!(origin && other && origin.sha256 !== other.sha256 && origin.bytes + other.bytes <= 2097152);
+  const activeTune =
+    tuning &&
+    tuneReport &&
+    tuneReport.anchor.caseId === item.id &&
+    tuneReport.anchor.revision === item.revision &&
+    sameData(tuneReport.anchor.source, { ...source, origin: tuning }) &&
+    tuneReport.mapping_sha256 === stats?.receipt.mapping_sha256
+      ? tuneReport
+      : undefined;
+  const savedTuningCount =
+    linked && savedClocks?.revision === item.revision && same(savedClocks.dataset, dataset)
+      ? savedClocks.tuning
+      : undefined;
+  const tuningClocks = tuning ? (activeTune?.quality.clock_disagreement ?? savedTuningCount) : 0;
+  const evaluationClocks = stats?.quality.clock_disagreement ?? 0;
   const tuningChecked =
     !tuning ||
-    !!linked ||
-    !!(
-      tuneReport &&
-      tuneReport.source_sha256 === tuning.sha256 &&
-      tuneReport.accepted &&
-      !tuneReport.quality.rejected &&
-      !tuneReport.quality.conflicting
-    );
+    (linked && savedTuningCount !== undefined) ||
+    !!(activeTune?.accepted && !activeTune.quality.rejected && !activeTune.quality.conflicting);
   const excluded = linked
     ? (manifest?.excluded ?? 0)
-    : (stats ? stats.total - stats.accepted : 0) + (tuneReport?.excluded.length ?? 0);
+    : (stats ? stats.total - stats.accepted : 0) + (activeTune?.excluded.length ?? 0);
+  const clockConflict = evaluationClocks > 0 || !!tuningClocks;
+  const partial = !!excluded || clockConflict;
+  const clockSummary = clockConflict && tuningClocks !== undefined && (
+    <div className="text-sm">
+      <p className="font-medium">
+        Clock disagreements · Evaluation {evaluationClocks} · Tuning {tuningClocks}
+      </p>
+      <p>
+        Ingest precedes event time on these accepted records. They remain in the split, but their timing is uncertain.
+      </p>
+    </div>
+  );
   const eligible = !!(
     fresh &&
     validTuning &&
     tuningChecked &&
     stats?.accepted &&
+    sourceQuality(stats) &&
+    tuningClocks !== undefined &&
     !stats.quality.rejected &&
     !stats.quality.conflicting
   );
@@ -125,12 +153,15 @@ export function Revisions(props: Props) {
     same(profile, review.profile) &&
     sameData(tuning, review.tuning) &&
     sameData(source.origin, review.origin) &&
+    (!linked || manifest?.split_sha256 === review.split_sha256) &&
+    (review.clock_disagreements?.evaluation ?? 0) === evaluationClocks &&
+    (review.clock_disagreements?.tuning ?? 0) === tuningClocks &&
     review.excluded.length === excluded
       ? review
       : undefined;
   const acknowledged = !!omissions && accepted === omissions.review_sha256;
   const canSuggest = !!(fresh && ok.dataset && ok.baseline && tuning && validTuning && !reviewed);
-  const comparable = !!(fresh && validTuning && ok.compare && dataset && baseline && candidate && manifest);
+  const comparable = !!(eligible && ok.compare && dataset && baseline && candidate && manifest);
   const dirty = Object.entries(saved).some(
     ([key, entry]) =>
       !live(entry, history) ||
@@ -161,6 +192,7 @@ export function Revisions(props: Props) {
     ack(false);
   }
   function goto(next: Tab) {
+    ack(false);
     offer(undefined);
     work.clear();
     // The numeric rule draft belongs to the source panel and resets on unmount.
@@ -278,10 +310,29 @@ export function Revisions(props: Props) {
       async (service, signal) => {
         const record = await service.open(entry);
         const attached = record.spec.kind === "profile" ? record : await service.open(record.spec.profile);
+        // Manifests do not retain tuning clocks. An explicit load can check
+        // aggregate counts without retrieving any event fields or labels.
+        const split =
+          canEdit && record.spec.kind === "dataset" && record.spec.tuning
+            ? await service.exclusions(attached, record.spec.tuning)
+            : undefined;
         const h = await service.list();
         signal.throwIfAborted();
         setRows(h.items);
         if (!live(record, h.items) || !live(attached, h.items)) throw new CaseError("This version has changed.", 409);
+        if (split) {
+          verify(
+            record.snapshot.kind === "dataset" &&
+              split.split_sha256 === record.snapshot.split_sha256 &&
+              split.excluded.length === record.snapshot.excluded &&
+              (split.clock_disagreements?.tuning ?? 0) <= record.snapshot.tuning,
+          );
+          setSavedClocks({
+            dataset: ref(record),
+            revision: item.revision,
+            tuning: split.clock_disagreements?.tuning ?? 0,
+          });
+        }
         loadEntry(
           record,
           attached,
@@ -301,13 +352,13 @@ export function Revisions(props: Props) {
       if (!fresh || !profile) return;
       const common = ref(profile);
       if (slot === "dataset") {
-        if (!eligible || (excluded && !acknowledged)) return;
+        if (!eligible || (partial && !acknowledged)) return;
         spec = {
           kind: "dataset",
           profile: common,
           tuning,
           corrections: changes,
-          acknowledge_exclusions: !!excluded && acknowledged,
+          acknowledge_exclusions: partial && acknowledged,
         };
       } else if (slot === "filter") spec = { kind: "filter", profile: common, query };
       else spec = { kind: "rule", profile: common, rule: value[slot], raw_source: raw[slot] ?? null };
@@ -315,12 +366,24 @@ export function Revisions(props: Props) {
     const prior = asNew ? undefined : saved[slot];
     if (prior && !live(prior, history)) return;
     request("Saving " + slot + "…", async (service, signal) => {
-      const receipt = slot === "dataset" && excluded && acknowledged ? omissions?.review_sha256 : undefined;
+      const receipt = slot === "dataset" && partial && acknowledged ? omissions?.review_sha256 : undefined;
       const entry = await service.save(title, reason, spec, prior, receipt);
       const h = await service.list();
       signal.throwIfAborted();
       setRows(h.items);
       if (!live(entry, h.items)) throw new CaseError("The revision is no longer current.", 409);
+      if (slot === "dataset") {
+        verify(
+          tuningClocks !== undefined &&
+            entry.snapshot.kind === "dataset" &&
+            sameData(entry.spec, spec) &&
+            entry.snapshot.excluded === excluded &&
+            entry.snapshot.tuning >= tuningClocks &&
+            (!receipt || entry.snapshot.split_sha256 === omissions?.split_sha256),
+        );
+        setSavedClocks({ dataset: ref(entry), revision: item.revision, tuning: tuningClocks });
+      }
+      if (slot === "profile") verify(sameData(entry.spec, source));
       rememberExposure(entry);
       if (slot === "profile") {
         retain({ profile: entry });
@@ -368,13 +431,14 @@ export function Revisions(props: Props) {
     if (otherSplit) {
       checkTuning(undefined);
       resetReview();
+      ack(false);
     } else preview(undefined);
     const filter = saved.filter;
     request("Checking supplied events…", async (service, signal) => {
       let result: Analysis;
       if (kind === "replay") {
-        if (!ok.filter || !filter || filter.snapshot.kind !== "filter") return;
-        result = (await service.replay(filter)).preview;
+        if (!ok.filter || !filter || filter.snapshot.kind !== "filter" || !profile) return;
+        result = (await service.replay(filter, profile)).preview;
         verify(
           result.receipt.result_sha256 === filter.snapshot.receipt.result_sha256 &&
             result.source_sha256 === source.origin.sha256,
@@ -387,6 +451,9 @@ export function Revisions(props: Props) {
         );
         signal.throwIfAborted();
         result = captured.result;
+        if (fresh && stats) verify(result.mapping_sha256 === stats.receipt.mapping_sha256);
+        if (otherSplit && linked && savedTuningCount !== undefined)
+          verify(result.quality.clock_disagreement === savedTuningCount && result.accepted === manifest?.tuning);
         offer(captured);
       }
       signal.throwIfAborted();
@@ -410,7 +477,7 @@ export function Revisions(props: Props) {
       !candidate ||
       !manifest ||
       !value.title.trim() ||
-      (manifest.excluded && !ackScore)
+      (partial && !ackScore)
     )
       return;
     request("Checking saved revisions and comparing…", async (service, signal) => {
@@ -419,7 +486,7 @@ export function Revisions(props: Props) {
         dataset,
         baseline,
         candidate,
-        !!manifest.excluded && ackScore,
+        partial && ackScore,
       );
       signal.throwIfAborted();
       props.display(c);
@@ -435,40 +502,50 @@ export function Revisions(props: Props) {
   function section() {
     if (!canEdit || tab === "history")
       return (
-        <HistoryPanel
-          rows={history}
-          current={current}
-          inspect={(pin) => {
-            show(undefined);
-            request(
-              "Opening saved version…",
-              async (service, signal) => {
-                const v = await service.open(pin);
+        <>
+          <HistoryPanel
+            rows={history}
+            current={current}
+            inspect={(pin) => {
+              show(undefined);
+              request(
+                "Opening saved version…",
+                async (service, signal) => {
+                  const v = await service.open(pin);
+                  signal.throwIfAborted();
+                  rememberExposure(v);
+                  show(v);
+                },
+                false,
+              );
+            }}
+            restore={(from, head, reason) => {
+              if (from.id !== head.id || head.historical || from.stale_profile) return;
+              request("Restoring as a new revision…", async (service, signal) => {
+                const v = await service.restore(from, head, reason.trim());
+                const h = await service.list();
                 signal.throwIfAborted();
+                setRows(h.items);
+                if (!live(v, h.items)) throw new CaseError("The revision is no longer current.", 409);
                 rememberExposure(v);
                 show(v);
-              },
-              false,
-            );
-          }}
-          restore={(from, head, reason) => {
-            if (from.id !== head.id || head.historical || from.stale_profile) return;
-            request("Restoring as a new revision…", async (service, signal) => {
-              const v = await service.restore(from, head, reason.trim());
-              const h = await service.list();
-              signal.throwIfAborted();
-              setRows(h.items);
-              if (!live(v, h.items)) throw new CaseError("The revision is no longer current.", 409);
-              rememberExposure(v);
-              show(v);
-              resetReports();
-              work.setMessage("Restored " + v.title + " as v" + v.revision + ". Load the new revision to use it.");
-            });
-          }}
-          edit={load}
-          permitted={canEdit}
-          reload={reload}
-        />
+                resetReports();
+                work.setMessage("Restored " + v.title + " as v" + v.revision + ". Load the new revision to use it.");
+              });
+            }}
+            edit={load}
+            permitted={canEdit}
+            reload={reload}
+          />
+          {current?.case_id === item.id && current.spec.kind === "profile" && current.snapshot.kind === "profile" && (
+            <details>
+              <summary className="cursor-pointer">
+                Source quality · {current.title} v{current.revision}
+              </summary>
+              <SourceQuality result={current.snapshot} source={current.spec} />
+            </details>
+          )}
+        </>
       );
     if (tab === "source")
       return (
@@ -497,11 +574,14 @@ export function Revisions(props: Props) {
               </Notice>
             )}
             {savePane("profile", "Event source", !validSource)}
-            {fresh && stats && (
-              <p>
-                Profile v{profile?.revision} · {stats.total} rows · {stats.accepted} accepted ·{" "}
-                {stats.total - stats.accepted} excluded · {stats.status}
-              </p>
+            {fresh && profile?.spec.kind === "profile" && stats && (
+              <details>
+                <summary className="cursor-pointer">
+                  Profile v{profile.revision} · {stats.total} rows · {stats.accepted} accepted ·{" "}
+                  {stats.total - stats.accepted} excluded · {stats.status}
+                </summary>
+                <SourceQuality result={stats} source={profile.spec} />
+              </details>
             )}
           </section>
           <section className="min-w-0 space-y-3 border-t pt-4">
@@ -551,7 +631,11 @@ export function Revisions(props: Props) {
                 </Button>
               )}
             </div>
-            {analysis && <Preview result={analysis} reader={props} source={source} />}
+            {analysis &&
+              (!analysis.anchor.replay ||
+                (ok.filter && saved.filter && same(analysis.anchor.replay, saved.filter))) && (
+                <Preview result={analysis} reader={props} source={source} />
+              )}
             {check?.engine === "aggregate" && analysis === check.result && (
               <OptionalCheck reader={props} fresh={check} />
             )}
@@ -628,8 +712,8 @@ export function Revisions(props: Props) {
                 {!tuningChecked && (
                   <p>Check the tuning file before saving. Any rejected or conflicting events must be resolved.</p>
                 )}
-                {tuneReport && <Preview result={tuneReport} reader={props} source={{ ...source, origin: tuning }} />}
-                {check?.engine === "aggregate" && tuneReport === check.result && (
+                {activeTune && <Preview result={activeTune} reader={props} source={{ ...source, origin: tuning }} />}
+                {check?.engine === "aggregate" && activeTune === check.result && (
                   <OptionalCheck reader={props} fresh={check} />
                 )}
               </>
@@ -672,69 +756,76 @@ export function Revisions(props: Props) {
                 changes={changes}
                 update={(v) => {
                   correct(v);
+                  accept(undefined);
                   ack(false);
                   propose(undefined);
                 }}
               />
             </>
           )}
-          {eligible && !!excluded && (
+          {eligible && partial && (
             <section className="space-y-3 rounded-lg border p-3" aria-label="Dataset exclusions">
               <h5 className="font-medium">
                 {excluded} {excluded === 1 ? "event" : "events"} excluded from scoring
               </h5>
+              {clockSummary}
               {omissions ? (
                 <>
-                  <ol className="max-h-72 divide-y overflow-y-auto" aria-label="Excluded events">
-                    {omissions.excluded.map((row) => (
-                      <li key={row.split + "/" + row.start} className="space-y-1 py-2">
-                        <p>
-                          <strong>{row.event_id}</strong> · {exclusionReasons[row.reason]}
-                        </p>
-                        <p className="text-muted-foreground text-sm">
-                          {row.split === "evaluation" ? "Evaluation" : "Tuning"} · bytes [{row.start}, {row.end})
-                        </p>
-                      </li>
-                    ))}
-                  </ol>
+                  {excluded > 0 && (
+                    <ol className="max-h-72 divide-y overflow-y-auto" aria-label="Excluded events">
+                      {omissions.excluded.map((row) => (
+                        <li key={row.split + "/" + row.start} className="space-y-1 py-2">
+                          <p>
+                            <strong>{row.event_id}</strong> · {exclusionReasons[row.reason]}
+                          </p>
+                          <p className="text-muted-foreground text-sm">
+                            {row.split === "evaluation" ? "Evaluation" : "Tuning"} · bytes [{row.start}, {row.end})
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                   <label className="flex items-start gap-2">
                     <input
                       type="checkbox"
                       checked={acknowledged}
                       onChange={(e) => accept(e.target.checked ? omissions.review_sha256 : undefined)}
                     />
-                    I reviewed the excluded events and accept the partial dataset.
+                    I reviewed the {excluded ? "excluded events" : "clock disagreements"}
+                    {excluded && clockConflict ? " and clock disagreements" : ""} and accept the partial dataset.
                   </label>
                 </>
               ) : (
                 <>
-                  <p className="text-sm">Check event IDs and reasons without opening labels or event fields.</p>
+                  <p className="text-sm">Check this split without opening labels or event fields.</p>
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => {
                       resetReview();
-                      request("Checking exclusions…", async (service, signal) => {
+                      request("Checking partial data…", async (service, signal) => {
                         const result = await service.exclusions(profile, tuning);
                         signal.throwIfAborted();
                         verify(
                           result.excluded.length === excluded &&
+                            (result.clock_disagreements?.tuning ?? 0) === tuningClocks &&
+                            (!linked || manifest?.split_sha256 === result.split_sha256) &&
                             result.excluded.every(
                               (r) => r.end <= ((r.split === "evaluation" ? origin : other)?.bytes ?? 0),
                             ),
                         );
                         setReview(result);
-                        work.setMessage("Check the excluded events before saving.");
+                        work.setMessage("Review the partial dataset before saving.");
                       });
                     }}
                   >
-                    Review exclusions
+                    {excluded ? "Review exclusions" : "Review clock disagreements"}
                   </Button>
                 </>
               )}
             </section>
           )}
-          {savePane("dataset", "Event dataset", !eligible || (!!excluded && !acknowledged))}
+          {savePane("dataset", "Event dataset", !eligible || (partial && !acknowledged))}
           {!linked && (
             <p className="text-muted-foreground text-sm">
               After saving, review event membership or record justified label corrections in a new revision.
@@ -825,10 +916,12 @@ export function Revisions(props: Props) {
               {reviewed ? "The evaluation has already been reviewed." : "Blind status has not been established."} For
               independent evaluation after tuning, use a fresh holdout.
             </p>
-            {!!manifest.excluded && (
+            {clockSummary}
+            {partial && (
               <label className="flex items-start gap-2">
-                <input type="checkbox" checked={ackScore} onChange={(e) => ack(e.target.checked)} />I reviewed the
-                exclusions in Dataset and accept the partial selection.
+                <input type="checkbox" checked={ackScore} onChange={(e) => ack(e.target.checked)} />I reviewed the{" "}
+                {excluded ? "exclusions in Dataset" : "clock disagreements"}
+                {excluded && clockConflict ? " and clock disagreements" : ""} and accept the partial selection.
               </label>
             )}
             <Field name="Comparison title">
@@ -839,7 +932,7 @@ export function Revisions(props: Props) {
                 onChange={(e) => set({ ...value, title: e.target.value })}
               />
             </Field>
-            <Button type="button" disabled={!value.title.trim() || (!!manifest.excluded && !ackScore)} onClick={score}>
+            <Button type="button" disabled={!value.title.trim() || (partial && !ackScore)} onClick={score}>
               Compare saved versions
             </Button>
           </>
