@@ -407,6 +407,33 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     signal,
     sessionId: session_id,
     canWrite: grant?.writable ?? true,
+    workbench(caseId: string, version: number) {
+      const path = `${base}/${id.parse(caseId)}/workbench/work`;
+      const reply = z.object({
+        case_revision: z.literal(version),
+        access_revision: id,
+        generation: z.int().nonnegative(),
+        result: z.record(z.string(), z.unknown()),
+      });
+      let grantId: string | null = null;
+      let generation = 0;
+      return async (action: string, payload: Record<string, unknown>, save: boolean): Promise<unknown> => {
+        signal.throwIfAborted();
+        if (!auth.isWorkbench() || (!grantId && action !== "state")) {
+          throw new CaseError("Open the current Workbench case first.", 409);
+        }
+        const inputs = { action, payload, expected_revision: version, access_revision: grantId };
+        async function send(key: string, expected: number) {
+          if (save) await requireWrite();
+          const value = await read(signal, path, reply, json({ ...inputs, generation: expected }, key));
+          if (grantId && grantId !== value.access_revision) throw new CaseError("Reopen this case.", 409);
+          grantId = value.access_revision;
+          generation = Math.max(generation, value.generation);
+          return value.result;
+        }
+        return save ? write(signal, owner, path, inputs, generation, send) : send(crypto.randomUUID(), generation);
+      };
+    },
     review(caseId: string, stop: AbortSignal) {
       const current = AbortSignal.any([signal, stop]);
       const root = `${base}/${id.parse(caseId)}/review/links`;
@@ -522,7 +549,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     async upload(item: CaseRecord, file: File, limit: number) {
       if (file.size > limit) throw new CaseError("The file is over the upload limit.");
       const bytes = await file.arrayBuffer();
-      decode(new Uint8Array(bytes));
+      if (!auth.isWorkbench() || !/\.pdf$/i.test(file.name)) decode(new Uint8Array(bytes));
       const sha = await digest(bytes);
       return write(
         signal,

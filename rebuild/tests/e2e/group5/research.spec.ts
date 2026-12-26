@@ -1,0 +1,190 @@
+import { randomUUID } from "node:crypto";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+import { expect, type Page, test } from "../../../apps/web/node_modules/@playwright/test";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const query = "Review ready";
+const text = "Review ready\r\nCafé · 東京 → handoff\r\nReview ready\r\n";
+const start = Buffer.byteLength(text.slice(0, text.lastIndexOf(query)));
+const range = "Bytes [" + start + ", " + (start + Buffer.byteLength(query)) + ")";
+const original = { name: "field-notes.txt", mimeType: "text/plain", buffer: Buffer.from(text) };
+const note = "This second occurrence follows the handoff.";
+const correction = "The second occurrence follows the synthetic handoff.";
+const uuid = /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/;
+
+test("case research verifies duplicate origins and retires corrected notes", async ({ page, baseURL }) => {
+  const root = process.env.OF_GROUP5_DIR;
+  const password = process.env.OF_GROUP5_PASSWORD;
+  if (!password || !baseURL || new URL(baseURL).hostname !== "127.0.0.1" || process.env.OF_DISPOSABLE_FIXTURE !== "yes" ||
+      !root || !isAbsolute(root) || root.startsWith("\\\\") || resolve(root) === dirname(resolve(root)) ||
+      !(await lstat(root)).isDirectory() || relative(resolve(root), await realpath(root)) !== "")
+    throw new Error("Use a disposable Workbench fixture.");
+  let errors = 0;
+  page.on("pageerror", () => errors++);
+  let drop = true;
+  let lost = 0;
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== baseURL || url.pathname.startsWith("/api/v1/ai/")) {
+      errors++;
+      return route.abort();
+    }
+    if (drop && url.pathname.endsWith("/workbench/work") && route.request().postDataJSON().action === "research_note") {
+      drop = false;
+      const response = await route.fetch({ maxRedirects: 0 });
+      if (response.ok()) lost++;
+      await response.dispose();
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+  const mode = await (await page.request.get("/api/auth/status", { maxRedirects: 0 })).json();
+  expect(mode).toMatchObject({ integrated: true, workbench: true });
+  await page.goto("/login/");
+  if (!mode.initialized) {
+    await page.waitForURL(/\/setup\/?$/);
+    const setup = join(root, "setup-code.txt");
+    if (!(await lstat(setup)).isFile()) throw new Error("Disposable setup code required.");
+    await page.locator("#setup-code").fill((await readFile(setup, "utf8")).trim());
+    await page.locator("#password").fill(password);
+    await page.locator("#confirm").fill(password);
+  } else {
+    await page.locator("#password").fill(password);
+    await page.locator("#agree-terms").click();
+  }
+  await page.locator('form button[type="submit"]').click();
+  await page.getByRole("link", { name: "Open Cases" }).click();
+  await button(page, "New case").click();
+  await page.locator("#case-title").fill("Research training " + randomUUID());
+  await button(page, "Create case").click();
+  await page.locator("#evidence-files").setInputFiles([original, original]);
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText("Committed 2 origins.")).toBeVisible();
+  await button(page, "Research").press("Enter");
+  const panel = page.getByRole("region", { name: "Case research" });
+  const labels = panel.locator('label[for^="research-origin-"]');
+  await expect(labels).toHaveCount(2);
+  const ids = (await labels.allTextContents()).map(label => label.match(uuid)?.[0] ?? "").sort();
+  expect(ids[0]).toMatch(uuid);
+  expect(ids[1]).toMatch(uuid);
+  expect(ids[0]).not.toBe(ids[1]);
+  async function select() {
+    for (const id of ids) await page.locator("#research-origin-" + id).check();
+  }
+  async function find(mode: string, value: string) {
+    await panel.getByRole("radio", { name: mode, exact: true }).check();
+    await panel.getByLabel("Research query").fill(value);
+    await button(page, "Search documents").press("Enter");
+  }
+  const result = panel.getByRole("region", { name: "Research results" });
+  const passage = panel.getByRole("region", { name: "Verified research passage" });
+  const verify = async () => {
+    await expect(passage).toContainText(ids[1]);
+    await expect(passage).toContainText(range);
+    await expect(passage.locator("blockquote")).toHaveText(query);
+  };
+  await select();
+  await find("Full text", query);
+  await expect(result).toContainText("Using a fresh lookup");
+  await expect(result).toContainText("Exact text · 4 results");
+  await button(page, "Build index").click();
+  await expect(panel.getByText(/Index verified/)).toBeVisible();
+  await find("Full text", query);
+  await expect(result).toContainText("Full text · 2 results");
+  await find("Exact ID", ids[1]);
+  await expect(result).toContainText(ids[1]);
+  await expect(result).not.toContainText(ids[0]);
+  await expect(result.getByRole("button", { name: /^Verify result/ })).toHaveCount(0);
+  await find("Exact text", query);
+  await expect(result.getByRole("table")).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 850 });
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+  await button(page, "Origin map").press("Enter");
+  await expect(result.getByRole("list", { name: "Origins and matching passages" })).toBeVisible();
+  await button(page, "Verify result 4").press("Enter");
+  await verify();
+  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await button(page, "Save research note").press("Enter");
+  await expect(panel.getByText(/Research interrupted/)).toBeVisible();
+  expect(lost).toBe(1);
+  await button(page, "Refresh research").click();
+  await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
+  await select();
+  await find("Exact text", query);
+  await button(page, "Verify result 4").click();
+  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await button(page, "Save research note").press("Enter");
+  await expect(panel.getByText("Research note saved.")).toBeVisible();
+  await expect(passage).toHaveCount(0);
+  await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.reload();
+  await expect(panel.getByText(note, { exact: true })).toBeVisible();
+  await button(page, "Reopen original").press("Enter");
+  await verify();
+  await button(page, "Close passage").press("Enter");
+  await expect(button(page, "Reopen original")).toBeFocused();
+  await button(page, "Correct").click();
+  await panel.getByLabel("Corrected note").fill(correction);
+  await button(page, "Save correction").click();
+  await expect(panel.getByText(correction, { exact: true })).toBeVisible();
+  await panel.getByText("Provenance and corrections · 1").press("Enter");
+  await expect(panel.getByText(note, { exact: true })).toBeVisible();
+  await button(page, "Delete note").click();
+  await panel.getByLabel("Reason", { exact: true }).fill("Retire the duplicate assessment.");
+  await button(page, "Confirm deletion").click();
+  await expect(panel.getByText("Note deleted from active research.")).toBeVisible();
+  await page.reload();
+  await expect(labels).toHaveCount(2);
+  await expect(panel.getByText(correction, { exact: true })).toHaveCount(0);
+  await expect(panel.getByText(note, { exact: true })).toHaveCount(0);
+  await select();
+  await find("Exact text", query);
+  await button(page, "Verify result 4").click();
+  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await button(page, "Save research note").click();
+  await button(page, "Expire now").click();
+  await panel.getByLabel("Reason", { exact: true }).fill("Close the demonstration.");
+  await button(page, "Confirm expiry").click();
+  await expect(panel.getByText("Note expired.")).toBeVisible();
+  const drafts = ["First independent passage", "Second independent passage"];
+  for (const [index, draft] of drafts.entries()) {
+    await select();
+    await find("Exact text", query);
+    await button(page, "Verify result " + (index + 1)).click();
+    await passage.getByLabel("Research note", { exact: true }).fill(draft);
+    await expect(button(page, "Refresh research")).toBeDisabled();
+    await button(page, "Save research note").click();
+    await expect(panel.getByRole("article").filter({ hasText: draft })).toBeVisible();
+    await expect(passage).toHaveCount(0);
+  }
+  await select();
+  await find("Exact text", query);
+  await expect(result).toContainText("Exact text · 4 results");
+  const first = panel.getByRole("article").filter({ hasText: drafts[0] });
+  const second = panel.getByRole("article").filter({ hasText: drafts[1] });
+  await first.getByRole("button", { name: "Correct" }).click();
+  await first.getByLabel("Corrected note").fill("Still editing");
+  await expect(second.getByRole("button", { name: "Correct" })).toBeDisabled();
+  await expect(second.getByRole("button", { name: "Expire now" })).toBeDisabled();
+  await expect(second.getByRole("button", { name: "Delete note" })).toBeDisabled();
+  await expect(button(page, "Refresh research")).toBeDisabled();
+  await expect(button(page, "Verify result 1")).toBeDisabled();
+  await expect(first.getByLabel("Corrected note")).toHaveValue("Still editing");
+  await button(page, "Cancel").click();
+  await second.getByRole("button", { name: "Correct" }).click();
+  await second.getByLabel("Corrected note").fill("Private unsaved edit");
+  await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await expect(panel.getByText(/Research cleared/)).toBeVisible();
+  await expect(result).toHaveCount(0);
+  await expect(labels).toHaveCount(0);
+  await button(page, "Refresh research").click();
+  await expect(labels).toHaveCount(2);
+  await expect(panel.getByLabel("Corrected note")).toHaveCount(0);
+  await expect(second).toBeVisible();
+  await expect(panel.getByText(note, { exact: true })).toHaveCount(0);
+  expect(errors).toBe(0);
+});

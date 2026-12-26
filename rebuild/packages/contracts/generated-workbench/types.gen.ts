@@ -589,7 +589,7 @@ export type Comparison = {
      * Restored
      */
     restored: boolean;
-    result: Result;
+    result: ServicesApiDefenseContractsResult;
     /**
      * Revision
      */
@@ -2063,105 +2063,6 @@ export type ResolvedNote = {
 };
 
 /**
- * Result
- */
-export type Result = {
-    /**
-     * Backend
-     */
-    backend: string;
-    baseline: Metrics;
-    /**
-     * Baseline Rule Sha256
-     */
-    baseline_rule_sha256: string;
-    candidate: Metrics;
-    /**
-     * Candidate Rule Sha256
-     */
-    candidate_rule_sha256: string;
-    /**
-     * Comparable
-     */
-    comparable: boolean;
-    /**
-     * Comparison Sha256
-     */
-    comparison_sha256: string;
-    /**
-     * Dataset Sha256
-     */
-    dataset_sha256: string;
-    /**
-     * Delta
-     */
-    delta: {
-        [key: string]: number | number | null;
-    } | null;
-    /**
-     * Engine
-     */
-    engine: string;
-    /**
-     * Excluded
-     */
-    excluded: Array<Exclusion>;
-    intersection: Intersection;
-    /**
-     * Label Revision Sha256
-     */
-    label_revision_sha256: string;
-    /**
-     * Mapping Sha256
-     */
-    mapping_sha256: string;
-    /**
-     * Paired
-     */
-    paired: number;
-    /**
-     * Quality
-     */
-    quality: {
-        [key: string]: number;
-    };
-    /**
-     * Result Sha256
-     */
-    result_sha256: string;
-    /**
-     * Rows
-     */
-    rows: Array<Row>;
-    /**
-     * Same Eligibility
-     */
-    same_eligibility: boolean;
-    /**
-     * Source Sha256
-     */
-    source_sha256: string;
-    /**
-     * Split Sha256
-     */
-    split_sha256: string;
-    /**
-     * Total
-     */
-    total: number;
-    /**
-     * Tuning
-     */
-    tuning: {
-        [key: string]: unknown;
-    };
-    /**
-     * Warnings
-     */
-    warnings: Array<string>;
-};
-
-/**
  * ReviewHistory
  */
 export type ReviewHistory = {
@@ -2995,6 +2896,105 @@ export type ServicesApiDefenseContractsLink = {
     event_id: string;
     projected: Locator;
     source: Locator;
+};
+
+/**
+ * Result
+ */
+export type ServicesApiDefenseContractsResult = {
+    /**
+     * Backend
+     */
+    backend: string;
+    baseline: Metrics;
+    /**
+     * Baseline Rule Sha256
+     */
+    baseline_rule_sha256: string;
+    candidate: Metrics;
+    /**
+     * Candidate Rule Sha256
+     */
+    candidate_rule_sha256: string;
+    /**
+     * Comparable
+     */
+    comparable: boolean;
+    /**
+     * Comparison Sha256
+     */
+    comparison_sha256: string;
+    /**
+     * Dataset Sha256
+     */
+    dataset_sha256: string;
+    /**
+     * Delta
+     */
+    delta: {
+        [key: string]: number | number | null;
+    } | null;
+    /**
+     * Engine
+     */
+    engine: string;
+    /**
+     * Excluded
+     */
+    excluded: Array<Exclusion>;
+    intersection: Intersection;
+    /**
+     * Label Revision Sha256
+     */
+    label_revision_sha256: string;
+    /**
+     * Mapping Sha256
+     */
+    mapping_sha256: string;
+    /**
+     * Paired
+     */
+    paired: number;
+    /**
+     * Quality
+     */
+    quality: {
+        [key: string]: number;
+    };
+    /**
+     * Result Sha256
+     */
+    result_sha256: string;
+    /**
+     * Rows
+     */
+    rows: Array<Row>;
+    /**
+     * Same Eligibility
+     */
+    same_eligibility: boolean;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
+    /**
+     * Split Sha256
+     */
+    split_sha256: string;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Tuning
+     */
+    tuning: {
+        [key: string]: unknown;
+    };
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
 };
 
 /**
@@ -3902,6 +3902,30 @@ export type ServicesApiWorkbenchHealthStatus = {
      * Services
      */
     services: Array<Service>;
+};
+
+/**
+ * Result
+ */
+export type ServicesApiWorkbenchRoutesResult = {
+    /**
+     * Access Revision
+     */
+    access_revision: string;
+    /**
+     * Case Revision
+     */
+    case_revision: number;
+    /**
+     * Generation
+     */
+    generation: number;
+    /**
+     * Result
+     */
+    result: {
+        [key: string]: unknown;
+    };
 };
 
 export type GetArtifactAssociationData = {
@@ -9705,7 +9729,7 @@ export type DefensePreviewResponses = {
     /**
      * Successful Response
      */
-    200: Result;
+    200: ServicesApiDefenseContractsResult;
 };
 
 export type DefensePreviewResponse = DefensePreviewResponses[keyof DefensePreviewResponses];
@@ -11629,6 +11653,112 @@ export type ReviewWorkspaceResponses = {
 };
 
 export type ReviewWorkspaceResponse = ReviewWorkspaceResponses[keyof ReviewWorkspaceResponses];
+
+export type WorkbenchCaseData = {
+    /**
+     * Work
+     */
+    body: {
+        /**
+         * Access Revision
+         */
+        access_revision: string | null;
+        /**
+         * Action
+         */
+        action: string;
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Generation
+         */
+        generation: number;
+        /**
+         * Payload
+         */
+        payload: {
+            [key: string]: unknown;
+        };
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/workbench/work';
+};
+
+export type WorkbenchCaseErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchCaseError = WorkbenchCaseErrors[keyof WorkbenchCaseErrors];
+
+export type WorkbenchCaseResponses = {
+    /**
+     * Successful Response
+     */
+    200: ServicesApiWorkbenchRoutesResult;
+};
+
+export type WorkbenchCaseResponse = WorkbenchCaseResponses[keyof WorkbenchCaseResponses];
 
 export type GetSystemHealthData = {
     body?: never;

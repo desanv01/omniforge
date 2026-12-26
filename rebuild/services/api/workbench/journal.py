@@ -11,7 +11,8 @@ from . import access, portable
 
 
 def validators():
-    return {}
+    from . import research
+    return dict(research.VALIDATORS)
 
 
 def conflict():
