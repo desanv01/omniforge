@@ -83,9 +83,16 @@ def snapshot(health, root, history):
     return Status(checked_at=datetime.now(timezone.utc), free_mib=remaining, services=items)
 
 
-def mount(app, engine, root, authenticated, health, history):
+def mount(app, engine, root, authenticated, health, history, backup=None):
     @app.get("/api/v1/workbench/status", response_model=Status, operation_id="workbench_status")
     def status(request: Request, context=Depends(authenticated)):
         result = snapshot(health, root, history)
+        if backup is not None:
+            proof = backup()
+            if proof.get("verified") is True:
+                item = next(entry for entry in result.services if entry.id == "recovery")
+                item.state = "ready"
+                item.detail = "Independent restore verified at " + proof["verified_at"]
+                item.action = "Keep the protected archive and Windows account available."
         request.state.check_defense_owner()
         return result

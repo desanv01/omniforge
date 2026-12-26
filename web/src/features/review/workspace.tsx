@@ -385,7 +385,7 @@ export function Review({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="min-w-0 flex-1 basis-64 text-muted-foreground text-xs">
-                    Use Report & recovery to save these links with their original evidence in a private v4 package.
+                    Use Report & recovery to save these links with their original evidence in a private case package.
                   </p>
                   <Button
                     disabled={!!busy || !left?.selection || !right?.selection || !reason.trim() || entries.length >= 32}

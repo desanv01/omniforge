@@ -6965,6 +6965,171 @@
         "title": "Preview",
         "type": "object"
       },
+      "services__api__workbench__envelope__Preview": {
+        "additionalProperties": false,
+        "properties": {
+          "appendix_bytes": {
+            "title": "Appendix Bytes",
+            "type": "integer"
+          },
+          "appendix_sha256": {
+            "title": "Appendix Sha256",
+            "type": "string"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "associations": {
+            "title": "Associations",
+            "type": "integer"
+          },
+          "base_bytes": {
+            "title": "Base Bytes",
+            "type": "integer"
+          },
+          "base_format": {
+            "enum": [
+              "omniforge-case-v1",
+              "omniforge-case-v2"
+            ],
+            "title": "Base Format",
+            "type": "string"
+          },
+          "case_id": {
+            "format": "uuid",
+            "title": "Case Id",
+            "type": "string"
+          },
+          "confirmation": {
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "contains_investigation_history": {
+            "title": "Contains Investigation History",
+            "type": "boolean"
+          },
+          "defense_entries": {
+            "title": "Defense Entries",
+            "type": "integer"
+          },
+          "defense_exposures": {
+            "title": "Defense Exposures",
+            "type": "integer"
+          },
+          "defense_operations": {
+            "title": "Defense Operations",
+            "type": "integer"
+          },
+          "excluded_drafts": {
+            "title": "Excluded Drafts",
+            "type": "integer"
+          },
+          "format": {
+            "const": "omniforge-case-v5",
+            "default": "omniforge-case-v5",
+            "title": "Format",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "package_bytes": {
+            "title": "Package Bytes",
+            "type": "integer"
+          },
+          "review_activity": {
+            "title": "Review Activity",
+            "type": "integer"
+          },
+          "review_bytes": {
+            "title": "Review Bytes",
+            "type": "integer"
+          },
+          "review_entries": {
+            "title": "Review Entries",
+            "type": "integer"
+          },
+          "review_links": {
+            "title": "Review Links",
+            "type": "integer"
+          },
+          "review_sha256": {
+            "title": "Review Sha256",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "workbench_bytes": {
+            "title": "Workbench Bytes",
+            "type": "integer"
+          },
+          "workbench_entries": {
+            "title": "Workbench Entries",
+            "type": "integer"
+          },
+          "workbench_excluded_drafts": {
+            "title": "Workbench Excluded Drafts",
+            "type": "integer"
+          },
+          "workbench_generation": {
+            "title": "Workbench Generation",
+            "type": "integer"
+          },
+          "workbench_sha256": {
+            "title": "Workbench Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "title",
+          "revision",
+          "associations",
+          "artifacts",
+          "notes",
+          "total_bytes",
+          "sha256",
+          "confirmation",
+          "base_format",
+          "package_bytes",
+          "base_bytes",
+          "appendix_bytes",
+          "appendix_sha256",
+          "defense_entries",
+          "defense_exposures",
+          "defense_operations",
+          "contains_investigation_history",
+          "review_entries",
+          "review_links",
+          "review_bytes",
+          "review_activity",
+          "review_sha256",
+          "excluded_drafts",
+          "workbench_entries",
+          "workbench_generation",
+          "workbench_bytes",
+          "workbench_sha256",
+          "workbench_excluded_drafts"
+        ],
+        "title": "Preview",
+        "type": "object"
+      },
       "services__api__workbench__health__Status": {
         "properties": {
           "checked_at": {
@@ -6990,7 +7155,7 @@
             "title": "Free Mib"
           },
           "revision": {
-            "default": "0016_workbench",
+            "default": "0017_workbench_journal",
             "title": "Revision",
             "type": "string"
           },
@@ -8697,6 +8862,9 @@
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/services__api__workbench__envelope__Preview"
+                    },
                     {
                       "$ref": "#/components/schemas/services__api__review__envelope__Preview"
                     },
@@ -36520,7 +36688,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/services__api__review__envelope__Preview"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/services__api__workbench__envelope__Preview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/services__api__review__envelope__Preview"
+                    }
+                  ],
+                  "title": "Response Review Defense Recovery"
                 }
               }
             },

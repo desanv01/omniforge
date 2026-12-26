@@ -78,7 +78,7 @@ export function Recovery(props: ResearchProps) {
       <section aria-label="Private case recovery" className="max-w-prose space-y-2 text-sm">
         <h3 className="font-semibold text-base">Private recovery package</h3>
         <p>
-          Open Review and choose Report & recovery to preview the unencrypted v4 package. It includes this case, Defense
+          Open Review and choose Report & recovery to preview the unencrypted case package. It includes this case, Defense
           history and saved Review records. Private drafts stay on this profile.
         </p>
       </section>

@@ -3749,6 +3749,132 @@ export type ServicesApiReviewEnvelopePreview = {
 };
 
 /**
+ * Preview
+ */
+export type ServicesApiWorkbenchEnvelopePreview = {
+    /**
+     * Appendix Bytes
+     */
+    appendix_bytes: number;
+    /**
+     * Appendix Sha256
+     */
+    appendix_sha256: string;
+    /**
+     * Artifacts
+     */
+    artifacts: number;
+    /**
+     * Associations
+     */
+    associations: number;
+    /**
+     * Base Bytes
+     */
+    base_bytes: number;
+    /**
+     * Base Format
+     */
+    base_format: 'omniforge-case-v1' | 'omniforge-case-v2';
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Confirmation
+     */
+    confirmation: string;
+    /**
+     * Contains Investigation History
+     */
+    contains_investigation_history: boolean;
+    /**
+     * Defense Entries
+     */
+    defense_entries: number;
+    /**
+     * Defense Exposures
+     */
+    defense_exposures: number;
+    /**
+     * Defense Operations
+     */
+    defense_operations: number;
+    /**
+     * Excluded Drafts
+     */
+    excluded_drafts: number;
+    /**
+     * Format
+     */
+    format?: 'omniforge-case-v5';
+    /**
+     * Notes
+     */
+    notes: number;
+    /**
+     * Package Bytes
+     */
+    package_bytes: number;
+    /**
+     * Review Activity
+     */
+    review_activity: number;
+    /**
+     * Review Bytes
+     */
+    review_bytes: number;
+    /**
+     * Review Entries
+     */
+    review_entries: number;
+    /**
+     * Review Links
+     */
+    review_links: number;
+    /**
+     * Review Sha256
+     */
+    review_sha256: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Total Bytes
+     */
+    total_bytes: number;
+    /**
+     * Workbench Bytes
+     */
+    workbench_bytes: number;
+    /**
+     * Workbench Entries
+     */
+    workbench_entries: number;
+    /**
+     * Workbench Excluded Drafts
+     */
+    workbench_excluded_drafts: number;
+    /**
+     * Workbench Generation
+     */
+    workbench_generation: number;
+    /**
+     * Workbench Sha256
+     */
+    workbench_sha256: string;
+};
+
+/**
  * Status
  */
 export type ServicesApiWorkbenchHealthStatus = {
@@ -4312,7 +4438,7 @@ export type ReviewCaseRestoreResponses = {
      *
      * Successful Response
      */
-    200: ServicesApiReviewEnvelopePreview | ServicesApiDefenseRecoveryPreview | EarlierPackage;
+    200: ServicesApiWorkbenchEnvelopePreview | ServicesApiReviewEnvelopePreview | ServicesApiDefenseRecoveryPreview | EarlierPackage;
 };
 
 export type ReviewCaseRestoreResponse = ReviewCaseRestoreResponses[keyof ReviewCaseRestoreResponses];
@@ -11014,9 +11140,11 @@ export type ReviewDefenseRecoveryError = ReviewDefenseRecoveryErrors[keyof Revie
 
 export type ReviewDefenseRecoveryResponses = {
     /**
+     * Response Review Defense Recovery
+     *
      * Successful Response
      */
-    200: ServicesApiReviewEnvelopePreview;
+    200: ServicesApiWorkbenchEnvelopePreview | ServicesApiReviewEnvelopePreview;
 };
 
 export type ReviewDefenseRecoveryResponse = ReviewDefenseRecoveryResponses[keyof ReviewDefenseRecoveryResponses];

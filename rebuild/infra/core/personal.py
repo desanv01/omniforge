@@ -25,8 +25,9 @@ HOST = "127.0.0.1"
 need = profile.need
 
 
-def prepare(root, ports, *, investigations=False, defense=False, review=False, workbench=False):
+def prepare(root, ports, *, investigations=False, defense=False, review=False, workbench=False, restore_pending=False):
     """Provision two disjoint, initially empty databases. Never adopt old data."""
+    need(not restore_pending or workbench, "wrong_profile")
     need(sum((investigations, defense, review, workbench)) <= 1, "wrong_profile")
     profile.canonical(root, new=True)
     root.mkdir()
@@ -48,7 +49,7 @@ def prepare(root, ports, *, investigations=False, defense=False, review=False, w
             ids["edition"] = "personal-review-v1"
         elif defense:
             ids["edition"] = "personal-defense-v1"
-        profile.write(root, "personal.json", profile.encoded(ids), ports, fresh=True)
+        profile.write(root, "restore.pending" if restore_pending else "personal.json", profile.encoded(ids), ports, fresh=True)
 
 
 def _settings(root, ports):
@@ -168,9 +169,14 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
                                  options="-c statement_timeout=2000 -c default_transaction_read_only=on") as conn:
                 return conn.execute("SELECT 1").fetchone() == (1,)
 
+        def backup_status():
+            from infra.core import workbench_backup
+            return workbench_backup.status(root, ports)
+
         app = create_app(settings, runtime_engine=engine, expected_migration=target,
                          group1_principal_id=principal, investigation_runtime=runtime,
-                         defense_owner=defense_owner, workbench_history=history_ready if workbench else None)
+                         defense_owner=defense_owner, workbench_history=history_ready if workbench else None,
+                         workbench_backup=backup_status if workbench else None)
         cert_hash = _certificate(session, ports)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

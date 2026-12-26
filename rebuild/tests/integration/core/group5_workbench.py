@@ -82,6 +82,56 @@ def restore(profile, package):
     review.restore(profile, package, client=client)
 
 
+def portable_journey(profile, base):
+    from datetime import datetime, timezone
+    from hashlib import sha256
+    from uuid import uuid4
+    from services.api.defense.engine_inputs import encoded
+    from services.api.review import envelope as v4
+    from services.api.workbench import envelope, journal, portable
+    from tests.integration.core import group3_recovery as recovery
+
+    package, _, _, _ = v4.decode(base)
+    case = package.snapshot.case
+    origin = package.snapshot.origins[0]
+    data = dict(association_id=str(origin.id), association_revision=origin.revision,
+                sha256=origin.sha256, start_byte=0, end_byte=3,
+                passage_sha256=sha256(package.blobs[origin.sha256][:3]).hexdigest(), text="Checked text")
+    record = dict(id=str(uuid4()), case_revision=case.revision, generation=1, references=[],
+                  kind="research_note", created_at=datetime.now(timezone.utc).isoformat(), data=data)
+
+    def frame(entry):
+        return envelope.frame(base, encoded(portable.build(case.id, case.revision, [entry])))
+
+    raw = frame(record)
+    with client(profile, Witness()) as http:
+        recovery._send(http, frame(dict(record, data=dict(data, passage_sha256="0" * 64))), status=422)
+        from sqlalchemy import text
+        with profile[1].connect() as conn:
+            cases.require(conn.execute(text("""SELECT NOT EXISTS(SELECT FROM cases)
+                AND NOT EXISTS(SELECT FROM workbench_records)
+                AND NOT EXISTS(SELECT FROM case_restore)""")).scalar_one(), "no destination reservation")
+        proof = recovery._send(http, raw)
+        cases.require(proof["format"] == "omniforge-case-v5" and proof["workbench_entries"] == 1, "v5 preview")
+        digest = sha256(raw).hexdigest()
+        install = journal.install
+
+        def interrupt(*args):
+            install(*args)
+            raise OSError("fixture failed before commit")
+
+        with patch.object(journal, "install", side_effect=interrupt):
+            recovery._send(http, raw, confirm=digest, status=503)
+        recovery._empty(profile)
+        result = recovery._send(http, raw, confirm=digest, status=201)
+        cases.require(result == recovery._send(http, raw, confirm=digest, status=201), "v5 restore replay")
+        path = cases.CASES + "/" + result["id"]
+        after = recovery.review(http, path, case.revision)
+        wire = recovery.download(http, path, after)
+        cases.require(after["workbench_sha256"] == proof["workbench_sha256"] and
+                      envelope.decode(wire)[4] == envelope.decode(raw)[4], "v5 semantic re-export")
+
+
 def main():
     ci = cases.ci
     root, settings, url, container = ci.ci_environment()
@@ -96,6 +146,11 @@ def main():
         with target[1].begin() as conn:
             access.provision(conn, target[2])
         restore(target, package)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP5, settings=target[0], engine=target[1])
+        with target[1].begin() as conn:
+            access.provision(conn, target[2])
+        portable_journey(target, package)
     print("Workbench owner, health, case, recovery, restart and revocation passed")
 
 
