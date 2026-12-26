@@ -126,9 +126,17 @@ const entry = version
   })
   .refine((e) => e.spec.kind === e.snapshot.kind);
 const clock = z.object({ original: z.string(), offset: z.string(), utc: z.string() });
+const originalPins = z.object({
+  schema: z.literal("omniforge.local-source-preview.v1"),
+  source_sha256: hash,
+  mapping_sha256: hash,
+  query_sha256: hash,
+  observation_sha256: hash,
+  policy_sha256: hash,
+});
 const analysis = z
   .object({
-    source_sha256: hash,
+    ...originalPins.shape,
     total: count,
     accepted: count,
     filtered: count,
@@ -163,18 +171,29 @@ const analysis = z
       .max(100),
     observed_at: z.string().nullable(),
     window_closed: z.boolean().nullable(),
-    receipt: z.object({ source_sha256: hash, result_sha256: hash }),
+    receipt: originalPins.extend({ result_sha256: hash }),
     reference_sha256: hash,
   })
   .refine(
     (v) =>
-      v.source_sha256 === v.receipt.source_sha256 &&
+      sameData(originalPins.parse(v), originalPins.parse(v.receipt)) &&
       v.returned === v.rows.length &&
       v.filtered >= v.returned &&
       v.accepted === v.filtered + v.unknown + v.no_match &&
       v.accepted + v.excluded.length === v.total,
   );
 const numeric = z.object({
+  schema: z.literal("omniforge.supplied-numeric-preview.v1"),
+  profile: z.literal("windows-sysmon-process-create-xml-v1"),
+  start: z.literal(0),
+  end: rev.max(2097152),
+  mapping_sha256: hash,
+  rule_identity: hash,
+  evidence_sha256: hash,
+  result_sha256: hash,
+  source_coverage: z.literal("unknown"),
+  actual_alert: z.literal("not_established"),
+  deployed_rule: z.literal("not_established"),
   status: z.enum(["match", "no_match", "unknown"]),
   missing: z.array(z.string()),
   source_sha256: hash,
@@ -268,24 +287,38 @@ export function revisions(api: Client, caseId: string, revision: number) {
         { expected_revision: value.revision },
         z.object({ item: version, preview: analysis }).refine((r) => same(value, r.item)),
       ),
-    inspect: (profile: Source, query: Filters, observed_at?: string) =>
-      http.post(
+    async inspect(profile: Source, query: Filters, observed_at?: string) {
+      const preview = structuredClone({
+        profile,
+        query,
+        expected_case_revision: revision,
+        ...(observed_at ? { observed_at } : {}),
+      });
+      const result = await http.post(
         "analyses/preview",
-        { profile, query, expected_case_revision: revision, observed_at },
-        analysis.refine((v) => v.source_sha256 === profile.origin.sha256),
-      ),
-    numeric: (profile: Source, rule_source: string) =>
-      http.post(
+        preview,
+        analysis.refine(
+          (v) => v.source_sha256 === preview.profile.origin.sha256 && v.observed_at === (preview.observed_at ?? null),
+        ),
+      );
+      return { engine: "aggregate" as const, caseId, preview, result };
+    },
+    async numeric(profile: Source, rule_source: string) {
+      verify(profile.options.ingested_at);
+      const preview = structuredClone({
+        expected_case_revision: revision,
+        origin: profile.origin,
+        ingested_at: profile.options.ingested_at,
+        owner_supplied_rule: true as const,
+        rule_source,
+      });
+      const result = await http.post(
         "analyses/numeric",
-        {
-          expected_case_revision: revision,
-          origin: profile.origin,
-          ingested_at: profile.options.ingested_at,
-          owner_supplied_rule: true,
-          rule_source,
-        },
-        numeric.refine((v) => v.source_sha256 === profile.origin.sha256),
-      ),
+        preview,
+        numeric.refine((v) => v.source_sha256 === preview.origin.sha256),
+      );
+      return { engine: "sigma" as const, caseId, preview, result };
+    },
     suggest: (dataset: Entry, baseline: Entry, fields: string[], sha: string) =>
       http.post(
         "analyses/suggest",

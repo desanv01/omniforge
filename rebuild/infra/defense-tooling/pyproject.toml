@@ -1,0 +1,17 @@
+[project]
+name = "omniforge-local-defense-tools"
+version = "0.1.0"
+description = "Optional fixed offline previews, separate from the case service"
+requires-python = ">=3.11,<3.12"
+dependencies = ["duckdb==2.0.1"]
+
+[project.optional-dependencies]
+sigma = [
+  "pysigma==2.5.0",
+  "pysigma-backend-splunk==3.3.0",
+  "pysigma-pipeline-sysmon==3.1.0",
+]
+
+[tool.uv]
+package = false
+no-build = true

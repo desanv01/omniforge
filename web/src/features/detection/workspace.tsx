@@ -32,12 +32,14 @@ import {
   type Selection,
   sourceRef,
 } from "./api";
+import { CaseReport } from "./case-report";
 import { draft, Rules, Source, sample } from "./editor";
 import { Operations } from "./operations";
 import type { AdvisorySeed } from "./research-contracts";
 import { type Citation, Events, MetricsReview, Quality, tradeoff } from "./results";
 import { Revisions } from "./revisions";
 import { Scenarios } from "./scenarios";
+import { Sources } from "./sources";
 
 type Props = {
   canWrite: boolean;
@@ -207,7 +209,16 @@ function Provenance({ saved }: { saved: Comparison }) {
   );
 }
 
-type Mode = "edit" | "result" | "history" | "advisories" | "scenarios" | "operations" | "revisions";
+type Mode =
+  | "edit"
+  | "result"
+  | "history"
+  | "advisories"
+  | "scenarios"
+  | "operations"
+  | "revisions"
+  | "sources"
+  | "report";
 
 export function Detection({ item, origins, limit, work, update, canWrite }: Props) {
   const { run, clear, setMessage } = work;
@@ -397,7 +408,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
             <History />
             History {overview?.comparisons.length}
           </Button>
-          {(["revisions", "advisories", "scenarios", "operations"] as const).map((next) => (
+          {(["revisions", "sources", "advisories", "scenarios", "operations", "report"] as const).map((next) => (
             <Button
               key={next}
               type="button"
@@ -411,6 +422,8 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
               {
                 {
                   revisions: "Evidence lab",
+                  sources: "Source windows",
+                  report: "Case report",
                   advisories: "Advisories",
                   scenarios: "Investigations",
                   operations: "Operations",
@@ -445,6 +458,8 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
           />
         )}
         {research && mode === "revisions" && <Revisions {...research} display={display} />}
+        {research && mode === "sources" && <Sources {...research} />}
+        {research && mode === "report" && <CaseReport {...research} />}
         {research && mode === "scenarios" && <Scenarios {...research} seed={seed} />}
         {research && mode === "operations" && (
           <Operations

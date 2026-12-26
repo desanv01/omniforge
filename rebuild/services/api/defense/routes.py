@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from services.api.ai_routes import _contract, parse
 from services.api.errors import Problem, response
-from . import comparisons, contracts as wire, operations, reports, research_routes
+from . import comparisons, contracts as wire, operations, reports, research_routes, verification_routes
 from .engine_inputs import EngineError
 from .store import Session
 
@@ -47,7 +47,7 @@ def mount(app, engine, root, principal, current):
         # Authorize before consuming the body, including POST lookups.
         if request.method == "POST":
             name = getattr(request.scope.get("route"), "name", None)
-            paired.authorize(write=name not in research_routes.LOOKUPS)
+            paired.authorize(write=name not in research_routes.LOOKUPS + verification_routes.LOOKUPS)
         return paired
 
     def execute(s, action, key, value, target=None):
@@ -93,4 +93,5 @@ def mount(app, engine, root, principal, current):
 
     research_routes.mount(router, session, body, KEY)
     operations.mount(router, session, body, KEY)
+    verification_routes.mount(router, session, body, KEY)
     app.include_router(router)

@@ -83,7 +83,8 @@ func (s *Server) coreRoutes() http.Handler {
 		register("GET " + root + "reports/{filename}")
 		for _, endpoint := range []string{"scenarios", "scenarios/{record}", "library", "library/{record}",
 			"library/{record}/versions/{revision}", "operations", "operations/{record}",
-			"operations/{record}/result", "operation-pages/{page}"} {
+			"operations/{record}/result", "operation-pages/{page}", "windows", "windows/{record}",
+			"sources/{record}", "sources/{record}/result"} {
 			register("GET " + root + endpoint)
 		}
 		for _, endpoint := range []string{
@@ -92,6 +93,8 @@ func (s *Server) coreRoutes() http.Handler {
 			"library", "library/{record}/revisions", "library/{record}/restore", "library/{record}/replay",
 			"analyses/preview", "analyses/numeric", "analyses/suggest",
 			"operations", "operations/{record}/steps",
+			"analyses/check-aggregate", "analyses/check-sigma", "case-report", "windows", "windows/compare",
+			"sources/preview", "sources/{record}/approve", "sources/{record}/control",
 		} {
 			register("POST " + root + endpoint)
 		}
