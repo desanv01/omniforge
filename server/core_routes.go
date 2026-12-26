@@ -96,6 +96,7 @@ func (s *Server) coreRoutes() http.Handler {
 	if s.owner.defense {
 		if s.owner.workbench {
 			register("GET " + workbenchStatusPath)
+			register("GET /api/v1/workbench/unsettled")
 			register("POST /api/v1/cases/{id}/workbench/work")
 		}
 		if s.owner.review {
@@ -248,6 +249,9 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 	req.Header.Set("X-OmniForge-Principal", pair.principal)
 	if s.owner.defense || personalInvestigations() {
 		req.Header.Set("X-OmniForge-Owner-Binding", sessionBinding(session))
+	}
+	if s.owner.workbench && strings.HasSuffix(r.URL.Path, "/workbench/work") {
+		req.Header.Set("X-OmniForge-Workbench-Origin", "http://"+r.Host)
 	}
 	resp, err := pair.client.Do(req)
 	if err != nil {

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { FilePlus2, Link2, RefreshCw, X } from "lucide-react";
 
@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type Artifact, CaseError, type CaseRecord, digest, verify } from "@/features/cases/client";
 import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
+import { TrustedIDE } from "@/features/workbench/ide/ide";
+import { auth } from "@/lib/auth";
 
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
@@ -41,6 +43,11 @@ export function Review({
   initialStage,
   relationTarget,
 }: Props) {
+  const [exercise, setExercise] = useState<{ snapshot_id: string; member_id: string }>();
+  const ideRequest = useMemo(
+    () => (auth.isWorkbench() ? api.workbench(item.id, item.revision) : null),
+    [api, item.id, item.revision],
+  );
   const [list, setList] = useState<List>();
   const [opened, setOpened] = useState<string>();
   const [left, setLeft] = useState<Preview>();
@@ -123,6 +130,7 @@ export function Review({
       const changed = priorGrant.current !== undefined && priorGrant.current !== accessRevision;
       priorGrant.current = accessRevision;
       if (changed) {
+        setExercise(undefined);
         changeScratch(undefined);
         setRecording(undefined);
         changeDraft(undefined);
@@ -253,6 +261,22 @@ export function Review({
     });
   }
 
+  if (exercise && ideRequest && list?.version === accessVersion) {
+    return (
+      <TrustedIDE
+        source={exercise}
+        caseId={item.id}
+        revision={item.revision}
+        signal={api.signal}
+        canWrite={api.canWrite}
+        request={ideRequest}
+        onClose={() => {
+          setExercise(undefined);
+          refresh();
+        }}
+      />
+    );
+  }
   return (
     <section aria-label="Review" className="min-w-0 space-y-4 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -289,6 +313,7 @@ export function Review({
             origins={origins}
             links={list.entries}
             relationTarget={relationTarget}
+            openExercise={ideRequest && api.canWrite ? setExercise : undefined}
             draft={draft}
             scratch={scratch}
             changeScratch={changeScratch}

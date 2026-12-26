@@ -140,6 +140,7 @@ type StageProps = WorkspaceProps &
     changeDraft: (value?: ReviewDraft) => void;
     accessRevision: string;
     stage: Exclude<StageName, "Linked evidence">;
+    openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
     recording?: File;
     setRecording: (file?: File) => void;
     close: () => void;
@@ -182,6 +183,7 @@ export function ReviewStage(props: StageProps) {
       )}
       {data && stage === "Source" && (
         <Source
+          openExercise={props.openExercise}
           stage={{ ...work, data }}
           origins={props.origins}
           scratch={props.scratch}

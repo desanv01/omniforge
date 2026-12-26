@@ -1,0 +1,189 @@
+import { randomUUID } from "node:crypto";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+import { expect, type Page, test } from "../../../apps/web/node_modules/@playwright/test";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+const exercise = "Workbench training\nReview ready\n";
+const edited = "Review ready checked";
+const start = /^http:\/\/ide-[a-f0-9]{32}\.localhost:[1-9][0-9]{3,4}\/start$/;
+
+test("the detached IDE publishes one reviewed training change and the Source editor rolls it back", async ({
+  page,
+  baseURL,
+  context,
+}) => {
+  const profile = process.env.OF_GROUP5_IDE;
+  if (profile !== "running" && profile !== "unavailable") throw new Error("Disposable IDE profile required.");
+  const root = process.env.OF_GROUP5_DIR;
+  const password = process.env.OF_GROUP5_PASSWORD;
+  if (
+    !password ||
+    !baseURL ||
+    new URL(baseURL).hostname !== "127.0.0.1" ||
+    process.env.OF_DISPOSABLE_FIXTURE !== "yes" ||
+    !root ||
+    !isAbsolute(root) ||
+    root.startsWith("\\\\") ||
+    resolve(root) === dirname(resolve(root)) ||
+    !(await lstat(root)).isDirectory() ||
+    relative(resolve(root), await realpath(root)) !== ""
+  )
+    throw new Error("Use a disposable Workbench fixture.");
+  let errors = 0;
+  page.on("pageerror", () => errors++);
+
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}$/.test(baseURL) || Number(new URL(baseURL).port) < 1024)
+    throw new Error("Use the trusted local Workbench origin.");
+  let guestOrigin = "";
+  let submissions = 0;
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === baseURL && !url.pathname.startsWith("/api/v1/ai/")) return route.continue();
+    if (
+      profile === "running" &&
+      start.test(url.href) &&
+      Number(url.port) >= 1024 &&
+      request.method() === "POST" &&
+      request.isNavigationRequest() &&
+      !guestOrigin &&
+      !url.search &&
+      !url.hash
+    ) {
+      submissions++;
+      guestOrigin = url.origin;
+      return route.continue();
+    }
+    if (
+      guestOrigin &&
+      url.origin === guestOrigin &&
+      request.method() === "GET" &&
+      (url.pathname.startsWith("/stable-") || url.pathname === "/" || url.pathname === "/favicon.ico")
+    )
+      return route.continue();
+    errors++;
+    return route.abort();
+  });
+  const mode = await (await page.request.get("/api/auth/status", { maxRedirects: 0 })).json();
+  expect(mode).toMatchObject({ integrated: true, workbench: true });
+  await page.goto("/login/");
+  if (!mode.initialized) {
+    await page.waitForURL(/\/setup\/?$/);
+    const setup = join(root, "setup-code.txt");
+    if (!(await lstat(setup)).isFile()) throw new Error("Disposable setup code required.");
+    await page.locator("#setup-code").fill((await readFile(setup, "utf8")).trim());
+    await page.locator("#password").fill(password);
+    await page.locator("#confirm").fill(password);
+  } else {
+    await page.locator("#password").fill(password);
+    await page.locator("#agree-terms").click();
+  }
+  await page.locator('form button[type="submit"]').click();
+  await page.getByRole("link", { name: "Open Cases" }).click();
+  await button(page, "New case").click();
+  await page.locator("#case-title").fill("IDE training " + randomUUID());
+  await button(page, "Create case").click();
+
+  const click = async (name: string) => button(page, name).click();
+  await page
+    .locator("#evidence-files")
+    .setInputFiles({ name: "training.txt", mimeType: "text/plain", buffer: Buffer.from(exercise) });
+  await click("Upload evidence");
+  await expect(page.getByText("Evidence committed.")).toBeVisible();
+  await click("Review");
+  await expect(page.getByRole("region", {name:"Saved links"})).toBeVisible();
+  await page.getByRole("tab", { name: "Source", exact: true }).click();
+  await page.getByRole("checkbox", { name: "training.txt", exact: true }).check();
+  await page.getByLabel("Repository label").fill("Training exercise");
+  await click("Preview snapshot");
+  await click("Commit snapshot");
+  await click("Open member");
+  await click("Open trusted workspace");
+  const panel = page.getByRole("region", { name: "Trusted workspace" });
+  const local = async (name: string) => panel.getByRole("button", { name, exact: true }).click();
+  await local("Preview IDE permissions");
+  await expect(panel).toContainText("Lease · planned");
+  await expect(panel).toContainText("Approved extensions · none");
+  await expect(button(page, "Start trusted IDE")).toBeDisabled();
+  await expect(panel.locator("pre")).toHaveText(exercise);
+  await page.setViewportSize({ width: 320, height: 850 });
+  await expect
+    .poll(() =>
+      panel.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1,
+      ),
+    )
+    .toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await panel.getByRole("checkbox", { name: /I approve this training project/ }).check();
+  if (profile === "unavailable") {
+    await local("Start trusted IDE");
+    await expect(panel).toContainText("Lease · failed", { timeout: 45000 });
+    await expect(panel.getByRole("button", { name: "Publish reviewed copy" })).toHaveCount(0);
+    await local("Back to Source");
+    expect(submissions).toBe(0);
+    expect(errors).toBe(0);
+    return;
+  }
+  await local("Start trusted IDE");
+  await expect(button(page, "Open editor tab")).toBeEnabled({ timeout: 45000 });
+  const [guest] = await Promise.all([context.waitForEvent("page", { timeout: 30000 }), local("Open editor tab")]);
+  await guest.bringToFront();
+  const file = guest.locator(".monaco-list-row").filter({ hasText: "training.txt" }).first();
+  await expect(guest.locator(".monaco-workbench").first()).toBeVisible({ timeout: 40000 });
+  if (!(await file.isVisible())) await guest.keyboard.press("Control+Shift+e");
+  await file.dblclick({ timeout: 25000 });
+  const editor = guest
+    .locator(".view-lines")
+    .filter({ hasText: /Workbench\s+training/ })
+    .first();
+  await expect(editor).toBeVisible({ timeout: 35000 });
+  expect(await guest.evaluate(() => window.opener === null)).toBe(true);
+  expect(submissions).toBe(1);
+  await editor.click();
+  await guest.keyboard.press("Control+End");
+  await guest.keyboard.press("ArrowUp");
+  await guest.keyboard.press("End");
+  await guest.keyboard.type(" checked");
+  await expect(
+    guest
+      .locator(".view-lines")
+      .filter({ hasText: /Review\s+ready\s+checked/ })
+      .first(),
+  ).toBeVisible();
+  await guest.keyboard.press("Control+s");
+  await expect(guest.locator(".tabs-container .tab.dirty")).toHaveCount(0);
+  await page.bringToFront();
+  await local("Refresh IDE status");
+  await expect(panel).toContainText("Lease · running");
+  await expect(button(page, "Open editor tab")).toHaveCount(0);
+  await local("Preview IDE changes");
+  const preview = panel.getByRole("region", { name: "IDE change preview" });
+  await expect(preview.locator("pre")).toHaveText(["Review ready", edited]);
+  await expect(button(page, "Publish reviewed copy")).toBeDisabled();
+  await preview.getByRole("checkbox", { name: /I reviewed this exact change/ }).check();
+  await local("Publish reviewed copy");
+  await expect(panel).toContainText("Lease · published", { timeout: 30000 });
+  await expect(panel).toContainText("Review copy saved");
+  await guest.close({ runBeforeUnload: false });
+  await local("Back to Source");
+  const prepare = button(page, "Prepare copy");
+  const open = button(page, "Open member");
+  await expect(prepare.or(open).first()).toBeVisible();
+  if (!(await prepare.isVisible())) await open.click();
+  await expect(button(page, "Open revision 1")).toBeVisible();
+  await prepare.click();
+  await expect(page.getByLabel("Edited source")).toHaveValue("Workbench training\n" + edited + "\n");
+  await page.getByLabel("Change reason").fill("Restore the fixed training example.");
+  await page.getByLabel("Rollback target").selectOption({ label: "Original member" });
+  await click("Preview rollback");
+  await click("Confirm rollback");
+  await expect(button(page, "Open revision 2")).toBeVisible();
+  await prepare.click();
+  await expect(page.getByLabel("Edited source")).toHaveValue(exercise);
+  expect(submissions).toBe(1);
+  expect(errors).toBe(0);
+});

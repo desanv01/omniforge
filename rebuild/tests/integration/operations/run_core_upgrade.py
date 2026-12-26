@@ -27,7 +27,7 @@ from tests.integration.operations import run_backup_restore as shipped
 
 SOURCE = Path(__file__).resolve().parents[3]
 PINS = {
-    'infra/core/migrate.py': 'c7dcbeb0ce047db1f231842c297bccb567fdffb67f0ccb6ac924d36726f66037',
+    'infra/core/migrate.py': '2dc22b7438837bb921f5586094feb720543859de8f291e09ee84db5925b38a9c',
     'migrations/env.py': '654af10871d87893b0d646df5ce7c89bb658a1494e89a27ce70eb4bd76a83bf8',
     'migrations/versions/0001_core.py': '9761dd45ef0a5a1618e3e44eb4f49936219a391eb514283467afc64fc3dd792c',
     'migrations/versions/0002_capture.py': 'a6e0817dd72b23636db53e719775c6dbde444bb7ea112f94cf9021f965e56ec1',
@@ -44,7 +44,7 @@ PINS = {
     'migrations/versions/0013_defense_workspace.py': '9cc87dd4f97ba1e1982458fb809c90d1dea4917c93d764a655b1f09817c256b4',
     'migrations/versions/0014_case_review.py': '4fed8589348a1eb3bb3d22ea6a5f7ec3ae7cd1736c5d7fa0434627f71098b132',
     'migrations/versions/0015_review_journal.py': 'cfe892c3b4dbca8eea5c22c7a9fb5c074cd33fe5d206714ec7feca46e5c6811c',
-    'services/api/db.py': 'cc3511811aab40a9b2e449504e9bf808181c8373d2d23e4662695294b97dba9d',
+    'services/api/db.py': '7d525067b4b911a4590a2a6a3cee8402dd72c592af34ae8379c1223d914b2cdd',
     'services/api/settings.py': '5747a5e558671fe699a3daec3bea8718d8991c27ffb34456fec97010f0883a78',
     'tests/integration/operations/backup_restore_fixture.py': '1a16b41351722487594af5c292a570041810c188d782b2611edf8c6b57a46380',
     'tests/integration/operations/core_upgrade_fixture.py': '280ae0957369da78af090753686b7cce57060be84a1db1fe9fca830c72d2f200',
@@ -52,6 +52,7 @@ PINS = {
     'migrations/versions/0016_workbench.py': '83080ebaff3e491b6991c341f9e8269a19719a9e6dfe3e2b88472806a984b8bf',
     'migrations/versions/0017_workbench_journal.py': '29a711aba9216feb69b1267606e05d223648eebf3204125491d1ff2e459e9942',
     'migrations/versions/0018_workbench_documents.py': '00468a1c631e1b738c94d15cf4b4f94ccfe22c7b7809c3cc5d6f1452c79472f0',
+    'migrations/versions/0019_workbench_sessions.py': 'b45a7cc5ad83d8239facd5446a3c0e9d509fca81052e9302f2c30d0966ec8426',
 }
 
 

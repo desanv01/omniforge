@@ -11897,3 +11897,70 @@ export type WorkbenchStatusResponses = {
 };
 
 export type WorkbenchStatusResponse = WorkbenchStatusResponses[keyof WorkbenchStatusResponses];
+
+export type WorkbenchUnsettledData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/workbench/unsettled';
+};
+
+export type WorkbenchUnsettledErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchUnsettledError = WorkbenchUnsettledErrors[keyof WorkbenchUnsettledErrors];
+
+export type WorkbenchUnsettledResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};

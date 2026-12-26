@@ -15,7 +15,9 @@ from services.api import db
 from services.api.workbench import access
 
 SCHEMA = db.GROUP5_MIGRATION
-_LOCAL = ("workbench_document_generations", "workbench_document_passages", "workbench_index_requests")
+_LOCAL = ("workbench_document_generations", "workbench_document_passages", "workbench_index_requests",
+          "workbench_tasks", "workbench_ide_leases", "workbench_connections", "workbench_connection_ops",
+          "workbench_sync", "workbench_outbox", "workbench_inbox")
 STORES = ("history", "core")
 _SEEDS = {"interactive_shell_default_v1": "true", "asset_intercept_default_rules_v1": "done",
           **{f"intercept_default_rules_v{n}": "done" for n in (1, 2, 3)}}
@@ -161,6 +163,8 @@ def _check(conn, name, principal, *, restored=False):
         empty("SELECT FROM " + table)
     empty("SELECT FROM artifact_associations WHERE publication_status='pending'")
     empty("SELECT FROM case_restore WHERE state IN ('pending','reviewed')")
+    empty("SELECT FROM workbench_tasks WHERE status IN ('running','cancel_requested','cleanup_pending')")
+    empty("SELECT FROM workbench_ide_leases WHERE status IN ('starting','running','cleanup_pending')")
     empty("SELECT FROM review_actions WHERE status IN ('cleanup_pending','running','cancel_requested') "
           "OR (status='planned' AND (deadline IS NULL OR deadline > clock_timestamp()))")
     empty("SELECT FROM defense_operations WHERE state IN ('running','reserved','staged','stopping','unknown')")

@@ -133,7 +133,73 @@ def dispatch(links, session, history, scope, check, key, value):
     return row["generation"], {"id": row["id"]}
 
 
+def recovery(links):
+    # A new owner session may dispose of its own stale leases. It can never
+    # inherit their approvals, inputs or outputs through this projection.
+    def rows(table, states):
+        return [dict(id=str(row.id), status=row.status, deadline=row.deadline.isoformat())
+                for row in links.conn.execute(text(f"""SELECT id,status,deadline FROM {table}
+                    WHERE case_id=:case AND owner_id=:owner AND status IN {states}
+                    ORDER BY deadline,id"""), links.scope)]
+
+    generation = links.conn.execute(text("""SELECT COALESCE(max(generation),0)
+        FROM workbench_records WHERE case_id=:case"""), links.scope).scalar_one()
+    return dict(generation=generation,
+                tasks=rows("workbench_tasks", "('running','cancel_requested','cleanup_pending')"),
+                leases=rows("workbench_ide_leases", "('starting','running','cleanup_pending')"))
+
+
+def controlled(transaction, session, history, key, value, origin):
+    from . import connections, ide, tasks
+
+    def publish(links, row, operation, request):
+        package, defense, review, _ = capture(links, session, history, True)
+        return journal.commit(links.conn, links.owner_id, package, defense, review, row,
+                              operation=operation, request=request)
+
+    family, _, action = value.action.partition("_")
+    payload = dict(value.payload)
+    if action == "settle":
+        research.require(family in ("task", "ide") and payload.keys() == {"id"})
+        action = "reconcile"
+    arguments = [transaction, session.binding, None if action == "status" else key, action, payload]
+    if family == "connection":
+        connector = payload.pop("connection_id", None)
+        result = connections.execute(*arguments, connection_id=connector, publish=publish)
+    else:
+        field = "task_id" if family == "task" else "lease_id"
+        selected = None
+        if field in payload:
+            raw = payload.pop(field)
+            research.require(type(raw) is str and len(raw) == 36)
+            selected = UUID(raw)
+            research.require(str(selected) == raw)
+        if family == "task":
+            result = tasks.execute(*arguments, task_id=selected, publish=publish)
+        else:
+            result = ide.execute(*arguments, lease_id=selected, publish=publish,
+                                 origin=origin if action == "start" else None)
+    return result
+
+
 def mount(app, engine, root, principal):
+    @app.get("/api/v1/workbench/unsettled", operation_id="workbench_unsettled")
+    def unsettled(request: Request, context=Depends(principal)):
+        check = request.state.check_defense_owner
+        check()
+        with engine().begin() as conn:
+            # Active jobs only. No case titles, input or evidence metadata.
+            rows = conn.execute(text("""SELECT c.id, c.revision FROM cases c
+                JOIN case_grants g ON g.case_id=c.id AND g.principal_id=:owner AND g.can_write
+                WHERE c.id IN (
+                    SELECT case_id FROM workbench_tasks WHERE owner_id=:owner
+                        AND status IN ('running','cancel_requested','cleanup_pending')
+                    UNION SELECT case_id FROM workbench_ide_leases WHERE owner_id=:owner
+                        AND status IN ('starting','running','cleanup_pending'))
+                ORDER BY c.id LIMIT 128 FOR SHARE OF c,g"""), {"owner": context.principal_id}).all()
+            check()
+        return [dict(id=str(row.id), revision=row.revision) for row in rows]
+
     def admission(request: Request, case_id: UUID, context=Depends(principal)):
         if request.query_params:
             raise Problem(422, "invalid_request", "validation", "No query parameters are accepted.")
@@ -150,12 +216,56 @@ def mount(app, engine, root, principal):
         scope, check = request.state.workspace, request.state.check_defense_owner
         session, history = package_routes._scope(engine(), root, context, request, case_id)
         token = uuid5(scope.generation, str(grant) + session.binding)
-        if value.access_revision != token and not (value.access_revision is None and value.action == "state"):
+        if value.access_revision != token and not (value.access_revision is None and value.action in ("state", "recovery")):
             journal.conflict()
         transaction = partial(_transaction, engine, root, context, case_id, check, admitted=grant)
 
         def execute():
             try:
+                if value.action in ("recovery", "task_settle", "ide_settle"):
+                    with transaction(write=True) as links:
+                        if links.revision != value.expected_revision:
+                            journal.conflict()
+                        if value.action == "recovery":
+                            research.require(not value.payload)
+                        else:
+                            group = "tasks" if value.action == "task_settle" else "leases"
+                            research.require(any(row["id"] == value.payload.get("id") for row in recovery(links)[group]))
+                    if value.action != "recovery":
+                        controlled(transaction, session, history, key, value, None)
+                    with transaction(write=True) as links:
+                        summary = recovery(links)
+                        return Result(case_revision=links.revision, access_revision=token,
+                                      generation=summary["generation"], result=summary)
+                if value.action not in {"task_cancel", "task_status", "task_reconcile", "ide_close", "ide_status",
+                                        "ide_reconcile", "connection_revoke", "connection_disable", "connection_pause",
+                                        "connection_status"}:
+                    from .health import writable
+                    if not writable(root):
+                        raise Problem(503, "workbench_storage", "storage",
+                                      "Check evidence storage and free space before saving.")
+                if value.action.startswith(("task_", "connection_", "ide_")):
+                    with transaction() as links:
+                        if links.revision != value.expected_revision:
+                            journal.conflict()
+                        if value.action in ("task_reconcile", "ide_reconcile"):
+                            # Normal status responses include the original preview. A
+                            # stale grant must use the restricted settlement path.
+                            table = "workbench_tasks" if value.action == "task_reconcile" else "workbench_ide_leases"
+                            saved = links.conn.execute(text(f"""SELECT grant_id,workspace_generation FROM {table}
+                                WHERE case_id=:case AND owner_id=:owner AND id=:target"""),
+                                dict(links.scope, target=UUID(str(value.payload["id"])))).one_or_none()
+                            if not saved or saved.grant_id != grant or saved.workspace_generation != scope.generation:
+                                journal.conflict()
+                    result = controlled(transaction, session, history, key, value,
+                                        request.headers.get("x-omniforge-workbench-origin"))
+                    with transaction() as links:
+                        if links.revision != value.expected_revision:
+                            journal.conflict()
+                        generation = links.conn.execute(text("""SELECT COALESCE(max(generation),0)
+                            FROM workbench_records WHERE case_id=:case"""), links.scope).scalar_one()
+                        return Result(case_revision=links.revision, access_revision=token,
+                                      generation=generation, result=result)
                 with transaction(write=value.action in WRITES) as links:
                     if links.revision != value.expected_revision:
                         journal.conflict()

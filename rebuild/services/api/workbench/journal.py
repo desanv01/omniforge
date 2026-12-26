@@ -11,8 +11,10 @@ from . import access, portable
 
 
 def validators():
-    from . import evaluation, passive, research
-    return {**research.VALIDATORS, **passive.VALIDATORS, **evaluation.VALIDATORS}
+    from . import connections, evaluation, ide, passive, research, tasks
+    return {**research.VALIDATORS, **passive.VALIDATORS, **evaluation.VALIDATORS,
+            "integration_receipt": connections.validator, "ide_receipt": ide.validator,
+            "task_receipt": tasks.validator}
 
 
 def conflict():

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { CaseError, type CaseRecord } from "@/features/cases/client";
 import { date, Notice, path, type WorkspaceProps } from "@/features/cases/common";
 import { AccessSettings } from "@/features/workbench/recovery/access";
+import { SessionRecovery } from "@/features/workbench/tasks/recovery";
 
 import { casesReady, type Service, type WorkbenchStatus } from "./status";
 
@@ -69,6 +70,57 @@ function HealthReport({ status }: { status: WorkbenchStatus }) {
         <ServiceList rows={status.services.filter((row) => !local.has(row.id))} />
       </details>
     </>
+  );
+}
+
+function Interrupted({ api }: Pick<WorkspaceProps, "api">) {
+  const [cases, setCases] = useState<{ id: string; revision: number }[]>();
+  const [failed, setFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+  return (
+    <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-4" aria-label="Interrupted sessions">
+      <h3 className="font-semibold">Interrupted sessions</h3>
+      <p>Find unfinished tasks and editor sessions, even when evidence storage is low.</p>
+      <Button
+        variant="outline"
+        disabled={checking}
+        onClick={async () => {
+          setFailed(false);
+          setChecking(true);
+          setCases(undefined);
+          try {
+            setCases(await api.unsettled());
+          } catch {
+            setFailed(true);
+          } finally {
+            setChecking(false);
+          }
+        }}
+      >
+        Find unfinished work
+      </Button>
+      {failed && <Notice>Check owner access and the case database.</Notice>}
+      {cases?.length === 0 && <p>No unsettled sessions found.</p>}
+      {cases?.map((item) => (
+        <Cleanup key={item.id} api={api} item={item} />
+      ))}
+    </section>
+  );
+}
+
+function Cleanup({ api, item }: Pick<WorkspaceProps, "api"> & { item: { id: string; revision: number } }) {
+  const request = useMemo(() => api.workbench(item.id, item.revision), [api, item.id, item.revision]);
+  return (
+    <div className="grid min-w-0 gap-2">
+      <p className="break-all text-xs">Case {item.id}</p>
+      <SessionRecovery
+        caseId={item.id}
+        revision={item.revision}
+        signal={api.signal}
+        request={request}
+        canWrite={api.canWrite}
+      />
+    </div>
   );
 }
 
@@ -188,6 +240,7 @@ export function Home({ api, deny }: WorkspaceProps) {
             ))}
           </ul>
         </section>
+        <Interrupted api={api} />
         <AccessSettings session={api.sessionId} signal={api.signal} />
       </div>
     </div>

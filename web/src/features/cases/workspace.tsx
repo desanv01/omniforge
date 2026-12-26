@@ -13,7 +13,10 @@ import { Investigation } from "@/features/investigations/investigation";
 import { Review } from "@/features/review/workspace";
 import { Evaluation } from "@/features/workbench/evaluation/evaluation";
 import { Findings } from "@/features/workbench/findings/findings";
+import { Integrations } from "@/features/workbench/integrations/integrations";
 import { Research } from "@/features/workbench/research/research";
+import { SessionRecovery } from "@/features/workbench/tasks/recovery";
+import { Tasks } from "@/features/workbench/tasks/tasks";
 import { auth } from "@/lib/auth";
 
 import {
@@ -93,6 +96,9 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
 const panels = {
   research: { label: "Research", component: Research },
   findings: { label: "Findings", component: Findings },
+  recovery: { label: "Session recovery", component: SessionRecovery },
+  tasks: { label: "Tasks and Lab", component: Tasks },
+  integrations: { label: "Integrations", component: Integrations },
   evaluation: { label: "Evaluation", component: Evaluation },
 };
 type Panel = keyof typeof panels;

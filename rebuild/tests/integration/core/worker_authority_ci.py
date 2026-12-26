@@ -29,7 +29,8 @@ PREVIEW = "0014_case_review"
 REVIEW = "0015_review_journal"
 WORKBENCH = "0016_workbench"
 JOURNAL5 = "0017_workbench_journal"
-SOURCE_HEAD = "0018_workbench_documents"  # Source graph only. Runtime stays authority9.
+DOCUMENTS5 = "0018_workbench_documents"
+SOURCE_HEAD = "0019_workbench_sessions"  # Source graph only. Runtime stays authority9.
 OWNER_PASSWORD = "ephemeral-worker-owner-ci-only"  # PUBLIC synthetic CI data.
 RECEIVER_PASSWORD = "ephemeral-worker-receiver-ci-only"
 APPLICATION = "omniforge-worker-authority-ci-v1"
@@ -50,7 +51,7 @@ def require(value):
 def require_migration_graph(script):
     """Accept only the reviewed linear suffix while installing exactly 0009."""
     heads = script.get_heads()
-    chain = (MIGRATION, OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, REVIEW, WORKBENCH, JOURNAL5, SOURCE_HEAD)
+    chain = (MIGRATION, OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, REVIEW, WORKBENCH, JOURNAL5, DOCUMENTS5, SOURCE_HEAD)
     require(len(heads) == 1 and heads[0] in chain)
     for index, revision in enumerate(chain[:chain.index(heads[0])+1]):
         node = script.get_revision(revision)

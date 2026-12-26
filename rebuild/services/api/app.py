@@ -262,7 +262,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 recheck()
                 request.state.check_defense_owner = recheck
                 request.state.defense_schema = expected_migration
-                if workbench and (request.method in ("POST", "PUT", "PATCH") or
+                if workbench and request.scope["route"].name != "workbench_case" and (request.method in ("POST", "PUT", "PATCH") or
                                   request.scope["route"].name == "read_range"):
                     from services.api.workbench.health import writable
                     if not writable(settings.artifact_root):
