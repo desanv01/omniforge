@@ -159,6 +159,8 @@ func TestDefensePairedBridge(t *testing.T) {
 		"POST /api/v1/cases/restore/preview", "POST /api/v1/cases/restore",
 		"POST /api/v1/cases/" + testPairID + "/artifacts?expected_revision=1",
 		"GET /api/v1/cases/" + testPairID + "/package?expected_revision=1",
+		"GET /api/v1/cases/" + testPairID + "/recovery-review?expected_revision=1",
+		"GET /api/v1/cases/" + testPairID + "/recovery-package?expected_revision=1",
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		r := generationRequest(method, path, "", cookie, meta)

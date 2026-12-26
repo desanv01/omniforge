@@ -337,6 +337,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         if defense:
             from services.api.defense import routes
             routes.mount(app, engine, settings.artifact_root, event_principal, defense_owner)
+            options["defense"] = True
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
@@ -456,6 +457,14 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             artifact_id = conn.execute(text("SELECT id FROM artifacts WHERE sha256=:hash"), {"hash": item.hash.hexdigest()}).scalar_one()
             conn.execute(text("INSERT INTO artifact_associations(id,case_id,artifact_id,source_id,original_name,media_type,captured_at,captured_at_original,captured_at_offset,captured_at_provenance,publication_status,stage_name) VALUES(:id,:case,:artifact,:source,:name,:mime,:captured_at,:captured_at_original,:captured_at_offset,:captured_at_provenance,'pending',:stage)"),
                          {"id": association_id, "case": case_id, "artifact": artifact_id, "source": uuid4(), "name": item.original_name, "mime": item.media_type, **capture, "stage": item.name})
+            if defense:
+                from services.api.defense import base_capacity
+                try:
+                    base_capacity.preflight(conn, case_id, principal_id, revision)
+                except Problem:
+                    # Only this uncommitted reservation owns the new stage.
+                    item.path.unlink(missing_ok=True)
+                    raise
             conn.execute(text("UPDATE cases SET revision=revision+1,updated_at=now() WHERE id=:id"), {"id": case_id})
             result = ArtifactAssociation.model_validate(evidence.association(conn, association_id)).model_dump(mode="json")
             save_idem(conn, principal_id, operation, key, fingerprint, result, 202)

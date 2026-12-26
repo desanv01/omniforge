@@ -1,0 +1,187 @@
+"""Private, explicit recovery for the isolated Defense installation."""
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from hmac import compare_digest
+from typing import Literal
+from uuid import UUID
+
+from fastapi import Depends, Header, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
+
+from services.api import case_package, case_restore, db
+from services.api.contracts import Case
+from services.api.errors import Problem
+from services.api.runs.ai_journal import Journal
+from . import archive, recovery, store
+
+
+class EarlierPackage(case_package.Preview):
+    format: Literal["omniforge-case-v1", "omniforge-case-v2"]
+    contains_investigation_history: bool
+    package_bytes: int
+
+
+class _History(Journal):
+    """Only the inert v2 codecs use this adapter. Never recover live AI jobs."""
+
+    @contextmanager
+    def _tx(self, conn=None):
+        if conn is None or conn.engine is not self.engine or not conn.in_transaction():
+            raise ValueError("An owned restore transaction is required")
+        self._check(conn)
+        yield conn
+
+
+def _scope(engine, root, context, request, case_id):
+    check = request.state.check_defense_owner
+    binding = request.headers["x-omniforge-owner-binding"]
+
+    def current(pin):
+        check()
+        return compare_digest(pin, binding)
+
+    def guard(conn):
+        if conn.engine is not engine or db.migration_at(conn) != db.GROUP3_MIGRATION:
+            return False
+        case_restore.owner(conn, context)
+        return True
+
+    session = store.Session(engine, root, context, case_id, current, binding)
+    return session, _History(engine, context.principal_id, binding, guard)
+
+
+@dataclass(frozen=True)
+class _Supplement:
+    session: store.Session
+    revision: int
+    checked: archive.Validated | None
+
+    def check(self):
+        self.session.check()
+
+    def install(self, conn):
+        if self.checked is not None:
+            archive.insert(store.Log(conn, self.session, self.revision, True), self.checked)
+        self.check()
+
+    def verify(self, conn):
+        if self.checked is not None:
+            try:
+                archive.verify(store.Log(conn, self.session, self.revision, False), self.checked)
+            except ValueError:
+                raise Problem(409, "restore_conflict", "conflict", "Defense history has changed.") from None
+
+
+def _capture(log, journal):
+    case = case_restore.current_case(log.conn, log.session.principal, log.case_id)
+    package = case_restore.read_package(log.conn, log.session.root, case)
+    history = journal.restored_history(log.case_id, conn=log.conn)
+    return replace(package, history=history), archive.export(log)
+
+
+def _export(engine, root, context, request, case_id, revision, expected=None):
+    session, history = _scope(engine, root, context, request, case_id)
+    try:
+        with session.transaction() as log:
+            if log.case_revision != revision:
+                store.stale()
+            package, appendix = _capture(log, history)
+        # Parsing, reproducibility checks and serialization hold no case lock.
+        data, summary = recovery.prepare(package, appendix)
+        if expected is not None and not compare_digest(expected, summary.sha256):
+            store.stale()
+        # A review, exposure or operation can change without bumping the
+        # revision of the parent case. Verify all sections before release.
+        with session.transaction() as log:
+            if log.case_revision != revision or _capture(log, history) != (package, appendix):
+                store.stale()
+    except (ValueError, OSError, RecursionError, OverflowError):
+        raise Problem(409, "case_not_portable", "conflict",
+                      "Check evidence, history, metadata and package limits before export.") from None
+    if expected is None:
+        return summary
+    return Response(data, media_type="application/json", headers={
+        "X-OmniForge-Package-SHA256": summary.sha256,
+        "Content-Disposition": f'attachment; filename="recovery-{case_id}.json"',
+    })
+
+
+def _decode(data, expected):
+    fingerprint = sha256(data).hexdigest()
+    if expected is not None and not compare_digest(fingerprint, expected):
+        raise Problem(409, "package_changed", "conflict", "The package changed after review.")
+    try:
+        if data.startswith(recovery.PREFIX):
+            checked = recovery.decode(data, allow_history=True)
+            if checked.sha256 != fingerprint:
+                raise ValueError()
+            return checked.package, checked.appendix, checked.preview()
+        if len(data) > case_package.MAX_PACKAGE:
+            raise Problem(413, "package_too_large", "validation", "Older packages are limited to 96 MiB.")
+        package = case_package.decode(data, allow_history=True)
+        present = package.history is not None
+        return package, None, EarlierPackage(**package.preview(fingerprint).model_dump(),
+                                            format="omniforge-case-v2" if present else "omniforge-case-v1",
+                                            contains_investigation_history=present, package_bytes=len(data))
+    except (ValueError, TypeError, OverflowError, RecursionError, KeyError):
+        pass
+    raise Problem(422, "invalid_package", "validation", "Package is incomplete, changed or unsupported.")
+
+
+async def _incoming(request, expected=None):
+    types = request.headers.getlist("content-type")
+    if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
+        raise Problem(415, "json_required", "validation", "Select a case JSON package.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > recovery.MAX_PACKAGE:
+            raise Problem(413, "package_too_large", "validation", "Package exceeds 128 MiB.")
+        data.extend(chunk)
+    return await run_in_threadpool(_decode, data, expected)
+
+
+def mount(app, engine, root, principal, idem, save_idem, package_schema):
+    pin = Header(alias="X-OmniForge-Package-SHA256", pattern=case_package.HASH)
+    key_header = Header(alias="Idempotency-Key", min_length=1, max_length=128)
+
+    @app.get("/api/v1/cases/{case_id}/recovery-review", response_model=recovery.Preview,
+             operation_id="review_defense_recovery")
+    def review_export(request: Request, case_id: UUID, expected_revision: int = Query(ge=1),
+                      context=Depends(principal)):
+        return _export(engine(), root, context, request, case_id, expected_revision)
+
+    @app.get("/api/v1/cases/{case_id}/recovery-package", response_class=Response,
+             operation_id="download_defense_recovery", responses={200: {"content": {"application/json": {}}}})
+    def download(request: Request, case_id: UUID, expected_revision: int = Query(ge=1),
+                 expected: str = pin, context=Depends(principal)):
+        if len(request.headers.getlist("x-omniforge-package-sha256")) != 1:
+            store.stale()
+        return _export(engine(), root, context, request, case_id, expected_revision, expected)
+
+    def apply(request, context, content, key=None):
+        package, appendix, preview = content
+        session, journal = _scope(engine(), root, context, request, preview.case_id)
+        extra = _Supplement(session, preview.revision, appendix)
+        extra.check()
+        args = (session.engine, root, context, package, preview.sha256)
+        if key is None:
+            case_restore.review(*args, ai_journal=journal, supplement=extra)
+            result = preview
+        else:
+            result = case_restore.restore(*args, key, idem, save_idem, ai_journal=journal, supplement=extra)
+        extra.check()
+        return result
+
+    @app.post("/api/v1/cases/restore/preview", response_model=recovery.Preview | EarlierPackage,
+              operation_id="review_case_restore", openapi_extra=package_schema)
+    async def review(request: Request, context=Depends(principal)):
+        return await run_in_threadpool(apply, request, context, await _incoming(request))
+
+    @app.post("/api/v1/cases/restore", status_code=201, response_model=Case,
+              operation_id="restore_case_package", openapi_extra=package_schema)
+    async def restore(request: Request, expected: str = pin, key: str = key_header, context=Depends(principal)):
+        if (len(request.headers.getlist("x-omniforge-package-sha256")) != 1
+                or len(request.headers.getlist("idempotency-key")) != 1):
+            store.stale()
+        return await run_in_threadpool(apply, request, context, await _incoming(request, expected), key)
