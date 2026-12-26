@@ -1035,6 +1035,29 @@
         "title": "CasePage",
         "type": "object"
       },
+      "ClockDisagreements": {
+        "additionalProperties": false,
+        "properties": {
+          "evaluation": {
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Evaluation",
+            "type": "integer"
+          },
+          "tuning": {
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Tuning",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "evaluation",
+          "tuning"
+        ],
+        "title": "ClockDisagreements",
+        "type": "object"
+      },
       "Comparison": {
         "additionalProperties": false,
         "properties": {
@@ -2119,6 +2142,16 @@
             "minimum": 1.0,
             "title": "Case Revision",
             "type": "integer"
+          },
+          "clock_disagreements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClockDisagreements"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "excluded": {
             "items": {
@@ -5286,7 +5319,9 @@
             "default": "results",
             "enum": [
               "results",
-              "export"
+              "export",
+              "csv",
+              "jsonl"
             ],
             "title": "Format",
             "type": "string"
@@ -33299,7 +33334,9 @@
                         "default": "results",
                         "enum": [
                           "results",
-                          "export"
+                          "export",
+                          "csv",
+                          "jsonl"
                         ],
                         "title": "Format",
                         "type": "string"

@@ -183,8 +183,9 @@ def main():
         group3_operations.journey(profile, indexed, target)
         online = group3_verification.journey(profile)
         group3_recovery.check_sources(profile, online)
-        from tests.integration.core import group3_advisory_restore, group3_source_safety, group3_trace
+        from tests.integration.core import group3_advisory_restore, group3_source_safety, group3_tabular, group3_trace
         group3_source_safety.journey(profile)
+        group3_tabular.journey(profile)
         linked = group3_trace.journey(profile)
         advisory = group3_advisory_restore.journey(profile)
         group3_recovery.capacity(profile)

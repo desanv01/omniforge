@@ -7,7 +7,7 @@ from .engine_inputs import (
     MAX_BYTES, MAX_ROWS, EngineError, digest, encoded, overlap_keys, records,
 )
 from .library_models import (
-    AnalysisRecord, DatasetSpec, ExclusionReview, ExclusionSelection, FilterSpec, FrozenRule, Manifest,
+    AnalysisRecord, ClockDisagreements, DatasetSpec, ExclusionReview, ExclusionSelection, FilterSpec, FrozenRule, Manifest,
     Member, PreviewSeal, ProfileSpec, RuleSpec, Saved, Spec,
 )
 from .store import corrupt, stale
@@ -70,14 +70,14 @@ def _rule_record(spec: RuleSpec, data: Capture) -> FrozenRule:
 
 
 def _members(rows, split, options):
-    selected, excluded, _ = engine._selection(rows, options)
+    selected, excluded, quality = engine._selection(rows, options)
     if not selected:
         raise EngineError("empty_selection")
     reasons = {item["start"]: item["reason"] for item in excluded}
     return [Member(event_id=row.event_id, split=split, **row.locator,
                    projection_sha256=digest(row.fields),
                    group_sha256=digest(row.group_id.casefold()) if row.group_id else None,
-                   exclusion=reasons.get(row.locator["start"])) for row in rows], selected
+                   exclusion=reasons.get(row.locator["start"])) for row in rows], selected, quality["clock_disagreement"]
 
 
 def corrections(spec: DatasetSpec, members) -> dict[str, str]:
@@ -91,47 +91,55 @@ def membership(data: Capture):
     """Use exactly the same strict, unfiltered event split for review and freeze."""
     options = data.options
     rows = records(data.original, options)
-    members, selected = _members(rows, "evaluation", options)
-    tuning_count = 0
+    members, selected, evaluation_clocks = _members(rows, "evaluation", options)
+    tuning_count = tuning_clocks = 0
     if data.tuning is not None:
         tuning = records(data.tuning, options)
         if len(rows) + len(tuning) > MAX_ROWS:
             raise EngineError("too_many_events", 413)
         if overlap_keys(rows) & overlap_keys(tuning):
             raise EngineError("split_overlap")
-        extra, controls = _members(tuning, "tuning", options)
+        extra, controls, tuning_clocks = _members(tuning, "tuning", options)
         members.extend(extra)
         tuning_count = len(controls)
-    return members, selected, tuning_count
+    # With no query and no observation, only contradictory clocks make an
+    # accepted row partial. The counts come from the same strict selection.
+    clocks = (ClockDisagreements(evaluation=evaluation_clocks, tuning=tuning_clocks)
+              if evaluation_clocks or tuning_clocks else None)
+    return members, selected, tuning_count, clocks
 
 
-def review(case_id, revision, spec: DatasetSpec, data: Capture, members) -> ExclusionReview:
+def review(case_id, revision, spec: DatasetSpec, data: Capture, members,
+           clocks: ClockDisagreements | None) -> ExclusionReview:
     # Explicit projection: neither included identities nor label, feature or
     # group fingerprints enter the response or the review digest.
     excluded = [{"split": m.split, "event_id": m.event_id, "start": m.start, "end": m.end,
                  "sha256": m.sha256, "reason": m.exclusion} for m in members if m.exclusion]
     body = dict(case_id=case_id, case_revision=revision, profile=spec.profile, origin=data.profile.origin,
-                tuning=spec.tuning, mapping_sha256=data.mapping, split_sha256=data.split, excluded=excluded)
+                tuning=spec.tuning, mapping_sha256=data.mapping, split_sha256=data.split, excluded=excluded,
+                clock_disagreements=clocks)
     wire = ExclusionSelection(**body).model_dump(mode="json")
-    return ExclusionReview(**body, review_sha256=digest(["defense-exclusion-review-v1", wire]))
+    schema = "defense-exclusion-review-v2" if clocks else "defense-exclusion-review-v1"
+    return ExclusionReview(**body, review_sha256=digest([schema, wire]))
 
 
-def _dataset(spec: DatasetSpec, data: Capture) -> Manifest:
-    members, selected, tuning_count = membership(data)
+def prepare_dataset(spec: DatasetSpec, data: Capture) -> tuple[Manifest, ClockDisagreements | None]:
+    members, selected, tuning_count, clocks = membership(data)
     excluded = len(members) - len(selected) - tuning_count
     if excluded and not spec.acknowledge_exclusions:
         raise EngineError("review_exclusions", 409)
     overrides = corrections(spec, members)
     labels = [[row.event_id, overrides.get(row.event_id, row.label)] for row in selected]
-    return Manifest(kind="dataset", scoring="event", label_origin="attachment", members=members,
-                    evaluation=len(selected), tuning=tuning_count, excluded=excluded,
-                    mapping_sha256=data.mapping, split_sha256=data.split, label_revision_sha256=digest(labels))
+    manifest = Manifest(kind="dataset", scoring="event", label_origin="attachment", members=members,
+                        evaluation=len(selected), tuning=tuning_count, excluded=excluded,
+                        mapping_sha256=data.mapping, split_sha256=data.split, label_revision_sha256=digest(labels))
+    return manifest, clocks
 
 
 def prepare(spec: Spec, data: Capture):
     """Parsing, analysis and overlap work must run outside the database transaction."""
     if isinstance(spec, DatasetSpec):
-        return _dataset(spec, data)
+        return prepare_dataset(spec, data)[0]
     if isinstance(spec, RuleSpec):
         return _rule_record(spec, data)
     report = analysis.preview(data.original, options=data.options, query=_query(spec))
