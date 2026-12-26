@@ -67,7 +67,8 @@ def run():
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode and
             Path(sys.executable).resolve() == (CORE / ".venv/Scripts/python.exe").resolve()):
         raise SystemExit("Use the Workbench launchers in this release.")
-    actions = ("browser", "desktop", "recovery", "backup", "restore", "verify")
+    actions = ("browser", "desktop", "recovery", "backup", "restore", "verify",
+               "offline-save", "offline-open", "rehearse", "pause-sample", "resume-sample")
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         raise SystemExit("Select one Workbench launcher.")
     mode = sys.argv[1]
@@ -82,8 +83,10 @@ def run():
     ports = profile.WindowsPorts()
     home = Path(os.environ["LOCALAPPDATA"])
     profile.need(home.is_absolute() and len(home.drive) == 2, "invalid_root")
-    primary = home / "OmniForge-Workbench-5"
-    prefix = "OmniForge-Workbench-5-Recovery-"
+    backup._local(home)
+    profile.node(home, directory=True)
+    primary = home / "OmniForge-Personal-6"
+    prefix = "OmniForge-Personal-6-Recovery-"
     def select(allow_primary):
         label = "Primary or recovery ID" if allow_primary else "Recovery ID"
         key = input(label + " > ").strip().lower()
@@ -91,10 +94,20 @@ def run():
             return primary
         profile.need(re.fullmatch("[0-9a-f]{32}", key), "invalid_selection")
         return home / (prefix + key)
-    folder = home / "OmniForge-Workbench-5-Backups"
-    if mode in ("backup", "restore"):
+    folder = home / "OmniForge-Personal-6-Backups"
+    backup._local(primary)
+    backup._local(folder)
+    from infra.core import personal_rehearsal as controls
+    if mode in ("rehearse", "pause-sample", "resume-sample"):
+        job = input("Synthetic rehearsal ID > ").strip().lower() if mode == "resume-sample" else None
+        controls.reserve(home, ports, mode=mode)
+        controls.rehearse(primary, ports, pause=mode == "pause-sample", resume=mode == "resume-sample",
+                           operation=job)
+        return 0
+    if mode in ("backup", "restore", "offline-save", "offline-open"):
         from uuid import uuid4
-        if mode == "backup":
+        controls.reserve(home, ports, mode=mode)
+        if mode in ("backup", "offline-save"):
             source = select(True)
             backup._profile(source, ports)
             if not folder.exists():
@@ -102,7 +115,9 @@ def run():
                 folder.mkdir()
                 ports.protect(folder)
             target = folder / (uuid4().hex + ".ofbackup")
-            saved = backup.create(source, target, ports)
+            material = (controls.material(home, target.stem, ports, create=True)
+                        if mode == "offline-save" else None)
+            saved = backup.create(source, target, ports, recovery_key=material)
             print("Created an unverified archive in the private backup folder. Record these locally.")
             print(target.name, saved["sha256"])
             print("Keep the original stopped. Restore into the unused recovery profile to verify.")
@@ -116,13 +131,18 @@ def run():
             profile.canonical(restored, new=True)
             source = None if input("Is the source unavailable? Type LOST or press Enter for verification > ") == "LOST" else select(True)
             print("New recovery ID. Keep it locally even if interrupted.", key, flush=True)
-            receipt = backup.restore(folder / name, restored, ports, expected_sha256=pin, source_root=source)
+            material = (controls.material(home, Path(name).stem, ports, create=False)
+                        if mode == "offline-open" else None)
+            receipt = backup.restore(folder / name, restored, ports, expected_sha256=pin, source_root=source,
+                                     recovery_key=material)
             profile.need(receipt["verified"], "restore_unconfirmed")
-            print("Verified independent restore. Open Start Workbench Recovery for a fresh sign-in.")
+            print("Verified independent restore. Open Start Personal Recovery for a fresh sign-in.")
         return 0
     root = select(False) if mode == "recovery" else primary
+    backup._local(root)
     if not root.exists():
         profile.need(mode != "recovery", "restore_first")
+        controls.reserve(home, ports, mode=mode)
         personal.preflight(8827)
         personal.prepare(root, ports, workbench=True)
     backup._profile(root, ports)

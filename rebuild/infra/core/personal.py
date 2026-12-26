@@ -169,6 +169,10 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
                                  options="-c statement_timeout=2000 -c default_transaction_read_only=on") as conn:
                 return conn.execute("SELECT 1").fetchone() == (1,)
 
+        def comparison(scope):
+            from infra.core import personal_rehearsal
+            return personal_rehearsal.comparison(root, ports, scope)
+
         def backup_status():
             from infra.core import workbench_backup
             return workbench_backup.status(root, ports)
@@ -180,7 +184,8 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
         app = create_app(settings, runtime_engine=engine, expected_migration=target,
                          group1_principal_id=principal, investigation_runtime=runtime,
                          defense_owner=defense_owner, workbench_history=history_ready if workbench else None,
-                         workbench_backup=backup_status if workbench else None, workbench_previous_stop=previous_stop)
+                         workbench_backup=backup_status if workbench else None, workbench_previous_stop=previous_stop,
+                         workbench_comparison=comparison if workbench else None)
         cert_hash = _certificate(session, ports)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

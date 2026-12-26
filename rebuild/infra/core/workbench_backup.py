@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from uuid import UUID, uuid4
 
 from infra.core import install_profile as profile, personal
@@ -56,7 +57,18 @@ def _profile(root, ports, *, pending=False):
 def _local(path):
     need(isinstance(path, Path) and path.is_absolute(), "invalid_root")
     if os.name == "nt":
-        need(re.fullmatch(r"[a-zA-Z]:", path.drive) and ":" not in str(path)[2:], "invalid_root")
+        import ctypes
+        need(re.fullmatch(r"[a-zA-Z]:", path.drive) and ":" not in str(path)[2:]
+             and ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 3, "invalid_root")
+    need(".." not in path.parts, "invalid_root")
+    for node in (*reversed(path.parents), path):
+        try:
+            info = node.lstat()
+        except FileNotFoundError:
+            need(node == path, "invalid_root")
+            break
+        need(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+             and (node == path or stat.S_ISDIR(info.st_mode)), "invalid_root")
 
 
 def _file(path, ports):
@@ -145,23 +157,24 @@ def _read_blobs(frames, root=None, ports=None):
     return files
 
 
-def _manifest(ids, created):
+def _manifest(ids, created, offline=False):
     return dict(profile=ids, created_at=created, schema=stores.SCHEMA, image=profile.IMAGE,
-                stores=list(stores.STORES), exclusions=_EXCLUSIONS, protection="windows-current-user")
+                stores=list(stores.STORES), exclusions=_EXCLUSIONS,
+                protection="separate-key-v1" if offline else "windows-current-user")
 
 
-def _read_manifest(frames):
+def _read_manifest(frames, offline=False):
     raw = frames.take()
     doc = profile.decode(raw)
-    need(raw == profile.encoded(_manifest(_ids(doc["profile"]), doc["created_at"])), "unsupported_backup")
+    need(raw == profile.encoded(_manifest(_ids(doc["profile"]), doc["created_at"], offline)), "unsupported_backup")
     need(datetime.fromisoformat(doc["created_at"]).tzinfo == timezone.utc, "invalid_backup")
     return doc
 
 
-def _preflight(file, expected):
+def _preflight(file, expected, recovery_key=None):
     file.seek(0)
-    frames = stream.Frames(file, writing=False)
-    doc = _read_manifest(frames)
+    frames = stream.Frames(file, writing=False, recovery_key=recovery_key)
+    doc = _read_manifest(frames, recovery_key is not None)
     for name in stores.STORES:
         need(sum(map(len, frames.section())) > 0, "incomplete_backup")
         if name == "history":
@@ -172,7 +185,7 @@ def _preflight(file, expected):
     return doc, blobs
 
 
-def create(root, target, ports):
+def create(root, target, ports, *, recovery_key=None):
     """Create a new encrypted file. Readback alone never constitutes recovery verification."""
     with _redacted():
         ids = _profile(root, ports)
@@ -182,8 +195,8 @@ def create(root, target, ports):
             stores.quiet(root, ids, ports)
             with target.open("xb") as file:
                 ports.private(target)
-                frames = stream.Frames(file, writing=True)
-                frames.put(profile.encoded(_manifest(ids, _now())))
+                frames = stream.Frames(file, writing=True, recovery_key=recovery_key)
+                frames.put(profile.encoded(_manifest(ids, _now(), recovery_key is not None)))
                 for name in stores.STORES:
                     blobs = stores.dump(root, name, ids, ports, frames)
                 stores.quiet(root, ids, ports)
@@ -194,7 +207,7 @@ def create(root, target, ports):
             expected = frames.fingerprint.hexdigest()
             need(_file(target, ports) == frames.size and _profile(root, ports) == ids)
             with target.open("rb") as file:
-                _preflight(file, expected)
+                _preflight(file, expected, recovery_key)
             return dict(status="created", verified=False, sha256=expected, bytes=frames.size)
 
 
@@ -225,10 +238,10 @@ def status(root, ports):
         return {"status": "unverified", "verified": False}
 
 
-def _recover(file, doc, blobs, destination, ports, expected):
+def _recover(file, doc, blobs, destination, ports, expected, recovery_key=None):
     file.seek(0)
-    frames = stream.Frames(file, writing=False)
-    need(_read_manifest(frames) == doc, "backup_changed")
+    frames = stream.Frames(file, writing=False, recovery_key=recovery_key)
+    need(_read_manifest(frames, recovery_key is not None) == doc, "backup_changed")
     # Preparation itself must leave an unlaunchable installation, including if
     # interrupted before we can acquire the destination lock.
     personal.prepare(destination, ports, workbench=True, restore_pending=True)
@@ -253,7 +266,7 @@ def _recover(file, doc, blobs, destination, ports, expected):
         return receipt
 
 
-def restore(archive, destination, ports, *, expected_sha256, source_root=None):
+def restore(archive, destination, ports, *, expected_sha256, source_root=None, recovery_key=None):
     """Verify the complete stream before reserving a new installation. No active profile required."""
     with _redacted():
         need(_HEX.fullmatch(expected_sha256), "invalid_confirmation")
@@ -261,15 +274,15 @@ def restore(archive, destination, ports, *, expected_sha256, source_root=None):
         profile.canonical(destination, new=True)
         _archive(archive, destination, ports, new=False)
         with archive.open("rb") as file:
-            doc, blobs = _preflight(file, expected_sha256)
+            doc, blobs = _preflight(file, expected_sha256, recovery_key)
             if source_root is None:
-                return _recover(file, doc, blobs, destination, ports, expected_sha256)
+                return _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
             need(source_root not in destination.parents and source_root not in archive.parents, "invalid_root")
             ids = _profile(source_root, ports)
             with ports.lock(source_root):
                 need(_profile(source_root, ports) == ids == doc["profile"], "wrong_owner")
                 stores.quiet(source_root, ids, ports)
-                receipt = _recover(file, doc, blobs, destination, ports, expected_sha256)
+                receipt = _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
                 stores.quiet(source_root, ids, ports)
                 _proof(source_root, ports, ids, receipt)
                 return receipt
