@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('Prepare','PrepareInvestigations','PrepareDefense','Run','HistoryOnly','RunDefense','DefenseHistoryOnly')][string]$Action,
     [Parameter(Mandatory)][string]$ProfileRoot,
-    [ValidateRange(1024,65535)][int]$Port=8787
+    [ValidateRange(1024,65535)][int]$Port=8787,
+    [switch]$IncludeDefenseChecks
 )
 $ErrorActionPreference='Stop'
 $repository = Split-Path -Parent $PSScriptRoot
@@ -17,6 +18,9 @@ function Assert-PersonalCommand([string]$Operation) {
 
 if (-not [IO.Path]::IsPathFullyQualified($ProfileRoot)) { throw 'Choose an absolute private profile path.' }
 $preparing = $Action -in @('Prepare','PrepareInvestigations','PrepareDefense')
+if ($IncludeDefenseChecks -and $Action -ne 'PrepareDefense') {
+    throw 'Optional local checks require a separate Defense preparation.'
+}
 if ($Action -in @('RunDefense','DefenseHistoryOnly')) {
     if (!$PSBoundParameters.ContainsKey('Port')) { $Port=8807 }
     if ($Port -in @(8787,8797)) { throw 'Choose a separate browser origin for Defense.' }
@@ -44,6 +48,12 @@ if ($preparing) {
         # Supplies the already pinned certificate library. OIDC remains disabled.
         uv sync --locked --python 3.11 --no-dev --extra e5-oidc
         Assert-PersonalCommand 'Install locked core dependencies'
+        if ($IncludeDefenseChecks) {
+            $base = & $python -I -B -c 'import sys; print(sys._base_executable)'
+            Assert-PersonalCommand 'Resolve the core base interpreter'
+            uv sync --project infra/defense-tooling --locked --no-dev --no-build --extra sigma --python $base
+            Assert-PersonalCommand 'Install optional locked local checks'
+        }
     } finally { Pop-Location }
 
     Push-Location -LiteralPath $repository
