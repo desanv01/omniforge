@@ -5,6 +5,7 @@ opens a path, acquires a source, changes a rule or attests to blind evaluation.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from hashlib import sha256
 import unicodedata
 
@@ -205,7 +206,8 @@ def _warnings(result: dict) -> list[str]:
 
 
 def compare(original: bytes, baseline: dict, candidate: dict, *,
-            options: dict | None = None, tuning: bytes | None = None) -> dict:
+            options: dict | None = None, tuning: bytes | None = None,
+            labels: dict[str, str] | None = None) -> dict:
     """Compare supplied evaluation bytes, optionally rejecting tuning-set leakage.
 
     Malformed or conflicting input refuses the entire comparison. Missing fields
@@ -221,6 +223,16 @@ def compare(original: bytes, baseline: dict, candidate: dict, *,
     mapping = digest(["defense-map-v1", options])
     scope = comparison.Scope(mapping, ENGINE, _BACKEND)
     items = records(original, options)
+    if labels is not None:
+        selected, _, _ = _selection(items, options)
+        eligible = {row.event_id for row in selected}
+        if (type(labels) is not dict or len(labels) > len(eligible) or
+                any(type(k) is not str or type(v) is not str or k not in eligible or v not in _LABELS
+                    for k, v in labels.items())):
+            raise EngineError("label_source_mismatch")
+        # Corrections affect evaluation labels only. The original bytes, split
+        # overlap checks, mapping, rule features and tuning rows are unchanged.
+        items = [replace(row, label=labels.get(row.event_id, row.label)) for row in items]
     trial = records(tuning, options) if tuning is not None else None
     source_sha = sha256(original).hexdigest()
     tuning_sha = sha256(tuning).hexdigest() if tuning is not None else None
