@@ -10,7 +10,7 @@ GROUP1_MIGRATION = "0011_case_notes"
 GROUP2_MIGRATION = "0012_ai_journal"
 GROUP3_MIGRATION = "0013_defense_workspace"
 GROUP4_MIGRATION = "0015_review_journal"
-GROUP5_MIGRATION = "0018_workbench_documents"
+GROUP5_MIGRATION = "0019_workbench_sessions"
 
 
 def expected_schema(value=MIGRATION):

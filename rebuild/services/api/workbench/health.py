@@ -72,13 +72,16 @@ def snapshot(health, root, history):
         "Exact lookup in the selected case." if available and state.database.ready else "Check cases and storage.")
     add("recovery", "Verified backup", "unverified", "No verified restoration on record.",
         "Keep this installation and its data together.")
-    add("tasks", "Local tasks", "disabled", "No task runtime is configured.")
+    add("tasks", "Local tasks", "ready" if available and state.database.ready else "blocked",
+        "Fixed integrity training only. Check storage before starting a task.")
     add("browser", "Recorded evidence", "ready" if available and state.database.ready else "blocked",
         "Supplied material only. No connected browser check.")
-    add("ide", "Project editor", "disabled", "Optional IDE is off.")
-    add("lab", "Practice lab", "disabled", "Optional lab is off.")
+    add("ide", "Project editor", "unverified", "Optional isolated editor for the bundled training file.",
+        "Check the pinned local editor image before approving an exercise.")
+    add("lab", "Practice lab", "unverified", "The isolated runtime is checked on demand.",
+        "Check the pinned local Linux image. No automatic installation.")
     add("ai", "Investigations", "parked", "AI calls are disabled in this edition.")
-    add("integrations", "Connections", "disabled", "No connected sources or deliveries.")
+    add("integrations", "Connections", "disabled", "Manual offline simulations are available. Live sources and deliveries are disabled.")
     add("telemetry", "Telemetry export", "disabled", "No diagnostics are transmitted.")
     return Status(checked_at=datetime.now(timezone.utc), free_mib=remaining, services=items)
 

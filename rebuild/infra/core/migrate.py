@@ -1,4 +1,4 @@
-"""Closed forward-only targets through 0018. Default remains API schema 0009.
+"""Closed forward-only targets through 0019. Default remains API schema 0009.
 
 0010 is opt-in preparation, not a change to normal API/install readiness. Keep
 historical journal callers on explicit 0008/0009 until coordinated integration.
@@ -16,12 +16,13 @@ PREVIEW = "0014_case_review"
 GROUP4 = "0015_review_journal"
 WORKBENCH = "0016_workbench"
 JOURNAL5 = "0017_workbench_journal"
-GROUP5 = "0018_workbench_documents"
+DOCUMENTS5 = "0018_workbench_documents"
+GROUP5 = "0019_workbench_sessions"
 DEFAULT = JOURNAL
-TARGETS = (STABLE, JOURNAL, OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, GROUP4, WORKBENCH, JOURNAL5, GROUP5)
+TARGETS = (STABLE, JOURNAL, OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, GROUP4, WORKBENCH, JOURNAL5, DOCUMENTS5, GROUP5)
 HISTORY = ("0001_core", "0002_capture", "0003_runs", "0004_run_execution",
            "0005_provider_profiles", "0006_profile_bindings", "0007_run_delivery", STABLE, JOURNAL,
-           OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, GROUP4, WORKBENCH, JOURNAL5, GROUP5)
+           OWNER_BINDING, GROUP1, GROUP2, GROUP3, PREVIEW, GROUP4, WORKBENCH, JOURNAL5, DOCUMENTS5, GROUP5)
 
 
 def current_revision():

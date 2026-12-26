@@ -337,6 +337,9 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations,
                                         defense=defense, review=review, workbench=workbench, history_only=history_only,
                                         local_oidc=local_oidc))
+        if workbench:
+            from infra.ide import workbench as editor
+            stack.callback(editor.shutdown)
         yield go, server
 
 

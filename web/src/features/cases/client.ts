@@ -407,6 +407,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     signal,
     sessionId: session_id,
     canWrite: grant?.writable ?? true,
+    unsettled: () => read(signal, "/api/v1/workbench/unsettled", z.array(z.object({ id, revision })).max(128)),
     workbench(caseId: string, version: number) {
       const path = `${base}/${id.parse(caseId)}/workbench/work`;
       const reply = z.object({
@@ -419,7 +420,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       let generation = 0;
       return async (action: string, payload: Record<string, unknown>, save: boolean): Promise<unknown> => {
         signal.throwIfAborted();
-        if (!auth.isWorkbench() || (!grantId && action !== "state")) {
+        if (!auth.isWorkbench() || (!grantId && action !== "state" && action !== "recovery")) {
           throw new CaseError("Open the current Workbench case first.", 409);
         }
         const inputs = { action, payload, expected_revision: version, access_revision: grantId };

@@ -251,11 +251,16 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
 }
 
 export function Source({
+  openExercise,
   stage,
   origins,
   scratch,
   changeScratch,
-}: DraftMemory & { stage: Stage; origins: Artifact[] }) {
+}: DraftMemory & {
+  stage: Stage;
+  origins: Artifact[];
+  openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
+}) {
   const snapshots = records(stage.data.items, "snapshot", snapshot);
   const [selected, setSelected] = useState<string | undefined>(scratch?.snapshot_id);
   const [filter, setFilter] = useState("");
@@ -299,6 +304,16 @@ export function Source({
             setOpened(undefined);
           }}
         />
+        {openExercise && opened.member.path === "training.txt" && current.data.members.length === 1 && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!!stage.busy || !!scratch}
+            onClick={() => openExercise({ snapshot_id: current.id, member_id: opened.member.id })}
+          >
+            Open trusted workspace
+          </Button>
+        )}
         <Editor
           stage={stage}
           snapshotId={current.id}

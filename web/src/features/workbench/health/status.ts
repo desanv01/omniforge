@@ -26,7 +26,7 @@ const service = z.strictObject({
 export const workbenchStatus = z.strictObject({
   edition: z.literal("workbench"),
   schema_version: z.literal(1),
-  revision: z.literal("0018_workbench_documents"),
+  revision: z.literal("0019_workbench_sessions"),
   checked_at: z.iso.datetime({ offset: true }),
   free_mib: z.int().nonnegative().nullable(),
   services: z
