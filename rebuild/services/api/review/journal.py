@@ -15,7 +15,7 @@ from .store import unavailable
 
 CAP = 16 << 20
 COUNT = 512
-READ = {"state", "activity", "redacted"}
+READ = {"source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
 LIMIT = 9007199254740991
 
 
@@ -95,10 +95,12 @@ class Journal:
 
     def add(self, kind, data, record_id=None):
         identity = record_id or uuid4()
-        self.sql("""INSERT INTO review_records (case_id,owner_id,id,seq,kind,data,digest)
+        inserted = self.sql("""INSERT INTO review_records (case_id,owner_id,id,seq,kind,data,digest)
             SELECT :case,:owner,:id,COALESCE(max(seq),0)+1,:kind,CAST(:data AS jsonb),:digest
-            FROM review_records WHERE case_id=:case""", id=identity, kind=kind, data=encoded(data),
-                 digest=db.digest(data))
+            FROM review_records WHERE case_id=:case ON CONFLICT (case_id,id) DO NOTHING RETURNING id""", id=identity, kind=kind, data=encoded(data),
+                 digest=db.digest(data)).scalar_one_or_none()
+        if inserted != identity:
+            unavailable()
         self.sql("""INSERT INTO review_locations(case_id,owner_id,record_id)
             VALUES (:case,:owner,:record)""", record=identity)
         return str(identity)
@@ -266,17 +268,29 @@ def page(j, cursor=None):
     return dict(activity=values, next_cursor=next_cursor)
 
 
+def visible(j):
+    from . import source_links
+    return source_links.visible_records(j, _prior_source_links(j))
+
+
+def _prior_source_links(j):
+    return j.records()
+
+
 def read_action(j, request, available):
     payload = request.payload
     if request.action == "state":
         fields(payload)
-        items = j.records()
+        items = visible(j)
         for index, item in enumerate(items, 1):
             item["seq"] = index
         remaining, count = j.visible_capacity(items)
         return dict(items=items, **page(j), remaining_bytes=max(0, remaining),
                     remaining_records=max(0, count), example_available=available)
     j.current(request)
+    from . import source_links
+    if request.action in source_links.READS:
+        return source_links.dispatch(j, request.action, payload)
     if request.action == "activity":
         fields(payload, "cursor")
         return page(j, payload["cursor"])
@@ -375,6 +389,10 @@ def execute(transaction, request, key, binding, cleanup):
         previous = j.previous(key, fingerprint, binding)
         if action == "preview":
             return preview(j, request, key, fingerprint, binding, previous)
+        from . import source_links
+        if previous and action in source_links.ACTIONS:
+            if previous["result"]["id"] not in {row["id"] for row in visible(j)}:
+                unavailable()
         if previous:
             if action in {"admit", "observe", "archive", "unarchive"}:
                 j.get(previous["result"]["id"], "browser")
@@ -383,7 +401,9 @@ def execute(transaction, request, key, binding, cleanup):
             j.current(request)
         if action not in {"observe", "admit", "cancel", "decline", "remove"}:
             j.require_slot()
-        if action in {"archive", "unarchive", "remove"}:
+        if action in source_links.ACTIONS:
+            result = source_links.dispatch(j, action, request.payload)
+        elif action in {"archive", "unarchive", "remove"}:
             result = change(j, action, request.payload)
         else:
             result = approved(j, request, binding)

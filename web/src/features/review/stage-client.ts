@@ -133,6 +133,18 @@ export function useStage({ api, deny, item, accessRevision }: Scope) {
     });
   }
 
+  function recheck(then: () => void) {
+    if (!data) return;
+    inspect("Rechecking selected evidence…", async (request, signal) => {
+      const current = await request("state", {}, state);
+      signal.throwIfAborted();
+      // A location grant may change without changing the case version. Do
+      // not reuse a projection whose inputs are no longer all visible.
+      verify(JSON.stringify(current.items) === JSON.stringify(data.items));
+      then();
+    });
+  }
+
   function commit(action: string, payload: object, label: string, done?: (id: string) => void) {
     if (!data || !api.canWrite) return;
     run(label, async (signal) => {
@@ -193,6 +205,7 @@ export function useStage({ api, deny, item, accessRevision }: Scope) {
     canceling,
     cancel,
     refresh,
+    recheck,
     inspect,
     commit,
     canWrite: api.canWrite,

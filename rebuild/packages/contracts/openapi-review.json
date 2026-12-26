@@ -38255,7 +38255,13 @@
                       "unarchive",
                       "remove",
                       "redacted",
-                      "activity"
+                      "activity",
+                      "source_preview",
+                      "source_read",
+                      "source_locate",
+                      "source_commit",
+                      "source_scan",
+                      "source_review"
                     ],
                     "title": "Action",
                     "type": "string"

@@ -94,7 +94,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const reviewButton = useRef<HTMLButtonElement>(null);
   const unsaved = useRef(false);
   function switchPanel(next: "notes" | "investigate" | "detection" | "review") {
-    if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved link reason?"))
+    if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
       return;
     setInvestigate(next === "investigate");
     if (detect !== (next === "detection") || reviewing !== (next === "review")) {

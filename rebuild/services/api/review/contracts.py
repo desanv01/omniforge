@@ -80,7 +80,8 @@ class LinkPage(Strict):
 
 class Work(Strict):
     action: Literal["state", "preview", "decline", "admit", "observe", "cancel", "archive", "unarchive",
-                    "remove", "redacted", "activity"]
+                    "remove", "redacted", "activity",
+                    "source_preview", "source_read", "source_locate", "source_commit", "source_scan", "source_review"]
     expected_revision: Revision
     access_revision: UUID
     version: int = Field(ge=0, le=9007199254740991)

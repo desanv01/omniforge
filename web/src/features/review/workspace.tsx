@@ -10,6 +10,7 @@ import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
 import { trainingFiles, trainingSelection } from "./passages";
+import type { ReviewDraft } from "./source/findings";
 import { ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
@@ -31,6 +32,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   const [reason, setReason] = useState("");
   const [stage, setStage] = useState<StageName>("Linked evidence");
   const [recording, setRecording] = useState<File>();
+  const [draft, changeDraft] = useState<ReviewDraft>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -50,11 +52,11 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
   }, [busy, detail, entries]);
 
   useLayoutEffect(() => {
-    unsaved.current = !!reason.trim();
+    unsaved.current = !!reason.trim() || !!draft;
     return () => {
       unsaved.current = false;
     };
-  }, [unsaved, reason]);
+  }, [unsaved, reason, draft]);
 
   const run = useCallback(
     (label: string, action: (signal: AbortSignal) => Promise<void>) => {
@@ -100,6 +102,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
       priorGrant.current = accessRevision;
       if (changed) {
         setRecording(undefined);
+        changeDraft(undefined);
         setLeft(undefined);
         setRight(undefined);
         setReason("");
@@ -260,6 +263,9 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
             api={api}
             deny={deny}
             item={item}
+            origins={origins}
+            draft={draft}
+            changeDraft={changeDraft}
             stage={stage}
             accessRevision={list.accessRevision}
             recording={recording}

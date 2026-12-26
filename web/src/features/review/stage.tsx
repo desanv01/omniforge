@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 
-import { Activity as ActivityIcon, AppWindow, Link2, RefreshCw } from "lucide-react";
+import { Activity as ActivityIcon, AppWindow, FileCode2, Link2, ListChecks, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { CaseRecord } from "@/features/cases/client";
+import type { Artifact, CaseRecord } from "@/features/cases/client";
 import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common";
 
 import { Browser } from "./browser";
+import { Source } from "./source/catalog";
+import { Findings, type ReviewDraft } from "./source/findings";
 import { activityPage, type Stage, useStage } from "./stage-client";
 
-const stages = ["Linked evidence", "Browser", "Activity"] as const;
-const icons = [Link2, AppWindow, ActivityIcon];
+const stages = ["Linked evidence", "Browser", "Source", "Findings", "Activity"] as const;
+const icons = [Link2, AppWindow, FileCode2, ListChecks, ActivityIcon];
 export type StageName = (typeof stages)[number];
 export function StageTabs({ active, change }: { active: StageName; change: (name: StageName) => void }) {
   return (
@@ -109,6 +111,9 @@ function Activity({ stage }: { stage: Stage }) {
 
 type StageProps = WorkspaceProps & {
   item: CaseRecord;
+  origins: Artifact[];
+  draft?: ReviewDraft;
+  changeDraft: (value?: ReviewDraft) => void;
   accessRevision: string;
   stage: Exclude<StageName, "Linked evidence">;
   recording?: File;
@@ -150,6 +155,10 @@ export function ReviewStage(props: StageProps) {
       {error && <Notice>{error}</Notice>}
       {data && stage === "Browser" && (
         <Browser stage={{ ...work, data }} recording={recording} setRecording={setRecording} />
+      )}
+      {data && stage === "Source" && <Source stage={{ ...work, data }} origins={props.origins} />}
+      {data && stage === "Findings" && (
+        <Findings stage={{ ...work, data }} draft={props.draft} change={props.changeDraft} />
       )}
       {data && stage === "Activity" && <Activity key={data.version} stage={{ ...work, data }} />}
     </div>
