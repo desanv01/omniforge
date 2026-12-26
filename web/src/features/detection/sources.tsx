@@ -7,6 +7,7 @@ import { CaseError, caseIdentifier as id } from "@/features/cases/client";
 import { Attachment, Choice, Field, type ResearchProps } from "./research";
 import { type Origin, pin } from "./research-contracts";
 import {
+  formats,
   type Observation,
   type Summary,
   sources,
@@ -37,7 +38,7 @@ function Panels(reader: ResearchProps) {
   const [source, setSource] = useState("");
   const [stamp, setStamp] = useState("");
   const [origin, select] = useState<Origin | null>(null);
-  const [format, choose] = useState<"results" | "export">("results");
+  const [format, choose] = useState<(typeof formats)[number]>("results");
   const [complete, confirm] = useState(false);
   const [project, enable] = useState(false);
   const [stale, refresh] = useState(false);
@@ -193,7 +194,7 @@ function Panels(reader: ResearchProps) {
                 <Choice
                   name="Export format"
                   value={format}
-                  values={["results", "export"] as const}
+                  values={formats}
                   change={(v) => {
                     choose(v);
                     confirm(false);
@@ -222,13 +223,20 @@ function Panels(reader: ResearchProps) {
               <p className="text-muted-foreground text-xs">
                 {format === "results"
                   ? "Results expects one JSON object containing results, preview, messages and init_offset."
-                  : "Export expects one JSON record per line with a final lastrow marker."}{" "}
+                  : format === "export"
+                    ? "Export expects one JSON record per line with a final lastrow marker."
+                    : format === "csv"
+                      ? "CSV needs the exact header event_id,_time,_raw. Quote values containing commas, quotes or newlines."
+                      : "JSONL needs one event object per line. Use Export for a stream with lastrow markers."}{" "}
+                {(format === "csv" || format === "jsonl") &&
+                  "Use three text fields, an explicit UTC offset and a newline after the last row. "}
                 Each result needs event_id, _time and _raw. Reuse a source ID for the same system.
               </p>
               <WindowFields
                 value={window}
                 change={(v) => {
                   setWindow(v);
+                  confirm(false);
                   enable(false);
                 }}
               />

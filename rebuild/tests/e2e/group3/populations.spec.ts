@@ -13,6 +13,9 @@ function fixture(variant: Variant) {
     : variant === "ordinary" ? ids.slice(4) : variant === "positive" ? ids.slice(0, 4) : ids;
   const rows = events.map((event_id) => JSON.stringify({
     event_id,
+    ...(variant === "ordinary" && event_id === "N1"
+      ? { occurred_at: "2026-01-02T10:00:00Z", ingested_at: "2026-01-02T09:59:00Z" }
+      : {}),
     label: event_id === "U9" ? undefined : event_id.startsWith("P") ? "attack" : "benign",
     fields: {
       service: "svc-" + event_id,
@@ -103,6 +106,11 @@ test("rule changes, shared scoring, missing fields and empty classes", async ({ 
     await expect(button(page, "Freeze and compare")).toBeDisabled();
     await button(page, "Preview data quality").click();
     await expect(page.getByText("Data quality · " + total + " of " + total + " accepted")).toBeVisible();
+    if (variant === "ordinary") {
+      await expect(button(page, "Freeze and compare")).toBeDisabled();
+      await expect(page.getByText(/Ingest precedes the event on 1 accepted row/)).toBeVisible();
+      await page.getByRole("checkbox", { name: /reviewed the clock disagreements/ }).check();
+    }
     const [saved] = await Promise.all([
       page.waitForResponse((r) => new URL(r.url()).pathname === path + "/defense/comparisons" &&
         r.request().method() === "POST"),

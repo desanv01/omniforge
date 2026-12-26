@@ -6,6 +6,13 @@ import { count, hash, origin, rev, timestamp } from "./research-contracts";
 import { follows, instant, intervalOK } from "./sources-policy";
 
 export const channels = ["audit", "alert"] as const;
+export const formats = ["results", "export", "csv", "jsonl"] as const;
+const profiles = {
+  results: ["splunk-results-json-v1", "splunk-enterprise-9.0-results-json"],
+  export: ["splunk-v2-export-jsonl-v1", "splunk-enterprise-v2-export-unqualified"],
+  csv: ["supplied-event-csv-v1", "owner-supplied-event-rows-v1"],
+  jsonl: ["supplied-event-jsonl-v1", "owner-supplied-event-rows-v1"],
+} as const;
 export const sourceID = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,99}$/);
 const time = z.string().refine((v) => instant(v) !== null);
 const windowFields = { channel: z.enum(channels), source_id: sourceID, start: time, end: time };
@@ -15,7 +22,7 @@ export const supplied = z
     origin,
     observed_at: time,
     transport_complete: z.boolean(),
-    format: z.enum(["results", "export"]),
+    format: z.enum(formats),
   })
   .refine(intervalOK);
 const status = z.enum(["observed_supplied_window", "verified_empty_supplied_window", "unresolved"]);
@@ -32,8 +39,8 @@ const event = span.extend({
 export const evidence = z
   .object({
     selection: supplied,
-    profile: z.enum(["splunk-results-json-v1", "splunk-v2-export-jsonl-v1"]),
-    source_version: z.enum(["splunk-enterprise-9.0-results-json", "splunk-enterprise-v2-export-unqualified"]),
+    profile: z.enum([profiles.results[0], profiles.export[0], profiles.csv[0], profiles.jsonl[0]]),
+    source_version: z.enum([profiles.results[1], profiles.export[1], profiles.csv[1]]),
     mapping_version: z.literal("defense-splunk-export-v1"),
     size: count.max(1048576),
     digest: hash,
@@ -48,10 +55,10 @@ export const evidence = z
     events: z.array(event).max(200),
   })
   .refine((e) => {
-    const lines = e.selection.format === "export";
+    const [profile, version] = profiles[e.selection.format];
     return (
-      (e.profile === "splunk-v2-export-jsonl-v1") === lines &&
-      (e.source_version === "splunk-enterprise-v2-export-unqualified") === lines &&
+      e.profile === profile &&
+      e.source_version === version &&
       new Set(e.events.map((r) => r.stable_id)).size === e.events.length &&
       e.events.every((r) => r.start < r.end && r.end <= e.size) &&
       (e.status === "unresolved"

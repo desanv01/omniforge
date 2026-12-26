@@ -225,6 +225,14 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     await combo(page, "Role").selectOption("contradictory");
     await expect(page.getByRole("heading", { name: "Evidence timeline · 1 of 2" })).toBeVisible();
     await expect(page.getByText("Time unknown", { exact: true })).toBeVisible();
+    const timeline = page.getByRole("region", { name: "Evidence timeline", exact: true });
+    await combo(page, "Role").selectOption("all");
+    await combo(page, "Event time").selectOption("missing_time");
+    await expect(timeline.getByRole("heading", { name: "Evidence timeline · 1 of 2" })).toBeVisible();
+    await expect(timeline.getByText("Time unknown", { exact: true })).toBeVisible();
+    await timeline.locator("summary").filter({ hasText: "Reviews with gaps · 1" }).press("Enter");
+    await expect(timeline.getByText(gap, { exact: true })).toBeVisible();
+    await expect(timeline.getByText("No citations in this review.")).toBeVisible();
     await page.locator("summary").filter({ hasText: "Review v2 · step-2 · failed · Historical" }).click();
     await expect(page.getByText("Gaps · " + gap, { exact: true })).toBeVisible();
     await narrow(page);
@@ -266,6 +274,35 @@ test("saved advisory to cited investigation and durable local replay", async ({ 
     expect(updated.history[0].definition.advisory.decision_id).toBe(firstDecision);
     expect(updated.history[0].historical).toBe(true);
     await expect(button(page, "Review stage").first()).toBeVisible();
+  });
+
+  await test.step("compare the current timestamp with a filtered historical annotation on the same bytes", async () => {
+    await button(page, "Review stage").first().click();
+    await combo(page, "Conclusion").selectOption("observed");
+    await button(page, "Add citation").click();
+    await chooseFile(page, "Citation file", "activity.log");
+    await verifyPassage(page, log, lines[1]);
+    await button(page, "Use passage").click();
+    await field(page, "Event time 1").fill("2026-12-24T12:00:00.000000001Z");
+    await field(page, "Reason and confidence basis").fill("The supplied clocks disagree by one nanosecond.");
+    const reviewed = await observe(page, "scenarios/" + scenarioID + "/reviews", "POST",
+      () => button(page, "Save stage review").click());
+    expect(reviewed.timeline.map((t: {time_conflict: boolean}) => t.time_conflict)).toEqual([true, true, false]);
+    const timeline = page.getByRole("region", { name: "Evidence timeline", exact: true });
+    await combo(page, "Event time").selectOption("conflicting_times");
+    await combo(page, "Reviews").selectOption("current");
+    await expect(timeline.getByRole("heading", { name: "Evidence timeline · 1 of 3" })).toBeVisible();
+    const toggle = timeline.locator("summary").filter({ hasText: "Compare timestamps · 2 annotations · 1 outside filters" });
+    await toggle.press("Enter");
+    await expect(toggle).toBeFocused();
+    const annotations = timeline.getByRole("list", { name: "Annotations on this range" });
+    await expect(annotations).toContainText("Outside filters · step-1 · review 3");
+    await expect(annotations).toContainText("2026-12-24T12:00:00.000000000Z");
+    await expect(annotations).toContainText("2026-12-24T12:00:00.000000001Z");
+    await narrow(page);
+    await button(timeline, "Reset timeline filters").press("Enter");
+    await expect(annotations).toHaveCount(0);
+    await expect(timeline.getByRole("heading", { name: "Evidence timeline · 3 of 3" })).toBeVisible();
   });
 
   await test.step("reserve and pause a new saved comparison", async () => {

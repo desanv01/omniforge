@@ -12,6 +12,7 @@ function fixture(name: string, rows: string[][], duplicateFirst = false) {
           event_id,
           label,
           occurred_at: "2026-01-02T00:0" + i + ":00+00:00",
+          ...(event_id === "T1" ? { ingested_at: "2026-01-01T23:59:59Z" } : {}),
           fields: { operation, service: "svc-" + event_id },
         }),
       )
@@ -124,19 +125,25 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     }
     const profile = await save(page, "profile");
     expect(profile.spec.options.field_map).toEqual({ action: "operation", service: "service" });
+    await page.getByText(/^Profile v1 · 4 rows/).click();
+    await expect(page.getByRole("heading", { name: "Primary dispositions · 4 supplied" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Overlapping flags · 3 accepted" })).toBeVisible();
     await button(page, "Dataset").click();
     await field(page, "dataset reason").fill("Review the exact exclusions");
     await expect(button(page, "Save dataset")).toBeDisabled();
     const standalone = await reviewOmissions(page);
     expect(standalone.tuning).toBeNull();
+    expect(standalone).not.toHaveProperty("clock_disagreements");
     await expect(button(page, "Save dataset")).toBeEnabled();
     await selectFile(page, "Separate tuning file", "tuning.jsonl");
     await expect(button(page, "Save dataset")).toBeDisabled();
     await expect(page.getByRole("list", { name: "Excluded events" })).toHaveCount(0);
     const report = await post(page, "analyses/preview", "Check tuning quality");
     expect(report.accepted).toBe(2);
+    expect(report.quality.clock_disagreement).toBe(1);
     await expect(button(page, "Save dataset")).toBeDisabled();
     const reviewed = await reviewOmissions(page);
+    expect(reviewed.clock_disagreements).toEqual({ evaluation: 0, tuning: 1 });
     expect(reviewed.review_sha256).not.toBe(standalone.review_sha256);
     const first = await save(page, "dataset");
     expect(first).toMatchObject({
@@ -173,8 +180,13 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await button(page, "Version history").click();
     await page.getByRole("button", { name: /dataset · v1 · Current/i }).click();
     await expect(page.getByText(/Evaluation reviewed · unavailable for new tuning suggestions/)).toBeVisible();
-    await button(page, "Load dataset").click();
+    const split = await post(page, "library/exclusions", "Load dataset");
+    expect(split.split_sha256).toBe(dataset.snapshot.split_sha256);
+    expect(split.clock_disagreements).toEqual({ evaluation: 0, tuning: 1 });
+    expect(JSON.stringify(split)).not.toMatch(/"label|svc-|"(T1|T2|benign|attack)"/);
     await expect(page.getByRole("heading", { name: /Freeze an event dataset/ })).toBeVisible();
+    await expect(page.getByText("Clock disagreements · Evaluation 0 · Tuning 1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Local record summary" })).toHaveCount(0);
     await button(page, "Rules").click();
     await expect(page.getByRole("region", { name: "Tuning suggestions" })).toBeVisible();
     await expect(button(page, "Suggest conditions")).toHaveCount(0);
@@ -186,7 +198,8 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await combo(page, "Corrected label").selectOption("attack");
     await field(page, "Label evidence").fill("Synthetic exercise log identifies the first event.");
     await button(page, "Add correction to draft").click();
-    await reviewOmissions(page);
+    const revising = await reviewOmissions(page);
+    expect(revising.clock_disagreements).toEqual({ evaluation: 0, tuning: 1 });
     const next = await save(page, "dataset", dataset.id);
     expect(next).toMatchObject({ evaluation_reviewed: true, prior_exposure: true });
     expect(next.spec.corrections).toMatchObject([{ event_id: "E1", label: "attack" }]);
@@ -273,6 +286,10 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     const saved = await save(page, "filter");
     const replay = await post(page, "library/" + saved.id + "/replay", "Replay saved filter");
     expect(replay.preview.receipt.result_sha256).toBe(result.receipt.result_sha256);
+    await expect(page.getByText(/Saved filter reproduced/)).toBeVisible();
+    await visible.getByText("Data quality and fields", { exact: true }).click();
+    await expect(visible.getByRole("heading", { name: "Primary dispositions · 4 supplied" })).toBeVisible();
+    await expect(visible.getByRole("heading", { name: "Overlapping flags · 3 accepted" })).toBeVisible();
     await expect(unknown.getByText(/Missing action/)).toHaveCount(0);
     const repeated = await post(page, "analyses/unknowns", "Inspect unknown records");
     expect(repeated.replay).toEqual(replay.item);
@@ -290,6 +307,8 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await page.setViewportSize({ width: 320, height: 920 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
     await page.setViewportSize({ width: 1280, height: 920 });
+    await expect(page.getByText("Clock disagreements · Evaluation 0 · Tuning 1", { exact: true })).toBeVisible();
+    await expect(button(page, "Compare saved versions")).toBeDisabled();
     await page.getByRole("checkbox", { name: /exclusions in Dataset/ }).check();
     const comparison = await post(page, "comparisons", "Compare saved versions");
     expect(comparison.library.dataset).toEqual({ id: dataset.id, revision: 2, digest: corrected.digest });
@@ -317,6 +336,35 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     });
     await expect(page.getByText("Restored from v1", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /dataset · v2 · Previous/i })).toBeVisible();
+  });
+  await test.step("an accepted clock conflict alone requires a separate save and comparison review", async () => {
+    // Reuse a reviewed synthetic file as a separate clock fixture, with no independent evaluation claim.
+    await button(page, "Source & filters").click();
+    await selectFile(page, "Evaluation file", "tuning.jsonl");
+    await save(page, "profile");
+    await button(page, "Dataset").click();
+    await field(page, "dataset reason").fill("Check the supplied clocks without exclusions");
+    const panel = page.getByRole("region", { name: "Dataset exclusions" });
+    await expect(panel).toContainText("Clock disagreements · Evaluation 1 · Tuning 0");
+    await expect(button(page, "Save dataset")).toBeDisabled();
+    const split = await post(page, "library/exclusions", "Review clock disagreements");
+    expect(split).toMatchObject({ excluded: [], tuning: null, clock_disagreements: { evaluation: 1, tuning: 0 } });
+    await expect(panel.getByRole("list")).toHaveCount(0);
+    await expect(button(page, "Save dataset")).toBeDisabled();
+    await panel.getByRole("checkbox", { name: /clock disagreements/ }).press("Space");
+    const clock = await save(page, "dataset");
+    expect(clock.spec.acknowledge_exclusions).toBe(true);
+    expect(clock.snapshot).toMatchObject({ excluded: 0, evaluation: 2, split_sha256: split.split_sha256 });
+    await button(page, "Rules").click();
+    await save(page, "baseline");
+    await save(page, "candidate");
+    await button(page, "Compare saved").click();
+    await expect(button(page, "Compare saved versions")).toBeDisabled();
+    await page.getByRole("checkbox", { name: /clock disagreements/ }).press("Space");
+    await expect(button(page, "Compare saved versions")).toBeEnabled();
+    await button(page, "Dataset").click();
+    await button(page, "Compare saved").click();
+    await expect(button(page, "Compare saved versions")).toBeDisabled();
   });
   expect(errors).toEqual([]);
   expect(blocked).toBe(0);

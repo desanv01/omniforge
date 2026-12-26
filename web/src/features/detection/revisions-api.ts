@@ -5,6 +5,7 @@ import { type Client, digest, caseIdentifier as id, verify } from "@/features/ca
 import { comparison, type Selection } from "./api";
 import { count, hash, type Origin, origin, rev, timestamp } from "./research-contracts";
 import { sameData, sourceOf } from "./revisions-state";
+import { sourceQuality } from "./source-quality";
 
 const clause = z.object({
   field: z.string(),
@@ -74,6 +75,10 @@ const exclusionReview = z.strictObject({
   mapping_sha256: hash,
   split_sha256: hash,
   excluded: z.array(omission).max(1000),
+  clock_disagreements: z
+    .strictObject({ evaluation: count.max(1000), tuning: count.max(1000) })
+    .refine((c) => c.evaluation + c.tuning > 0 && c.evaluation + c.tuning <= 1000)
+    .optional(),
   review_sha256: hash,
 });
 export type ExclusionReview = z.infer<typeof exclusionReview>;
@@ -81,7 +86,8 @@ export type ExclusionReview = z.infer<typeof exclusionReview>;
 async function verifyReview({ review_sha256, ...body }: ExclusionReview) {
   // All wire keys and IDs here are ASCII. Match the canonical server digest
   // before displaying any rows or offering the acknowledgment.
-  const canonical = JSON.stringify(["defense-exclusion-review-v1", body], (_, value) =>
+  const domain = body.clock_disagreements ? "defense-exclusion-review-v2" : "defense-exclusion-review-v1";
+  const canonical = JSON.stringify([domain, body], (_, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(
           Object.keys(value)
@@ -286,6 +292,7 @@ export type Analysis = z.infer<typeof analysis> & {
     revision: number;
     query: Filters;
     replay?: Version;
+    source: Source;
     preview?: { profile: Source; query: Filters; expected_case_revision: number; observed_at?: string };
   };
 };
@@ -313,7 +320,13 @@ export function revisions(api: Client, caseId: string, revision: number) {
         scoped.refine((e) => same(p, e)),
       ),
     async exclusions(profile: Entry, tuning: Origin | null) {
-      verify(profile.spec.kind === "profile" && profile.snapshot.kind === "profile");
+      verify(
+        profile.case_id === caseId &&
+          profile.spec.kind === "profile" &&
+          profile.snapshot.kind === "profile" &&
+          profile.spec.origin.sha256 === profile.snapshot.receipt.source_sha256 &&
+          sourceQuality(profile.snapshot),
+      );
       const result = await http.post(
         "library/exclusions",
         { expected_case_revision: revision, profile: ref(profile), tuning },
@@ -326,6 +339,8 @@ export function revisions(api: Client, caseId: string, revision: number) {
           sameData(result.origin, profile.spec.origin) &&
           sameData(result.tuning, tuning) &&
           result.mapping_sha256 === profile.snapshot.receipt.mapping_sha256 &&
+          (result.clock_disagreements?.evaluation ?? 0) === profile.snapshot.quality.clock_disagreement &&
+          (!!tuning || !result.clock_disagreements?.tuning) &&
           result.excluded.filter((r) => r.split === "evaluation").length ===
             profile.snapshot.total - profile.snapshot.accepted,
       );
@@ -369,17 +384,35 @@ export function revisions(api: Client, caseId: string, revision: number) {
             same(e.restored_from, from),
         ),
       ),
-    async replay(value: Entry) {
-      verify(value.spec.kind === "filter" && value.snapshot.kind === "filter" && value.case_id === caseId);
+    async replay(value: Entry, profile: Entry) {
+      verify(
+        value.spec.kind === "filter" &&
+          value.snapshot.kind === "filter" &&
+          value.case_id === caseId &&
+          profile.case_id === caseId &&
+          profile.spec.kind === "profile" &&
+          profile.snapshot.kind === "profile" &&
+          same(value.spec.profile, profile) &&
+          value.snapshot.receipt.mapping_sha256 === profile.snapshot.receipt.mapping_sha256 &&
+          value.snapshot.receipt.source_sha256 === profile.spec.origin.sha256,
+      );
       const replay = ref(value);
+      const source = structuredClone(profile.spec);
       const query = structuredClone(value.spec.query);
       const response = await http.post(
         root(value.id) + "/replay",
         { expected_revision: value.revision },
         z.object({ item: version, preview: analysis }).refine((r) => same(replay, r.item)),
       );
-      verify(response.preview.receipt.result_sha256 === value.snapshot.receipt.result_sha256);
-      return { item: response.item, preview: { ...response.preview, anchor: { caseId, revision, replay, query } } };
+      const { schema_version, ...pins } = value.snapshot.receipt;
+      verify(
+        sameData(response.preview.receipt, { schema: schema_version, ...pins }) &&
+          sameData(response.preview.quality, value.snapshot.quality) &&
+          response.preview.observed_at === null,
+      );
+      const preview = { ...response.preview, anchor: { caseId, revision, replay, query, source } };
+      verify(sourceQuality(preview));
+      return { item: response.item, preview };
     },
     async inspect(profile: Source, query: Filters, observed_at?: string) {
       const preview = structuredClone({
@@ -395,8 +428,10 @@ export function revisions(api: Client, caseId: string, revision: number) {
           (v) => v.source_sha256 === preview.profile.origin.sha256 && v.observed_at === (preview.observed_at ?? null),
         ),
       );
-      const anchor = { caseId, revision, preview, query: preview.query };
-      return { engine: "aggregate" as const, caseId, preview, result: { ...result, anchor } };
+      const anchor = { caseId, revision, preview, query: preview.query, source: preview.profile };
+      const checked = { ...result, anchor };
+      verify(sourceQuality(checked));
+      return { engine: "aggregate" as const, caseId, preview, result: checked };
     },
     async unknowns(result: Analysis, source: Origin, page: number) {
       const { anchor } = result;
