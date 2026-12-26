@@ -17,7 +17,7 @@ type reviewCaptureProvider struct{ request llm.CompletionRequest }
 func (p *reviewCaptureProvider) Stream(_ context.Context, request llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	p.request = request
 	return func(yield func(llm.StreamEvent, error) bool) {
-		yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "{\"decision\":\"ask\",\"comment\":\"Actual operation: delete the file; consequences after success: the file will be lost and the ownership has not been confirmed; hit rule: ASK (unknown ownership)\"}"}, nil)
+		yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "{\"decision\":\"ask\",\"comment\":\"Actual operation: delete the file; Consequences after success: the file will be lost and the ownership has not been confirmed; Hit rule: ASK (unknown ownership)\"}"}, nil)
 	}
 }
 func (p *reviewCaptureProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
