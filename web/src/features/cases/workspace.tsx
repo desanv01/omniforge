@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useSearchParams } from "next/navigation";
 
@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Detection } from "@/features/detection/workspace";
 import { Investigation } from "@/features/investigations/investigation";
 import { Review } from "@/features/review/workspace";
+import { Research } from "@/features/workbench/research/research";
 import { auth } from "@/lib/auth";
 
 import {
@@ -33,6 +34,7 @@ type Snapshot = {
   limit: number;
   defense: boolean;
   review: boolean;
+  workbench: boolean;
 };
 
 type OriginRef = Pick<Artifact, "id" | "sha256" | "revision">;
@@ -81,27 +83,48 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
     partial: evidence.partial,
     limit,
     defense: caps.features.defense?.status === "available",
+    workbench: auth.isWorkbench() && caps.features.workbench?.status === "available",
     review: auth.isReview() && caps.features.review?.status === "available",
   };
+}
+
+const panels = {
+  research: { label: "Research", component: Research },
+};
+type Panel = keyof typeof panels;
+
+function CasePanel({ api, item, panel }: { api: Client; item: CaseRecord; panel: Panel }) {
+  const request = useMemo(() => api.workbench(item.id, item.revision), [api, item.id, item.revision]);
+  const View = panels[panel].component;
+  return (
+    <View caseId={item.id} revision={item.revision} signal={api.signal} request={request} canWrite={api.canWrite} />
+  );
 }
 
 export function Workspace(props: WorkspaceProps & { id: string; accessVersion: number }) {
   const t = useTranslations("flashInvestigation");
   const params = useSearchParams();
   const [investigate, setInvestigate] = useState(false);
+  const requested = params.get("view") ?? "";
+  const panel = auth.isWorkbench() && Object.hasOwn(panels, requested) ? (requested as Panel) : undefined;
   const detect = params.get("view") === "detection";
   const reviewing = params.get("view") === "review" && auth.isReview();
   const [openExports, setOpenExports] = useState(false);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const unsaved = useRef(false);
-  function switchPanel(next: "notes" | "investigate" | "detection" | "review", exports = false) {
+  function switchPanel(next: "notes" | "investigate" | "detection" | "review" | Panel, exports = false) {
     if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
       return;
     setInvestigate(next === "investigate");
     setOpenExports(exports);
-    if (detect !== (next === "detection") || reviewing !== (next === "review")) {
+    if (
+      panel ||
+      Object.hasOwn(panels, next) ||
+      detect !== (next === "detection") ||
+      reviewing !== (next === "review")
+    ) {
       const url = new URL(window.location.href);
-      if (next === "detection" || next === "review") url.searchParams.set("view", next);
+      if (next === "detection" || next === "review" || Object.hasOwn(panels, next)) url.searchParams.set("view", next);
       else url.searchParams.delete("view");
       window.history.replaceState(null, "", url);
       if (reviewing) reviewButton.current?.focus();
@@ -282,7 +305,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
             Refresh case
           </Button>
         )}
-        {!detect && !reviewing && (
+        {!panel && !detect && !reviewing && (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="icon" aria-label="Refresh case" disabled={busy} onClick={load}>
               <RefreshCw />
@@ -313,7 +336,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           </div>
         )}
       </div>
-      {!detect && !reviewing && (
+      {!panel && !detect && !reviewing && (
         <p className="text-muted-foreground text-xs">
           Packages include sensitive originals. Limits are 64 unique files, 128 origins, 128 notes and 64 MiB of
           original data.
@@ -333,7 +356,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         </p>
       )}
       {state.partial && <Notice>Showing a partial evidence list. This case exceeds the portable package limit.</Notice>}
-      {!detect && !reviewing && incomplete && (
+      {!panel && !detect && !reviewing && incomplete && (
         <Notice>
           Package export is unavailable. Check publication status, unresolved citations and package limits.
         </Notice>
@@ -342,8 +365,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       <Feedback work={work} />
       <fieldset className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1" aria-label={t("workspace")}>
         <Button
-          variant={!investigate && !detect && !reviewing ? "outline" : "ghost"}
-          aria-pressed={!investigate && !detect && !reviewing}
+          variant={!investigate && !panel && !detect && !reviewing ? "outline" : "ghost"}
+          aria-pressed={!investigate && !panel && !detect && !reviewing}
           disabled={busy}
           onClick={() => switchPanel("notes")}
         >
@@ -380,7 +403,25 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
             <Link2 /> Review
           </Button>
         )}
+        {state.workbench &&
+          (Object.keys(panels) as Panel[]).map((key) => (
+            <Button
+              key={key}
+              variant={panel === key ? "outline" : "ghost"}
+              aria-pressed={panel === key}
+              disabled={busy}
+              onClick={() => switchPanel(key)}
+            >
+              {panels[key].label}
+            </Button>
+          ))}
       </fieldset>
+      {panel &&
+        (state.workbench ? (
+          <CasePanel key={`${panel}/${item.id}/${item.revision}`} api={props.api} item={item} panel={panel} />
+        ) : (
+          <Notice>Workbench is unavailable. Check this installation.</Notice>
+        ))}
       {reviewing && !state.review && <Notice>Review is unavailable. Check the local installation.</Notice>}
       {reviewing && state.review && (
         <Review
@@ -428,7 +469,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           }
         />
       )}
-      {!detect &&
+      {!panel &&
+        !detect &&
         !reviewing &&
         (investigate ? (
           <Investigation

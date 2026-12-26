@@ -379,7 +379,9 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             review_routes.mount(app, engine, settings.artifact_root, event_principal)
         if workbench:
             from services.api.workbench import health as system
+            from services.api.workbench import routes as workbench_routes
             options["workbench"] = True
+            workbench_routes.mount(app, engine, settings.artifact_root, event_principal)
             system.mount(app, engine, settings.artifact_root, event_principal, health, workbench_history, workbench_backup)
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 

@@ -15,6 +15,7 @@ from services.api import db
 from services.api.workbench import access
 
 SCHEMA = db.GROUP5_MIGRATION
+_LOCAL = ("workbench_document_generations", "workbench_document_passages", "workbench_index_requests")
 STORES = ("history", "core")
 _SEEDS = {"interactive_shell_default_v1": "true", "asset_intercept_default_rules_v1": "done",
           **{f"intercept_default_rules_v{n}": "done" for n in (1, 2, 3)}}
@@ -59,6 +60,8 @@ def _transfer(ports, receipt, name, *, loading):
         args += ["pg_dump", "--format=custom", "--compress=0", "-B"]
         if name == "history":
             args.append("--exclude-table-data=public.settings")
+        else:
+            args.extend("--exclude-table-data=public." + table for table in _LOCAL)
     args += ["--no-password", "--no-owner", "--no-acl", "--username", receipt["role"],
              "--dbname", receipt["database"]]
     process = subprocess.Popen(args, stdin=subprocess.PIPE if loading else subprocess.DEVNULL,
@@ -148,6 +151,9 @@ def _check(conn, name, principal, *, restored=False):
         return
     need(db.migration_at(conn) == SCHEMA, "wrong_schema")
     _binding_privileges(conn, restored=restored)
+    if restored:
+        for table in _LOCAL:
+            empty("SELECT FROM " + table)
     need(conn.exec_driver_sql("SELECT id FROM principals").scalars().all() == [principal], "wrong_owner")
     scope = access.current(conn, principal)
     for table in ("provider_enrollments", "owner_oidc_state", "owner_oidc_history", "runs",
@@ -180,7 +186,7 @@ def _fingerprint(conn, name):
     for table in tables:
         need(re.fullmatch("[a-z][a-z0-9_]{0,62}", table), "unsupported_schema")
         result.update(table.encode() + b"\0")
-        if name == "history" and table == "settings":
+        if (name == "history" and table == "settings") or (name == "core" and table in _LOCAL):
             continue
         statement = f"""SELECT sha256(convert_to(row_to_json(r)::text,'UTF8')) AS h
                          FROM public."{table}" r ORDER BY h"""

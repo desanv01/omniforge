@@ -61,6 +61,19 @@ class WorkbenchPortableTests(TestCase):
             self.prepare(appendix)
         self.refused(envelope.frame(self.base, encoded(appendix)))
 
+    def test_note_expiry_and_copied_pins_are_canonical(self):
+        from services.api.workbench import journal
+        for expiry in ("2099-01-01 12:00:00+00:00", "2099-01-01T12:00:00Z", False, 0, ""):
+            self.rejected(self.build(dict(self.note, data=dict(self.note["data"], expires_at=expiry))))
+        data = dict(self.note["data"], text="Corrected", expires_at="2099-01-01T12:00:00+00:00")
+        changed = dict(self.note, data=data, kind="research_correction", generation=2, id=str(UUID(int=6)),
+                       references=[self.note["id"]])
+        self.prepare(self.build(self.note, changed), validators=journal.validators())
+        for field, value in (("association_revision", True), ("start_byte", float(data["start_byte"]))):
+            with self.assertRaises(ValueError):
+                self.prepare(self.build(self.note, dict(changed, data={**data, field: value})),
+                             validators=journal.validators())
+
     def test_exact_v4_inside_v5_reexport_and_separate_draft_counts(self):
         for appendix in (self.appendix, self.build()):
             wire, summary = self.prepare(appendix)

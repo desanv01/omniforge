@@ -4,12 +4,18 @@ import { ChevronDown, FileText, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { auth } from "@/lib/auth";
 
 import { type Artifact, searchMax } from "./client";
 import { date, size } from "./common";
 
 export function searchable(a: Artifact) {
-  return a.publication_status === "committed" && a.bytes > 0 && a.bytes <= searchMax;
+  return (
+    !(auth.isWorkbench() && /\.pdf$/i.test(a.original_name)) &&
+    a.publication_status === "committed" &&
+    a.bytes > 0 &&
+    a.bytes <= searchMax
+  );
 }
 
 type EvidenceProps = {
@@ -56,9 +62,11 @@ export function Origins({
               multiple
               disabled={disabled}
               accept={
-                review
-                  ? ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json"
-                  : ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
+                auth.isWorkbench()
+                  ? ".txt,.md,.markdown,.csv,.pdf,.log,.jsonl,.ndjson,.json,.html,.htm,.py"
+                  : review
+                    ? ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json"
+                    : ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
               }
               className="h-10 bg-background font-normal"
               onChange={(event) => {
@@ -68,14 +76,18 @@ export function Origins({
             />
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {review ? "UTF-8 text, JSONL, JSON source bundles, HTML or Python" : "UTF-8 text or JSONL"} · {size(limit)}{" "}
-            per file. Capture time remains unknown. Each upload creates a distinct origin.
+            {auth.isWorkbench()
+              ? "UTF-8 text, Markdown, CSV, PDF, JSON, HTML or Python. Use Research for document search"
+              : review
+                ? "UTF-8 text, JSONL, JSON source bundles, HTML or Python"
+                : "UTF-8 text or JSONL"}{" "}
+            · {size(limit)} per file. Capture time remains unknown. Each upload creates a distinct origin.
           </p>
           {!!files.length && (
             <>
               <ul className="max-h-44 space-y-1 overflow-auto text-xs">
-                {files.map((file) => (
-                  <li className="flex gap-2" key={[file.name, file.size, file.lastModified].join("-")}>
+                {files.map((file, index) => (
+                  <li className="flex gap-2" key={[file.name, file.size, file.lastModified, index].join("-")}>
                     <span className="min-w-0 flex-1">{file.name}</span>
                     <span className={file.size > limit ? "text-destructive" : ""}>{size(file.size)}</span>
                   </li>

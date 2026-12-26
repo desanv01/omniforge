@@ -281,7 +281,7 @@ jobs:
         run: |
           uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/review
           uv run --locked --no-sync python -B -m tests.integration.core.group4_review
-          uv sync --locked --extra e5-oidc
+          uv sync --locked --extra e5-oidc --extra workbench
           uv run --locked --no-sync python -B -m unittest discover -s tests/contracts/workbench
           uv run --locked --no-sync python -B -m tests.integration.core.group5_workbench
       - name: Verify bounded legacy case archive batch replay with PostgreSQL

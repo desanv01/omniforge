@@ -96,6 +96,7 @@ func (s *Server) coreRoutes() http.Handler {
 	if s.owner.defense {
 		if s.owner.workbench {
 			register("GET " + workbenchStatusPath)
+			register("POST /api/v1/cases/{id}/workbench/work")
 		}
 		if s.owner.review {
 			const links = "/api/v1/cases/{id}/review/links"

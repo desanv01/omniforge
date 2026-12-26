@@ -41,8 +41,10 @@ def _instant(value):
 def _research_note(record, prior, package, defense, review):
     data = record["data"]
     _require(not record["references"] and record["case_revision"] >= 2)
+    from . import research
+    research.clean(data, _instant(record["created_at"]))
     citation = case_package.Citation.model_validate_json(encoded(
-        {k: v for k, v in data.items() if k != "passage_sha256"}))
+        {k: v for k, v in data.items() if k not in ("passage_sha256", "expires_at")}))
     _require(str(citation.association_id) == data["association_id"])
     origin = next((item for item in package.snapshot.origins if item.id == citation.association_id), None)
     _require(origin is not None and origin.case_id == package.snapshot.case.id
