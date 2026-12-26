@@ -9,6 +9,7 @@ import { ArrowRight, CheckCircle2, ChevronDown, CircleAlert, CircleMinus, Folder
 import { Button } from "@/components/ui/button";
 import { CaseError, type CaseRecord } from "@/features/cases/client";
 import { date, Notice, path, type WorkspaceProps } from "@/features/cases/common";
+import { AccessSettings } from "@/features/workbench/recovery/access";
 
 import { casesReady, type Service, type WorkbenchStatus } from "./status";
 
@@ -140,52 +141,55 @@ export function Home({ api, deny }: WorkspaceProps) {
           </div>
         )}
       </section>
-      <section className="min-w-0 space-y-3 xl:pt-5" aria-labelledby="recent">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="recent" className="font-semibold text-xl tracking-tight">
-            Recent cases
-          </h2>
-          {ready && (
-            <Button asChild>
-              <Link href={path()} prefetch={false}>
-                Open Cases <ArrowRight aria-hidden />
+      <div className="min-w-0 space-y-5 xl:pt-5">
+        <section className="space-y-3" aria-labelledby="recent">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="recent" className="font-semibold text-xl tracking-tight">
+              Recent cases
+            </h2>
+            {ready && (
+              <Button asChild>
+                <Link href={path()} prefetch={false}>
+                  Open Cases <ArrowRight aria-hidden />
+                </Link>
+              </Button>
+            )}
+          </div>
+          <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
+          {ready && !recent && !error && <p role="status">Checking case access…</p>}
+          {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
+          {!ready && !checking && (
+            <p>
+              Case work is paused until the local checks pass.{" "}
+              <Link href={path(true)} className="underline">
+                View historical cases
               </Link>
-            </Button>
+            </p>
           )}
-        </div>
-        <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
-        {ready && !recent && !error && <p role="status">Checking case access…</p>}
-        {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
-        {!ready && !checking && (
-          <p>
-            Case work is paused until the local checks pass.{" "}
-            <Link href={path(true)} className="underline">
-              View historical cases
-            </Link>
-          </p>
-        )}
-        {recent?.items.length === 0 && <p>Open Cases to create your first case or restore a package.</p>}
-        {recent?.partial && <p>Showing recent updates from the first library page. Open Cases to see all pages.</p>}
-        <ul className="divide-y">
-          {recent?.items.map((record) => (
-            <li key={record.id}>
-              <Link
-                href={path(false, record.id)}
-                prefetch={false}
-                className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-offset-2"
-              >
-                <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 font-medium">
-                  {record.title}
-                  <span className="mt-1 block font-normal text-muted-foreground text-xs">
-                    Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
+          {recent?.items.length === 0 && <p>Open Cases to create your first case or restore a package.</p>}
+          {recent?.partial && <p>Showing recent updates from the first library page. Open Cases to see all pages.</p>}
+          <ul className="divide-y">
+            {recent?.items.map((record) => (
+              <li key={record.id}>
+                <Link
+                  href={path(false, record.id)}
+                  prefetch={false}
+                  className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-offset-2"
+                >
+                  <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 font-medium">
+                    {record.title}
+                    <span className="mt-1 block font-normal text-muted-foreground text-xs">
+                      Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
+                    </span>
                   </span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <AccessSettings session={api.sessionId} signal={api.signal} />
+      </div>
     </div>
   );
 }
