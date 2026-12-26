@@ -1,0 +1,191 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import Link from "next/link";
+
+import { ArrowRight, CheckCircle2, ChevronDown, CircleAlert, CircleMinus, Folder, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { CaseError, type CaseRecord } from "@/features/cases/client";
+import { date, Notice, path, type WorkspaceProps } from "@/features/cases/common";
+
+import { casesReady, type Service, type WorkbenchStatus } from "./status";
+
+const stateLabels = {
+  ready: "Ready",
+  unavailable: "Unavailable",
+  unverified: "Unverified",
+  parked: "Parked",
+  disabled: "Disabled",
+  blocked: "Blocked",
+};
+
+function ServiceList({ rows }: { rows: Service[] }) {
+  return (
+    <dl className="divide-y">
+      {rows.map(({ id, label, state, detail, action }) => {
+        const blocked = state === "blocked" || state === "unavailable";
+        const Fallback = blocked ? CircleAlert : CircleMinus;
+        return (
+          <div key={id} className="space-y-1 py-3">
+            <dt className="flex flex-wrap items-center justify-between gap-2 font-medium">
+              {label}
+              <span className="inline-flex items-center gap-1.5 text-xs">
+                {state === "ready" ? (
+                  <CheckCircle2 aria-hidden className="size-4 text-emerald-700 dark:text-emerald-400" />
+                ) : (
+                  <Fallback aria-hidden className="size-4 text-muted-foreground" />
+                )}
+                {stateLabels[state]}
+              </span>
+            </dt>
+            <dd className="leading-relaxed text-muted-foreground">
+              {detail}
+              {action && <span className="block text-foreground">{action}</span>}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function HealthReport({ status }: { status: WorkbenchStatus }) {
+  const local = new Set(["history", "core", "storage", "recovery"]);
+  return (
+    <>
+      <p role="status" className="mt-1 text-muted-foreground text-xs">
+        Checked <time dateTime={status.checked_at}>{date(status.checked_at)}</time>
+        {status.free_mib !== null && <> · {status.free_mib.toLocaleString()} MiB free</>}
+      </p>
+      <ServiceList rows={status.services.filter((row) => local.has(row.id))} />
+      <details className="group border-t pt-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium focus-visible:outline-offset-4">
+          Tools and integrations
+          <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
+        </summary>
+        <ServiceList rows={status.services.filter((row) => !local.has(row.id))} />
+      </details>
+    </>
+  );
+}
+
+export function Home({ api, deny }: WorkspaceProps) {
+  const [checking, setChecking] = useState(true);
+  const [status, setStatus] = useState<WorkbenchStatus>();
+  const [recent, setRecent] = useState<{ items: CaseRecord[]; partial: boolean }>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!checking) return;
+    let active = true;
+    async function refresh() {
+      try {
+        const report = await api.workbenchStatus();
+        if (!active || api.signal.aborted) return;
+        setStatus(report);
+        if (!casesReady(report)) return;
+        const caps = await api.capabilities();
+        if (!active || api.signal.aborted) return;
+        if (caps.features.workbench?.status !== "available" || caps.features.cases?.status !== "available")
+          throw new CaseError("Check the Workbench profile and try again.");
+        const page = await api.list();
+        if (active && !api.signal.aborted) {
+          const items = page.items.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 4);
+          setRecent({ items, partial: !!page.next_cursor });
+        }
+      } catch (failure) {
+        if (!active || api.signal.aborted) return;
+        if (failure instanceof CaseError && [401, 403].includes(failure.status)) return deny(failure.message);
+        setError("Check that the local Workbench services are running, then check again.");
+      } finally {
+        if (active && !api.signal.aborted) setChecking(false);
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+    };
+  }, [api, deny, checking]);
+  const ready = status && casesReady(status) && !error;
+  return (
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
+      <section className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:p-5" aria-labelledby="health">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="health" className="font-semibold text-xl tracking-tight">
+            System health
+          </h2>
+          <Button
+            variant="outline"
+            disabled={checking}
+            onClick={() => {
+              setError("");
+              setStatus(undefined);
+              setRecent(undefined);
+              setChecking(true);
+            }}
+          >
+            <RefreshCw aria-hidden /> Check again
+          </Button>
+        </div>
+        {status && <HealthReport status={status} />}
+        {!status && !error && (
+          <p role="status" className="mt-3">
+            Checking local services…
+          </p>
+        )}
+        {!status && error && (
+          <div className="mt-3">
+            <Notice>System health unavailable. {error}</Notice>
+          </div>
+        )}
+      </section>
+      <section className="min-w-0 space-y-3 xl:pt-5" aria-labelledby="recent">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="recent" className="font-semibold text-xl tracking-tight">
+            Recent cases
+          </h2>
+          {ready && (
+            <Button asChild>
+              <Link href={path()} prefetch={false}>
+                Open Cases <ArrowRight aria-hidden />
+              </Link>
+            </Button>
+          )}
+        </div>
+        <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
+        {ready && !recent && !error && <p role="status">Checking case access…</p>}
+        {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
+        {!ready && !checking && (
+          <p>
+            Case work is paused until the local checks pass.{" "}
+            <Link href={path(true)} className="underline">
+              View historical cases
+            </Link>
+          </p>
+        )}
+        {recent?.items.length === 0 && <p>Open Cases to create your first case or restore a package.</p>}
+        {recent?.partial && <p>Showing recent updates from the first library page. Open Cases to see all pages.</p>}
+        <ul className="divide-y">
+          {recent?.items.map((record) => (
+            <li key={record.id}>
+              <Link
+                href={path(false, record.id)}
+                prefetch={false}
+                className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-offset-2"
+              >
+                <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 font-medium">
+                  {record.title}
+                  <span className="mt-1 block font-normal text-muted-foreground text-xs">
+                    Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
+                  </span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

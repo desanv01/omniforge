@@ -72,13 +72,16 @@ def _investigator_sources(settings, resolver):
 
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
                runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
-               group1_principal_id=None, investigation_runtime=None, defense_owner=None):
+               group1_principal_id=None, investigation_runtime=None, defense_owner=None, workbench_history=None):
     expected_migration = expected_schema(expected_migration)
-    from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION, GROUP4_MIGRATION
+    from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION, GROUP4_MIGRATION, GROUP5_MIGRATION
     investigations = expected_migration == GROUP2_MIGRATION
     if investigations != (investigation_runtime is not None) or (investigations and investigator_resolver is not None):
         raise ValueError("Require the explicit supervised investigation runtime and schema together")
-    review = expected_migration == GROUP4_MIGRATION
+    workbench = expected_migration == GROUP5_MIGRATION
+    if workbench_history is not None and not (workbench and callable(workbench_history)):
+        raise ValueError("History probe requires Workbench")
+    review = workbench or expected_migration == GROUP4_MIGRATION
     defense = review or expected_migration == GROUP3_MIGRATION
     if defense != (defense_owner is not None) or defense and (
             not callable(defense_owner) or investigator_resolver is not None or source_preview_catalog_root is not None
@@ -242,6 +245,12 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 recheck()
                 request.state.check_defense_owner = recheck
                 request.state.defense_schema = expected_migration
+                if workbench and (request.method in ("POST", "PUT", "PATCH") or
+                                  request.scope["route"].name == "read_range"):
+                    from services.api.workbench.health import writable
+                    if not writable(settings.artifact_root):
+                        raise Problem(503, "workbench_storage", "storage",
+                                      "Check evidence storage and free space before saving.")
             return context
         event_principal = paired_principal
 
@@ -332,6 +341,9 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 features["review"] = Capability(
                     status="available" if available else "unverified",
                     reason="Link existing page and source passages within this case.")
+            if workbench:
+                features["workbench"] = Capability(status="available" if available else "unverified",
+                                                   reason="Local Workbench with separate service checks.")
             return case_workspace.WorkspaceCapabilities(features=features, upload_limit=settings.upload_limit)
         return Capabilities(features=features)
 
@@ -348,6 +360,9 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             options["review_edition"] = True
             from services.api.review import routes as review_routes
             review_routes.mount(app, engine, settings.artifact_root, event_principal)
+        if workbench:
+            from services.api.workbench import health as system
+            system.mount(app, engine, settings.artifact_root, event_principal, health, workbench_history)
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")

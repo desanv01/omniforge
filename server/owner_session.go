@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ type ownerSessions struct {
 	mu        sync.Mutex
 	defense   bool
 	review    bool
+	workbench bool
 	active    *ownerSession
 	profile   string
 	pair      *corePairing
@@ -49,9 +51,11 @@ type ownerSession struct {
 type ownerSessionKey struct{}
 
 func newOwnerSessions(profile string) *ownerSessions {
+	workbench := os.Getenv("OMNIFORGE_WORKBENCH") == "1"
 	o := &ownerSessions{
 		profile: profile, pair: loadCorePairing(profile),
-		defense: defenseRequested(), review: os.Getenv("OMNIFORGE_REVIEW") == "1",
+		defense: defenseRequested(), review: workbench || os.Getenv("OMNIFORGE_REVIEW") == "1",
+		workbench: workbench,
 	}
 	value := os.Getenv("OMNIFORGE_SETUP_SHA256")
 	if digest, err := hex.DecodeString(value); err == nil && len(digest) == sha256.Size && value == hex.EncodeToString(digest) {
@@ -100,6 +104,13 @@ func ownerSessionCookie(r *http.Request, value string) *http.Cookie {
 // Cookies share a host across ports. Never overwrite or authenticate with an
 // earlier installation's cookie when another edition starts or stops.
 func (o *ownerSessions) cookieName() string {
+	if o.workbench {
+		// Cookies ignore ports. Separate recovery from the primary installation
+		// even when the restored case owner has the same principal ID.
+		root := filepath.Dir(filepath.Dir(o.profile))
+		scope := sha256.Sum256([]byte(root))
+		return "omniforge_workbench_session_" + hex.EncodeToString(scope[:12])
+	}
 	if o.review {
 		return "omniforge_review_session"
 	}
@@ -134,6 +145,11 @@ func (s *Server) issueOwnerSession(w http.ResponseWriter, r *http.Request, verif
 		return
 	}
 	paired := o.pair.current(o.profile)
+	if o.workbench && !paired {
+		o.clearLocked()
+		writeErr(w, 503, "Restart the local application")
+		return
+	}
 	// A stable, public cache partition, distinct from the credential and
 	// generation. The client cannot use this label to select a principal.
 	scope := hmac.New(sha256.New, s.jwtKey)
@@ -286,6 +302,12 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		if !localOwnerRequest(r) || err != nil || query.Has("token") ||
 			len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("X-OmniForge-Principal")) != 0 {
 			coreError(w, 403, "request_rejected", "forbidden", "Use the local application origin")
+			return
+		}
+		// Never admit an unpaired Workbench login or setup after a pairing
+		// change. Authenticated requests recheck and retire the old session.
+		if s.owner.workbench && (p == "/api/auth/init" || p == "/api/auth/login") && !s.owner.pair.current(s.owner.profile) {
+			coreError(w, 503, "pairing_required", "unsupported", "Restart the local application")
 			return
 		}
 		if strings.HasPrefix(p, "/api/auth/") {

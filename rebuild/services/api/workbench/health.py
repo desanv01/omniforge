@@ -1,0 +1,91 @@
+"""On-demand checks for the paired Workbench owner. Never contact a provider."""
+from datetime import datetime, timezone
+import os
+from shutil import disk_usage
+from typing import Literal
+
+from fastapi import Depends, Request
+from pydantic import BaseModel
+
+from services.api import db
+
+# Preserve room for a full import and its staging copy.
+RESERVE_MIB = 256
+
+
+class Service(BaseModel):
+    id: str
+    label: str
+    state: Literal["ready", "unavailable", "unverified", "parked", "disabled", "blocked"]
+    detail: str
+    action: str | None = None
+
+
+class Status(BaseModel):
+    edition: Literal["workbench"] = "workbench"
+    schema_version: Literal[1] = 1
+    revision: str = db.GROUP5_MIGRATION
+    checked_at: datetime
+    free_mib: int | None
+    services: list[Service]
+
+
+def space(root):
+    try:
+        return disk_usage(root).free // (1024 * 1024)
+    except OSError:
+        return None
+
+
+def writable(root):
+    return ((space(root) or 0) >= RESERVE_MIB and
+            all((root / name).is_dir() and os.access(root / name, os.R_OK | os.W_OK)
+                for name in ("staging", "blobs")))
+
+
+def snapshot(health, root, history):
+    state = health()
+    remaining = space(root)
+    available = state.artifacts.ready and remaining is not None and remaining >= RESERVE_MIB
+    past = "unverified"
+    if history is not None:
+        try:
+            past = "ready" if history() is True else "unavailable"
+        except Exception:
+            # Connection errors can contain the private endpoint and username.
+            past = "unavailable"
+    items = []
+
+    def add(key, label, status, detail, action=None):
+        items.append(Service(id=key, label=label, state=status, detail=detail, action=action))
+
+    add("core", "Cases", "ready" if state.database.ready else "unavailable",
+        "Case database matches this build." if state.database.ready else "Cannot verify the case database.",
+        None if state.database.ready else "Stop and reopen this installation. Preserve both stores.")
+    add("history", "History", past,
+        "History database responded." if past == "ready" else "History could not be verified.",
+        None if past == "ready" else "Retry the check. Do not replace the history store.")
+    add("storage", "Local storage", "ready" if available else "blocked",
+        "Evidence folders are accessible." if available else "The write reserve or artifact folders are unavailable.",
+        None if available else "Check folder access and leave at least 256 MiB free before writing.")
+    add("search", "Evidence search", "ready" if available and state.database.ready else "blocked",
+        "Exact lookup in the selected case." if available and state.database.ready else "Check cases and storage.")
+    add("recovery", "Verified backup", "unverified", "No verified restoration on record.",
+        "Keep this installation and its data together.")
+    add("tasks", "Local tasks", "disabled", "No task runtime is configured.")
+    add("browser", "Recorded evidence", "ready" if available and state.database.ready else "blocked",
+        "Supplied material only. No connected browser check.")
+    add("ide", "Project editor", "disabled", "Optional IDE is off.")
+    add("lab", "Practice lab", "disabled", "Optional lab is off.")
+    add("ai", "Investigations", "parked", "AI calls are disabled in this edition.")
+    add("integrations", "Connections", "disabled", "No connected sources or deliveries.")
+    add("telemetry", "Telemetry export", "disabled", "No diagnostics are transmitted.")
+    return Status(checked_at=datetime.now(timezone.utc), free_mib=remaining, services=items)
+
+
+def mount(app, engine, root, authenticated, health, history):
+    @app.get("/api/v1/workbench/status", response_model=Status, operation_id="workbench_status")
+    def status(request: Request, context=Depends(authenticated)):
+        result = snapshot(health, root, history)
+        request.state.check_defense_owner()
+        return result

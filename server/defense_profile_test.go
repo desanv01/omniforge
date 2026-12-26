@@ -31,7 +31,7 @@ func defenseFixture(t *testing.T) *Server {
 func offlineFixture(t *testing.T, review bool) *Server {
 	t.Helper()
 	t.Setenv("OMNIFORGE_DEFENSE", "1")
-	for _, key := range []string{"OMNIFORGE_INVESTIGATIONS", "OMNIFORGE_DEFENSE_HISTORY_ONLY", "OMNIFORGE_REVIEW"} {
+	for _, key := range []string{"OMNIFORGE_INVESTIGATIONS", "OMNIFORGE_DEFENSE_HISTORY_ONLY", "OMNIFORGE_REVIEW", "OMNIFORGE_WORKBENCH"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)

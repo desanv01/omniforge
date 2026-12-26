@@ -5,9 +5,11 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { FolderKanban, History } from "lucide-react";
+import { FolderKanban, History, House } from "lucide-react";
 
 import { detection } from "@/features/detection/api";
+import { Home } from "@/features/workbench/health/home";
+import { casesReady } from "@/features/workbench/health/status";
 import { auth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
@@ -18,9 +20,10 @@ import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
 import { Workspace } from "./workspace";
 
-type View = { historical: boolean; id: string | null };
+type View = { historical: boolean; home: boolean; id: string | null };
 export function SessionView({
   historical = false,
+  home = false,
   id,
   children,
 }: Partial<View> & { children?: (props: WorkspaceProps) => ReactNode }) {
@@ -60,6 +63,12 @@ export function SessionView({
           );
         current = session;
         let can_write = true;
+        if (defenseWorkspace && auth.isWorkbench() && !home) {
+          const probe = client(signal, session);
+          const status = await probe.workbenchStatus();
+          if (!casesReady(status) || (await probe.capabilities()).features.workbench?.status !== "available")
+            throw new CaseError("Case work is paused. Open Home to check System health.");
+        }
         if (defenseCase) {
           const probe = client(signal, session);
           await probe.getCase(defenseCase);
@@ -115,7 +124,7 @@ export function SessionView({
       window.removeEventListener("pageshow", recheck);
       document.removeEventListener("visibilitychange", recheck);
     };
-  }, [historical, id, deny, error, standalone]);
+  }, [historical, home, id, deny, error, standalone]);
   useLayoutEffect(() => {
     if (content.current) content.current.hidden = checking;
   });
@@ -151,15 +160,16 @@ export function SessionView({
   if (historical)
     return id ? <HistoricalDetail api={api} deny={deny} id={id} /> : <HistoricalList api={api} deny={deny} />;
   if (!id && !auth.isDefense()) return <Library api={api} deny={deny} />;
+  function view(active: Client) {
+    if (home) return <Home key={accessVersion} api={active} deny={deny} />;
+    if (id) return <Workspace key={version} api={active} deny={deny} id={id} accessVersion={accessVersion} />;
+    return <Library api={active} deny={deny} accessVersion={accessVersion} />;
+  }
   return (
     <>
       {checking && <p role="status">Checking case access…</p>}
       <div ref={content} hidden={checking}>
-        {id ? (
-          <Workspace key={version} api={api} deny={deny} id={id} accessVersion={accessVersion} />
-        ) : (
-          <Library api={api} deny={deny} accessVersion={accessVersion} />
-        )}
+        {view(api)}
       </div>
     </>
   );
@@ -170,6 +180,8 @@ export function Cases() {
   const source = params.get("source");
   const historical = source === "historical";
   const id = params.get("id");
+  const home = auth.isWorkbench() && source === null && id === null && params.get("view") !== "detection";
+  const workspaceLabel = auth.isWorkbench() ? "Cases" : "New workspace";
   const valid =
     (historical || source === "core" || (source === null && id === null)) &&
     params.getAll("source").length <= 1 &&
@@ -178,29 +190,44 @@ export function Cases() {
   return (
     <div className="mx-auto max-w-6xl space-y-5 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-        <h1 className="font-semibold text-2xl tracking-tight">Cases</h1>
+        <h1 className="font-semibold text-2xl tracking-tight">{home ? "Home" : "Cases"}</h1>
         <nav aria-label="Case source" className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+          {auth.isWorkbench() && (
+            <Link
+              href="/cases/"
+              aria-current={home ? "page" : undefined}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 font-medium text-sm",
+                home ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <House className="size-4" aria-hidden />
+              Home
+            </Link>
+          )}
           {[false, true].map((history) => {
             const Icon = history ? History : FolderKanban;
             return (
               <Link
                 key={String(history)}
                 href={path(history)}
-                aria-current={historical === history ? "page" : undefined}
+                aria-current={!home && historical === history ? "page" : undefined}
                 className={cn(
                   "inline-flex items-center gap-1.5 rounded-md px-2.5 py-2 font-medium text-sm",
-                  history === historical ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  !home && history === historical
+                    ? "bg-background shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <Icon className="size-4" aria-hidden />
-                {history ? "Historical" : "New workspace"}
+                {history ? "Historical" : workspaceLabel}
               </Link>
             );
           })}
         </nav>
       </div>
       {valid ? (
-        <SessionView key={`${source}/${id}`} historical={historical} id={id} />
+        <SessionView key={`${source}/${id}/${home}`} historical={historical} home={home} id={id} />
       ) : (
         <Notice>Invalid case link. Choose a source above to open its library.</Notice>
       )}

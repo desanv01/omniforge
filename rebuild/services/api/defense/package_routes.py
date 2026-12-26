@@ -94,7 +94,7 @@ def _capture(log, journal):
     package = case_restore.read_package(log.conn, log.session.root, case)
     history = journal.restored_history(log.case_id, conn=log.conn)
     result = replace(package, history=history), archive.export(log)
-    if log.session.schema != db.GROUP4_MIGRATION:
+    if log.session.schema not in (db.GROUP4_MIGRATION, db.GROUP5_MIGRATION):
         return result
     from services.api.review import portable
     workspace = _Supplement(log.session, log.case_revision, None).workspace(log.conn)
@@ -109,7 +109,7 @@ def _export(engine, root, context, request, case_id, revision, expected=None):
                 store.stale()
             captured = _capture(log, history)
         # Parsing, reproducibility checks and serialization hold no case lock.
-        if session.schema == db.GROUP4_MIGRATION:
+        if session.schema in (db.GROUP4_MIGRATION, db.GROUP5_MIGRATION):
             from services.api.review import envelope
             data, summary = envelope.prepare(*captured[:3])
             # The download token is scoped to this preview. Neither the session
