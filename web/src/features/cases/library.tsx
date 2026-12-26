@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -44,11 +44,13 @@ const packageLabels = {
   "omniforge-case-v2": "Investigations · v2",
   "omniforge-case-v3": "Defense recovery · v3",
   "omniforge-case-v4": "Review recovery · v4",
+  "omniforge-case-v5": "Workbench recovery · v5",
 };
 
 function PackageReview({ review, bytes, reviewEnabled }: { review: Preview; bytes: number; reviewEnabled: boolean }) {
-  const v4 = review.format === "omniforge-case-v4";
-  const recovery = v4 || review.format === "omniforge-case-v3";
+  const v5 = review.format === "omniforge-case-v5";
+  const hasReview = v5 || review.format === "omniforge-case-v4";
+  const recovery = hasReview || review.format === "omniforge-case-v3";
   const version = review.format ? packageLabels[review.format] : "Earlier case package";
   const history = review.contains_investigation_history ?? review.format === "omniforge-case-v2";
   return (
@@ -85,19 +87,31 @@ function PackageReview({ review, bytes, reviewEnabled }: { review: Preview; byte
       ) : (
         <p>This package omits Defense history, including comparisons, decisions and operation summaries.</p>
       )}
-      {v4 && (
+      {hasReview && (
         <div className="space-y-1">
           <p>Review history · {review.review_bytes} bytes</p>
           <p>
             Saved records · {review.review_entries} · Evidence links · {review.review_links}
           </p>
           <p>
-            Activity receipts · {review.review_activity} · Private drafts excluded · {review.excluded_drafts}
+            Activity receipts · {review.review_activity} · {v5 ? "Review drafts excluded" : "Private drafts excluded"} ·{" "}
+            {review.excluded_drafts}
           </p>
           <p className="font-mono text-xs">Review SHA-256 · {review.review_sha256}</p>
         </div>
       )}
-      {reviewEnabled && !v4 && <p>This earlier format contains no Review history.</p>}
+      {reviewEnabled && !hasReview && <p>This earlier format contains no Review history.</p>}
+      {v5 && (
+        <div className="space-y-1">
+          <p>Workbench history · {review.workbench_bytes} bytes</p>
+          <p>
+            Saved records · {review.workbench_entries} · Generation {review.workbench_generation}
+          </p>
+          <p>Workbench drafts excluded · {review.workbench_excluded_drafts}</p>
+          <p className="font-mono text-xs">Workbench SHA-256 · {review.workbench_sha256}</p>
+        </div>
+      )}
+      {auth.isWorkbench() && !v5 && <p>This format has no Workbench section.</p>}
       <p>
         {history
           ? "Saved investigation history is preserved as a record. No AI actions resume."
@@ -133,6 +147,32 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   const [file, setFile] = useState<File>();
   const [review, setReview] = useState<Preview>();
   const [confirmed, setConfirmed] = useState(false);
+  const packageRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (mode !== "restore") return;
+    // Retain the selected file, never the preview or its approval, across
+    // access checks. Late reads cannot repopulate the prior destination.
+    function retire() {
+      packageRequest.current?.abort();
+      packageRequest.current = null;
+      setReview(undefined);
+      setConfirmed(false);
+    }
+    const hide = () => {
+      if (document.hidden) retire();
+    };
+    window.addEventListener("focus", retire);
+    window.addEventListener("pagehide", retire);
+    document.addEventListener("visibilitychange", hide);
+    props.api.signal.addEventListener("abort", retire);
+    return () => {
+      packageRequest.current?.abort();
+      window.removeEventListener("focus", retire);
+      window.removeEventListener("pagehide", retire);
+      document.removeEventListener("visibilitychange", hide);
+      props.api.signal.removeEventListener("abort", retire);
+    };
+  }, [mode, props.api.signal]);
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
   const load = useCallback(
@@ -162,6 +202,11 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   const files = caps?.features.artifacts?.status === "available";
   const defense = caps?.features.defense?.status === "available";
   const reviewEnabled = defense && auth.isReview() && caps?.features.review?.status === "available";
+  const workbenchEnabled = reviewEnabled && auth.isWorkbench() && caps?.features.workbench?.status === "available";
+  const restoreUnavailable = auth.isWorkbench() && !workbenchEnabled;
+  const recoveryFormats = reviewEnabled
+    ? "Choose a Review (v4) or Defense (v3) recovery package up to 128 MiB."
+    : "Choose a Defense recovery package (v3) up to 128 MiB.";
   const invalidSize = defense && !!file && (file.size === 0 || file.size > 128 * 1024 * 1024);
   const busy = !!work.busy;
   function change(next: Mode) {
@@ -193,7 +238,11 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             >
               <RefreshCw />
             </Button>
-            <Button variant="outline" disabled={busy || !ready || !files} onClick={() => change("restore")}>
+            <Button
+              variant="outline"
+              disabled={busy || !ready || !files || restoreUnavailable}
+              onClick={() => change("restore")}
+            >
               <ArchiveRestore />
               Restore package
             </Button>
@@ -205,6 +254,9 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
         )}
       </div>
       {caps && <Services caps={caps} />}
+      {caps && restoreUnavailable && (
+        <Notice>Case recovery is unavailable. Check System health on Home, then refresh the library.</Notice>
+      )}
       {caps?.features.cases?.status && caps.features.cases.status !== "available" && (
         <Notice retry={() => load([])}>Case storage is unavailable. Check the local profile or open Historical.</Notice>
       )}
@@ -271,9 +323,9 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             {defense && (
               <div className="mt-3 space-y-2 text-sm">
                 <p>
-                  {reviewEnabled
-                    ? "Choose a Review (v4) or Defense (v3) recovery package up to 128 MiB."
-                    : "Choose a Defense recovery package (v3) up to 128 MiB."}{" "}
+                  {workbenchEnabled
+                    ? "Choose a Workbench (v5), Review (v4) or Defense (v3) package up to 128 MiB. The Workbench section is limited to 8 MiB."
+                    : recoveryFormats}{" "}
                   Case and investigation packages (v1 or v2) can be up to 96 MiB.
                 </p>
                 <p className="rounded-lg border p-3">
@@ -342,12 +394,15 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             </Button>
             {review && file ? (
               <Button
-                disabled={busy || !confirmed || invalidSize}
+                disabled={busy || !confirmed || invalidSize || restoreUnavailable}
                 onClick={() =>
                   run("Restoring and checking case…", async (api) => {
-                    const restored = await api.restore(file, review);
+                    const request = new AbortController();
+                    packageRequest.current = request;
+                    const restored = await api.restore(file, review, request.signal);
+                    if (request.signal.aborted) return;
                     const fresh = await api.getCase(restored.id);
-                    if (!api.signal.aborted) router.push(path(false, fresh.id));
+                    if (!api.signal.aborted && !request.signal.aborted) router.push(path(false, fresh.id));
                   })
                 }
               >
@@ -355,13 +410,15 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
               </Button>
             ) : (
               <Button
-                disabled={busy || !file || invalidSize}
+                disabled={busy || !file || invalidSize || restoreUnavailable}
                 onClick={() =>
                   file &&
                   !invalidSize &&
                   run("Checking package…", async (api) => {
-                    const preview = await api.preview(file, defense, reviewEnabled);
-                    if (!api.signal.aborted) {
+                    const request = new AbortController();
+                    packageRequest.current = request;
+                    const preview = await api.preview(file, defense, reviewEnabled, request.signal);
+                    if (!api.signal.aborted && !request.signal.aborted && !document.hidden) {
                       setConfirmed(false);
                       setReview(preview);
                     }

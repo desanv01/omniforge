@@ -172,6 +172,9 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const busy = !!work.busy;
   const blocked = busy || !limit;
   const canWrite = props.api.canWrite;
+  const reviewPackage = auth.isWorkbench()
+    ? "Use Report & recovery to preview a redacted summary or a private v4 or v5 package with saved case history."
+    : "Use Report & recovery to preview a redacted summary or a private v4 package with Defense and Review history.";
   const incomplete =
     state.partial || origins.some((a) => a.publication_status !== "committed") || notes.some((n) => !n.resolved);
   function upload() {
@@ -317,7 +320,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           {auth.isDefense() && (
             <strong className="mt-1 block text-foreground">
               {auth.isReview()
-                ? "Use Report & recovery to preview a redacted summary or a private v4 package with Defense and Review history."
+                ? reviewPackage
                 : "The standard v1 package omits Defense history. Use Detection recovery to preserve it."}
             </strong>
           )}
@@ -378,7 +381,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           </Button>
         )}
       </fieldset>
-      {reviewing && !state.review && <Notice>Review is unavailable. Check the local Review profile.</Notice>}
+      {reviewing && !state.review && <Notice>Review is unavailable. Check the local installation.</Notice>}
       {reviewing && state.review && (
         <Review
           {...props}

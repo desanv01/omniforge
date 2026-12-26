@@ -1,4 +1,4 @@
-import { matchesCase, prepareReport, recoveryDetails, renderReport, report } from "./reports-data.ts";
+import { matchesCase, prepareReport, recoveryDetails, renderReport, report, workbenchDetails } from "./reports-data.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -119,4 +119,39 @@ test("refuse legacy, mismatched, excessive or malformed export previews", () => 
   ]) {
     assert.equal(recoveryDetails.safeParse({ ...recovery, ...change }).success, false);
   }
+});
+
+test("Workbench v5 preserves every Review field and identifies excluded drafts separately", () => {
+  const summary = {
+    ...recovery,
+    format: "omniforge-case-v5",
+    package_bytes: 5100,
+    workbench_entries: 3,
+    workbench_generation: 3,
+    workbench_bytes: 1800,
+    workbench_sha256: "d".repeat(64),
+    workbench_excluded_drafts: 4,
+  };
+  assert.deepEqual(workbenchDetails.parse(summary), summary);
+  assert.equal(recoveryDetails.safeParse(summary).success, false);
+  assert.equal(workbenchDetails.safeParse(recovery).success, false);
+  for (const key of Object.keys(summary)) {
+    const candidate = { ...summary };
+    delete candidate[key];
+    assert.equal(workbenchDetails.safeParse(candidate).success, false, key);
+  }
+  for (const change of [
+    { workbench_generation: 2 },
+    { workbench_entries: -1 },
+    { workbench_bytes: 0 },
+    { workbench_bytes: (8 << 20) + 1, package_bytes: 10 << 20 },
+    { package_bytes: 128 * 1024 * 1024 + 1 },
+    { package_bytes: 3468 },
+    { workbench_sha256: "unverified" },
+    { workbench_excluded_drafts: -1 },
+    { workbench_excluded_drafts: 2 ** 53 },
+    { review_entries: 479 },
+    { revision: 4 },
+  ]) assert.equal(workbenchDetails.safeParse({ ...summary, ...change }).success, false);
+  assert.equal(workbenchDetails.safeParse({ ...summary, workbench_bytes: 8 << 20, package_bytes: 10 << 20 }).success, true);
 });

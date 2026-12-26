@@ -76,9 +76,8 @@ export type ReportFile = Awaited<ReturnType<typeof prepareReport>>;
 
 // Cases validates the shared package contract. Review requires every v4 field
 // even when all counts are zero. Legacy packages remain import-only here.
-export const recoveryDetails = z
+const sharedDetails = z
   .object({
-    format: z.literal("omniforge-case-v4"),
     case_id: z.string().min(1),
     title: z.string(),
     revision: z.int().positive(),
@@ -124,7 +123,27 @@ export const recoveryDetails = z
       p.base_bytes + p.appendix_bytes + p.review_bytes < p.package_bytes,
   );
 
-export type Details = z.infer<typeof recoveryDetails>;
+export const recoveryDetails = sharedDetails.safeExtend({ format: z.literal("omniforge-case-v4") });
+export const workbenchDetails = sharedDetails
+  .safeExtend({
+    format: z.literal("omniforge-case-v5"),
+    workbench_entries: count,
+    workbench_generation: count,
+    workbench_bytes: z
+      .int()
+      .positive()
+      .max(8 << 20),
+    workbench_sha256: hash,
+    workbench_excluded_drafts: count,
+  })
+  .refine(
+    (p) =>
+      p.workbench_entries === p.workbench_generation &&
+      p.workbench_entries < p.workbench_bytes &&
+      p.base_bytes + p.appendix_bytes + p.review_bytes + p.workbench_bytes < p.package_bytes,
+  );
+
+export type Details = z.infer<typeof recoveryDetails> | z.infer<typeof workbenchDetails>;
 
 export function matchesCase(p: Details, item: { id: string; title: string; revision: number }) {
   return p.case_id === item.id && p.title === item.title && p.revision === item.revision;

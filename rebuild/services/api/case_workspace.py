@@ -156,7 +156,7 @@ def _download(engine, root, context, case_id, expected_revision, *, report=False
     })
 
 
-def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, defense=False, review_edition=False):
+def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, defense=False, review_edition=False, workbench=False):
     def no_journal():
         return None
 
@@ -201,7 +201,7 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, def
 
     if defense:
         from services.api.defense import package_routes
-        package_routes.mount(app, engine, root, principal, idem, save_idem, package_schema, review_edition=review_edition)
+        package_routes.mount(app, engine, root, principal, idem, save_idem, package_schema, review_edition=review_edition, workbench=workbench)
         return
 
     @app.post("/api/v1/cases/restore/preview", response_model=archive.Preview,

@@ -98,7 +98,7 @@ function Consent({
         </>
       )}
       <p className="font-medium">
-        Review history requires v4 recovery. Earlier packages cannot preserve it. Keep this local profile.
+        Review history requires recovery format v4 or later. Keep this local profile until you verify a restore.
       </p>
       <p className="font-mono text-muted-foreground text-xs">Approval SHA-256 {digest}</p>
       <div className="flex flex-wrap gap-2">

@@ -12,6 +12,7 @@ import {
   saveFile,
 } from "@/features/cases/client";
 import { size } from "@/features/cases/common";
+import { auth } from "@/lib/auth";
 
 import {
   type Details,
@@ -21,6 +22,7 @@ import {
   type ReportFile,
   recoveryDetails,
   report,
+  workbenchDetails,
 } from "./reports-data";
 import type { Stage } from "./stage-client";
 
@@ -34,6 +36,7 @@ function changed(): never {
 }
 
 function PackageContents({ value }: { value: Details }) {
+  const v5 = value.format === "omniforge-case-v5";
   const rows = [
     ["Original files", value.artifacts],
     ["File associations", value.associations],
@@ -45,14 +48,21 @@ function PackageContents({ value }: { value: Details }) {
     ["Review links", value.review_links],
     ["Activity receipts", value.review_activity],
     ["Review section", size(value.review_bytes)],
+    ...(v5
+      ? [
+          ["Workbench records", value.workbench_entries],
+          ["Workbench generation", value.workbench_generation],
+          ["Workbench section", size(value.workbench_bytes)],
+        ]
+      : []),
   ] as const;
   return (
     <>
       <div className="space-y-1">
         <h4 className="font-semibold text-base">{value.title}</h4>
         <p>
-          Revision {value.revision} · Package v4 · {size(value.package_bytes)} ({value.package_bytes.toLocaleString()}{" "}
-          bytes)
+          Revision {value.revision} · Package {v5 ? "v5" : "v4"} · {size(value.package_bytes)} (
+          {value.package_bytes.toLocaleString()} bytes)
         </p>
       </div>
       <dl className="grid @2xl:grid-cols-2 gap-x-6 gap-y-1">
@@ -71,13 +81,19 @@ function PackageContents({ value }: { value: Details }) {
             ? "Saved investigation history is included."
             : "There is no saved investigation history in this package."}
         </p>
+        {v5 && (
+          <p>Includes committed Workbench records and their references. Only Workbench can restore this format.</p>
+        )}
         <p className="font-medium">
-          Private drafts excluded · {value.excluded_drafts}. Unsaved edits, credentials, active grants and pending
-          approvals stay out of the package. Restoring activity receipts cannot restart work.
+          {v5 ? "Review drafts excluded" : "Private drafts excluded"} · {value.excluded_drafts}.{" "}
+          {v5 && <>Workbench drafts excluded · {value.workbench_excluded_drafts}. </>}
+          Unsaved edits, credentials, active grants and pending approvals stay out of the package. Restoring activity
+          receipts cannot restart work.
         </p>
       </div>
       <div className="space-y-1 font-mono text-muted-foreground text-xs">
         <p>Review SHA-256 · {value.review_sha256}</p>
+        {v5 && <p>Workbench SHA-256 · {value.workbench_sha256}</p>}
         <p>Package SHA-256 · {value.sha256}</p>
       </div>
     </>
@@ -182,14 +198,33 @@ function Panel({ stage, api, item }: Props) {
           // approved preview. Recheck the grant after the potentially large read.
           const { blob } = await api.downloadRecovery(previous.checked, signal);
           if (!current()) return;
+          if (auth.isWorkbench()) {
+            // Workbench records may change without moving the parent case
+            // revision or the redacted report. Recheck the whole approval.
+            const fresh = await api.reviewRecovery(item.id, item.revision, signal, "review");
+            if (!current()) return;
+            if (
+              fresh.format !== previous.checked.format ||
+              fresh.sha256 !== previous.checked.sha256 ||
+              fresh.confirmation !== previous.checked.confirmation
+            )
+              changed();
+          }
           if (JSON.stringify(await read()) !== previous.scope) changed();
           if (!current()) return;
-          saveFile(blob, "omniforge-recovery-v4.json");
+          saveFile(
+            blob,
+            previous.checked.format === "omniforge-case-v5"
+              ? "omniforge-recovery-v5.json"
+              : "omniforge-recovery-v4.json",
+          );
           setNotice("Package digest verified. Download requested. Keep the file private.");
         } else {
           const checked = await api.reviewRecovery(item.id, item.revision, signal, "review");
           if (!current()) return;
-          const parsed = recoveryDetails.safeParse(checked);
+          const schema =
+            auth.isWorkbench() && checked.format === "omniforge-case-v5" ? workbenchDetails : recoveryDetails;
+          const parsed = schema.safeParse(checked);
           if (!parsed.success || !matchesCase(parsed.data, item)) changed();
           const scope = JSON.stringify(await read());
           if (!current()) return;
@@ -267,6 +302,12 @@ function Panel({ stage, api, item }: Props) {
             <strong>This file is unencrypted.</strong> Anyone with the file can read the original evidence and private
             case history. Save it only to a trusted location.
           </p>
+          {auth.isWorkbench() && (
+            <p>
+              Workbench uses v5 for committed Workbench records and v4 when it preserves all saved history. The
+              Workbench section can use up to 8 MiB within the 128 MiB package limit.
+            </p>
+          )}
         </div>
         <Button
           ref={packageButton}
@@ -313,8 +354,9 @@ function Panel({ stage, api, item }: Props) {
           </section>
         )}
         <p className="max-w-prose text-muted-foreground">
-          To restore, sign in to a separate, empty Review profile. Open Cases, choose Restore package and preview the v4
-          file. Compare the size and package SHA-256 with your trusted copy before confirming.
+          To restore, sign in to a separate, empty {auth.isWorkbench() ? "Workbench" : "Review"} profile. Open Cases,
+          choose Restore package and preview the file. Compare the size and package SHA-256 with your trusted copy
+          before confirming.
         </p>
       </section>
     </div>

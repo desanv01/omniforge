@@ -18,7 +18,7 @@ class OwnerBindingMigrationTests(unittest.TestCase):
         self.assertEqual(migrate.DEFAULT, migrate.JOURNAL)
         self.assertEqual(MIGRATION, '0009_provider_diagnostics')
         self.assertEqual(migrate.TARGETS, (migrate.STABLE, migrate.JOURNAL, migrate.OWNER_BINDING,
-                                           migrate.GROUP1, migrate.GROUP2, migrate.GROUP3, migrate.PREVIEW, migrate.GROUP4, migrate.GROUP5))
+                                           migrate.GROUP1, migrate.GROUP2, migrate.GROUP3, migrate.PREVIEW, migrate.GROUP4, migrate.WORKBENCH, migrate.GROUP5))
         for current, target in ((None, migrate.STABLE), (migrate.STABLE, migrate.STABLE),
                                 (None, migrate.JOURNAL), (migrate.STABLE, migrate.JOURNAL),
                                 (migrate.JOURNAL, migrate.JOURNAL)):
@@ -94,14 +94,16 @@ class OwnerBindingMigrationTests(unittest.TestCase):
         upgrade = tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.OWNER_BINDING, migrate.JOURNAL))
         repeat = tuple(scripts._upgrade_revs(migrate.OWNER_BINDING, migrate.OWNER_BINDING))
         historical = tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.JOURNAL, migrate.STABLE))
-        self.assertEqual(fresh, migrate.HISTORY[:-6])
+        self.assertEqual(fresh, migrate.HISTORY[:-7])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP1, None)),
-                         migrate.HISTORY[:-5])
+                         migrate.HISTORY[:-6])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP2, None)),
-                         migrate.HISTORY[:-4])
+                         migrate.HISTORY[:-5])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP3, None)),
-                         migrate.HISTORY[:-3])
+                         migrate.HISTORY[:-4])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP4, None)),
+                         migrate.HISTORY[:-2])
+        self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.WORKBENCH, None)),
                          migrate.HISTORY[:-1])
         self.assertEqual(tuple(step.revision.revision for step in scripts._upgrade_revs(migrate.GROUP5, None)),
                          migrate.HISTORY)
@@ -133,7 +135,7 @@ class OwnerBindingMigrationTests(unittest.TestCase):
         self.assertEqual(scripts.get_heads(), [authority.SOURCE_HEAD])
         authority.require_migration_graph(scripts)
         steps = tuple(step.revision.revision for step in scripts._upgrade_revs(authority.MIGRATION, None))
-        self.assertEqual(steps, migrate.HISTORY[:-7])
+        self.assertEqual(steps, migrate.HISTORY[:-8])
         self.assertNotIn(migrate.OWNER_BINDING, steps)
         self.assertEqual(tuple(scripts._upgrade_revs(authority.MIGRATION, authority.MIGRATION)), ())
         source = Path(authority.__file__).read_text(encoding='utf-8')
@@ -142,9 +144,10 @@ class OwnerBindingMigrationTests(unittest.TestCase):
 
     def test_authority9_graph_refuses_unknown_branches_extra_parents_and_dependencies(self):
         from tests.integration.core import worker_authority_ci as authority
-        def script(heads, parent=authority.REVIEW, dependency=None):
+        def script(heads, parent=authority.WORKBENCH, dependency=None):
             nodes = {authority.SOURCE_HEAD: SimpleNamespace(revision=authority.SOURCE_HEAD,
                 down_revision=parent, dependencies=dependency),
+                authority.WORKBENCH: SimpleNamespace(revision=authority.WORKBENCH, down_revision=authority.REVIEW, dependencies=None),
                 authority.REVIEW: SimpleNamespace(revision=authority.REVIEW, down_revision=authority.PREVIEW, dependencies=None),
                 authority.PREVIEW: SimpleNamespace(revision=authority.PREVIEW, down_revision=authority.GROUP3, dependencies=None),
                 authority.GROUP3: SimpleNamespace(revision=authority.GROUP3,

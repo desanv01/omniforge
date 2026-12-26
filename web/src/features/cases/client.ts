@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import { recoveryDetails } from "@/features/review/reports-data";
+import { recoveryDetails, workbenchDetails } from "@/features/review/reports-data";
 import { workbenchStatus } from "@/features/workbench/health/status";
+import { auth } from "@/lib/auth";
 import type { DefensiveCase, DefensiveCaseSummary } from "@/lib/defensive-api";
 
 // The embedded Next export builds with web/ as its entire context. Keep these
@@ -88,7 +89,7 @@ const note = z.object({
   resolved: z.boolean(),
 });
 export type Note = z.infer<typeof note>;
-const preview = z.object({
+const preview = z.strictObject({
   case_id: id,
   title: z.string(),
   revision,
@@ -143,8 +144,13 @@ const reviewRecovery = recoveryDetails
   .strict()
   .refine((p) => p.contains_investigation_history === (p.base_format === "omniforge-case-v2"));
 const reviewPreview = z.union([reviewRecovery, defensePreview]);
-const recoveryPreview = z.union([reviewRecovery, recovery]);
-export type RecoveryPreview = z.infer<typeof recoveryPreview>;
+const workbenchRecovery = workbenchDetails
+  .safeExtend({ case_id: id, base_format: recovery.shape.base_format })
+  .strict()
+  .refine((p) => p.contains_investigation_history === (p.base_format === "omniforge-case-v2"));
+const workbenchExport = z.union([workbenchRecovery, reviewRecovery]);
+const workbenchPreview = z.union([workbenchRecovery, reviewPreview]);
+export type RecoveryPreview = z.infer<typeof workbenchExport> | z.infer<typeof recovery>;
 export type Preview =
   | (z.infer<typeof preview> & {
       format?: "omniforge-case-v1" | "omniforge-case-v2";
@@ -183,12 +189,15 @@ export class CaseError extends Error {
 
 function problem(status: number, code?: unknown) {
   if (code === "workbench_storage")
-    return new CaseError("Storage is unavailable. Check System health on Home and leave at least 256 MiB free.", status);
+    return new CaseError(
+      "Storage is unavailable. Check System health on Home and leave at least 256 MiB free.",
+      status,
+    );
   if (code === "review_access_changed")
     return new CaseError("Review access changed. Reload saved links and select both passages again.", status);
   if (code === "review_package_required")
     return new CaseError(
-      "This case requires v4 recovery. Open Review and choose Report & recovery to preview the package.",
+      "Open Review and choose Report & recovery to preview a package that includes all saved history.",
       status,
     );
   if (code === "review_recovery")
@@ -683,15 +692,19 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     ) {
       const active = stop ? AbortSignal.any([signal, stop]) : signal;
       const path = `${base}/${id.parse(caseId)}/recovery-review?expected_revision=${revision.parse(version)}`;
+      const exportSchema = auth.isWorkbench() ? workbenchExport : reviewRecovery;
       const checked =
-        edition === "review" ? await read(active, path, reviewRecovery) : await read(active, path, recovery);
+        edition === "review"
+          ? await read<RecoveryPreview>(active, path, exportSchema)
+          : await read(active, path, recovery);
       verify(checked.case_id === caseId && checked.revision === version);
       active.throwIfAborted();
       return checked;
     },
     async downloadRecovery(checked: RecoveryPreview, stop?: AbortSignal) {
       const active = stop ? AbortSignal.any([signal, stop]) : signal;
-      const pin = recoveryPreview.parse(checked);
+      const exportSchema = auth.isWorkbench() ? workbenchExport : reviewRecovery;
+      const pin = auth.isReview() ? exportSchema.parse(checked) : recovery.parse(checked);
       const path = `${base}/${pin.case_id}/recovery-package?expected_revision=${pin.revision}`;
       const response = await request(active, path, { headers: { "X-OmniForge-Package-SHA256": pin.confirmation } });
       verify(response.headers.get("X-OmniForge-Package-SHA256") === pin.sha256);
@@ -705,16 +718,18 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       active.throwIfAborted();
       return { blob, filename: `recovery-${pin.case_id}.json` };
     },
-    async preview(file: File, defenseEnabled = false, reviewEnabled = false): Promise<Preview> {
+    async preview(file: File, defenseEnabled = false, reviewEnabled = false, stop?: AbortSignal): Promise<Preview> {
+      const active = stop ? AbortSignal.any([signal, stop]) : signal;
       const limit = defenseEnabled ? recoveryMax : packageMax;
       if (file.size === 0 || file.size > limit)
         throw new CaseError(`Choose a case package of up to ${limit / 1048576} MiB.`);
       const sum = await digest(await file.arrayBuffer());
       const options = { method: "POST", body: file, headers: { "Content-Type": "application/json" } };
       const path = `${base}/restore/preview`;
+      const imports = auth.isWorkbench() ? workbenchPreview : reviewPreview;
       const checked: Preview = defenseEnabled
-        ? await read<Preview>(signal, path, reviewEnabled ? reviewPreview : defensePreview, options)
-        : await read(signal, path, preview, options);
+        ? await read<Preview>(active, path, reviewEnabled ? imports : defensePreview, options)
+        : await read(active, path, preview, options);
       verify(
         sum === checked.sha256 &&
           sum === checked.confirmation &&
@@ -722,9 +737,17 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       );
       return checked;
     },
-    restore(file: File, checked: Preview) {
-      return write(signal, owner, "restore", checked.sha256, 0, async (key) => {
-        const restored = await read(signal, `${base}/restore`, record, {
+    restore(file: File, checked: Preview, stop?: AbortSignal) {
+      const active = stop ? AbortSignal.any([signal, stop]) : signal;
+      if (checked.format === "omniforge-case-v5")
+        verify(
+          auth.isWorkbench() &&
+            workbenchRecovery.safeParse(checked).success &&
+            checked.package_bytes === file.size &&
+            checked.confirmation === checked.sha256,
+        );
+      return write(active, owner, "restore", checked.sha256, 0, async (key) => {
+        const restored = await read(active, `${base}/restore`, record, {
           method: "POST",
           body: file,
           headers: {
