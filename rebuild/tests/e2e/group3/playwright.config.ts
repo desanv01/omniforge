@@ -21,7 +21,9 @@ if (
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "*.spec.ts",
+  // The destination test must run alone in a separate empty profile.
+  testMatch: process.env.OF_GROUP3_RESTORE_PATH ? "restore.spec.ts" : "*.spec.ts",
+  testIgnore: process.env.OF_GROUP3_RESTORE_PATH ? [] : ["restore.spec.ts"],
   outputDir: join(root, "group3-browser-" + randomUUID()),
   workers: 1,
   retries: 0,

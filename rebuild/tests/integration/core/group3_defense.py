@@ -178,11 +178,25 @@ def main():
     with cases.profile(root, url, container, cluster) as profile:
         migrate.upgrade(migrate.GROUP3, settings=profile[0], engine=profile[1])
         journey(profile)
-        from tests.integration.core import group3_operations, group3_research, group3_verification
+        from tests.integration.core import group3_operations, group3_recovery, group3_research, group3_verification
         indexed, target = group3_research.journey(profile)
         group3_operations.journey(profile, indexed, target)
-        group3_verification.journey(profile)
-    print("Group 3 committed evidence, scoring, disclosure, history, replay and revocation passed")
+        online = group3_verification.journey(profile)
+        group3_recovery.check_sources(profile, online)
+        group3_recovery.capacity(profile)
+        data, base, saved = group3_recovery.export(profile)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP3, settings=target[0], engine=target[1])
+        group3_recovery.interrupted(target, data)
+        group3_recovery.finish(target, data, base, saved)
+    for history in (False, True):
+        with cases.profile(root, url, container, cluster) as prior:
+            migrate.upgrade(migrate.GROUP3, settings=prior[0], engine=prior[1])
+            repacked = group3_recovery.legacy(prior, history)
+    with cases.profile(root, url, container, cluster) as target:
+        migrate.upgrade(migrate.GROUP3, settings=target[0], engine=target[1])
+        group3_recovery.reimport(target, repacked)
+    print("Group 3 evidence, scoring, disclosure, history, replay, revocation and private recovery passed")
 
 
 if __name__ == "__main__":

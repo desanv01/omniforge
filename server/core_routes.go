@@ -73,6 +73,8 @@ func (s *Server) coreRoutes() http.Handler {
 	register("POST /api/v1/cases/restore/preview")
 	register("POST /api/v1/cases/restore")
 	if s.owner.defense {
+		register("GET /api/v1/cases/{id}/recovery-review", "expected_revision")
+		register("GET /api/v1/cases/{id}/recovery-package", "expected_revision")
 		const root = "/api/v1/cases/{id}/defense/"
 		register("GET " + root + "overview")
 		register("GET " + root + "comparisons/{comparison}")
@@ -150,6 +152,7 @@ func permittedCoreQuery(params url.Values, allowed []string) bool {
 const (
 	defenseRequestLimit  = 2 << 20
 	defenseResponseLimit = 16 << 20
+	recoveryPackageLimit = 128 << 20
 )
 
 func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.Values, defense bool) {
@@ -241,11 +244,16 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		}
 		source = bytes.NewReader(data)
 	}
-	if defense {
+	recovery := s.owner.defense && strings.HasSuffix(r.URL.Path, "/recovery-package")
+	if defense || recovery {
+		limit := int64(defenseResponseLimit)
+		if recovery {
+			limit = recoveryPackageLimit
+		}
 		// A bounded result lets us check the generation after receiving the
 		// complete response, before releasing any rows or download headers.
-		data, err := io.ReadAll(io.LimitReader(source, defenseResponseLimit+1))
-		if err != nil || len(data) > defenseResponseLimit ||
+		data, err := io.ReadAll(io.LimitReader(source, limit+1))
+		if err != nil || int64(len(data)) > limit ||
 			resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength {
 			coreError(w, 502, "core_response_rejected", "internal", "Unexpected core response")
 			return

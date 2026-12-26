@@ -202,22 +202,27 @@ def _readback(conn, root, context, package, *, ai_journal=None):
     return actual
 
 
-def review(engine, root, context, package, fingerprint, *, ai_journal=None):
+def review(engine, root, context, package, fingerprint, *, ai_journal=None, supplement=None):
     with engine.begin() as conn:
         state = _admit_destination(conn, root, context, package, fingerprint,
                                    review=True, ai_journal=ai_journal)
         if state == "committed":
             _readback(conn, root, context, package, ai_journal=ai_journal)
+            if supplement is not None:
+                supplement.verify(conn)
     return package.preview(fingerprint)
 
 
-def restore(engine, root, context, package, fingerprint, key, idem, save_idem, *, ai_journal=None):
+def restore(engine, root, context, package, fingerprint, key, idem, save_idem, *,
+            ai_journal=None, supplement=None):
     principal = context.principal_id
     with engine.begin() as conn:
         state = _admit_destination(conn, root, context, package, fingerprint, ai_journal=ai_journal)
         idem(conn, principal, "case_restore", key, fingerprint)
         if state == "reviewed":
             conn.execute(text("UPDATE case_restore SET state='pending'"))
+    if supplement is not None:
+        supplement.check()
     # A failed or interrupted publication leaves a durable destination reservation.
     # No cases, grants, notes or associations are visible until the second commit.
     try:
@@ -232,8 +237,13 @@ def restore(engine, root, context, package, fingerprint, key, idem, save_idem, *
                     # The new grant, original associations and inert archive
                     # publish together. No AI job or spend is recreated.
                     ai_journal.restore_history(package.snapshot.case.id, package.history, conn=conn)
+                if supplement is not None:
+                    supplement.install(conn)
                 _readback(conn, root, context, package, ai_journal=ai_journal)
                 conn.execute(text("UPDATE case_restore SET state='committed'"))
+            elif supplement is not None:
+                _readback(conn, root, context, package, ai_journal=ai_journal)
+                supplement.verify(conn)
             if replay is None:
                 save_idem(conn, principal, "case_restore", key, fingerprint,
                           package.snapshot.case.model_dump(mode="json"), 201)
@@ -242,4 +252,7 @@ def restore(engine, root, context, package, fingerprint, key, idem, save_idem, *
                       "Restore needs reconciliation. Retry with the same package.", True) from None
     # Check the durable case through another checkout, including exact originals.
     with engine.begin() as conn:
-        return _readback(conn, root, context, package, ai_journal=ai_journal)
+        case = _readback(conn, root, context, package, ai_journal=ai_journal)
+        if supplement is not None:
+            supplement.verify(conn)
+        return case

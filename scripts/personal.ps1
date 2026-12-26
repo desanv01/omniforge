@@ -98,7 +98,7 @@ try {
         Assert-PersonalCommand 'Prepare the new profile'
         [IO.File]::Copy((Join-Path $build 'omniforge.exe'), $binary, $false)
         $start = if ($Action -eq 'PrepareDefense') { 'RunDefense' } else { 'Run' }
-        Write-Host "Prepared. Run the same command with -Action $start. Use setup-code.txt only at first setup."
+        Write-Host "Prepared. Start with -Action $start and the same -ProfileRoot. Omit preparation switches. Use setup-code.txt only at first setup."
     } else {
         $mode = switch ($Action) {
             'HistoryOnly' { 'history-only' }

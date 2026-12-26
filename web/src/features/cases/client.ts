@@ -97,7 +97,53 @@ const preview = z.object({
   sha256: hash,
   confirmation: z.string(),
 });
-export type Preview = z.infer<typeof preview>;
+const recoveryMax = 128 * 1024 * 1024;
+const incoming = preview
+  .extend({
+    format: z.enum(["omniforge-case-v1", "omniforge-case-v2"]),
+    contains_investigation_history: z.boolean(),
+    package_bytes: z
+      .int()
+      .positive()
+      .max(96 * 1024 * 1024),
+  })
+  .strict()
+  .refine((p) => p.contains_investigation_history === (p.format === "omniforge-case-v2"));
+const recovery = preview
+  .extend({
+    format: z.literal("omniforge-case-v3"),
+    base_format: z.enum(["omniforge-case-v1", "omniforge-case-v2"]),
+    package_bytes: z.int().positive().max(recoveryMax),
+    base_bytes: z
+      .int()
+      .positive()
+      .max(96 * 1024 * 1024),
+    appendix_bytes: z
+      .int()
+      .positive()
+      .max(24 * 1024 * 1024),
+    appendix_sha256: hash,
+    defense_entries: z.int().nonnegative().max(512),
+    defense_exposures: z.int().nonnegative(),
+    defense_operations: z.int().nonnegative().max(4096),
+    contains_investigation_history: z.boolean(),
+  })
+  .strict()
+  .refine(
+    (p) =>
+      p.base_bytes + p.appendix_bytes < p.package_bytes &&
+      p.sha256 === p.confirmation &&
+      p.contains_investigation_history === (p.base_format === "omniforge-case-v2"),
+  );
+const defensePreview = z.union([recovery, incoming]);
+export type RecoveryPreview = z.infer<typeof recovery>;
+export type Preview =
+  | (z.infer<typeof preview> & {
+      format?: "omniforge-case-v1" | "omniforge-case-v2";
+      contains_investigation_history?: boolean;
+      package_bytes?: number;
+    })
+  | RecoveryPreview;
 export type HistoryPage = {
   cases: (DefensiveCaseSummary & { finding_id?: string })[] | null;
   total: number;
@@ -575,15 +621,45 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       const prefix = historic ? "defensive-case-" : kind === "investigation-package" ? "investigations-" : "case-";
       saveFile(blob, prefix + caseId + (kind === "report.md" ? ".md" : ".json"));
     },
-    async preview(file: File) {
-      if (file.size === 0 || file.size > packageMax) throw new CaseError("Choose a case package of up to 96 MiB.");
+    async reviewRecovery(caseId: string, version: number, stop?: AbortSignal) {
+      const active = stop ? AbortSignal.any([signal, stop]) : signal;
+      const path = `${base}/${id.parse(caseId)}/recovery-review?expected_revision=${revision.parse(version)}`;
+      const checked = await read(active, path, recovery);
+      verify(checked.case_id === caseId && checked.revision === version);
+      active.throwIfAborted();
+      return checked;
+    },
+    async downloadRecovery(checked: RecoveryPreview, stop?: AbortSignal) {
+      const active = stop ? AbortSignal.any([signal, stop]) : signal;
+      const pin = recovery.parse(checked);
+      const path = `${base}/${pin.case_id}/recovery-package?expected_revision=${pin.revision}`;
+      const response = await request(active, path, { headers: { "X-OmniForge-Package-SHA256": pin.sha256 } });
+      verify(response.headers.get("X-OmniForge-Package-SHA256") === pin.sha256);
+      const blob = await response.blob();
+      active.throwIfAborted();
+      verify(
+        blob.type === "application/json" &&
+          blob.size === pin.package_bytes &&
+          (await digest(await blob.arrayBuffer())) === pin.sha256,
+      );
+      active.throwIfAborted();
+      return { blob, filename: `recovery-${pin.case_id}.json` };
+    },
+    async preview(file: File, defenseEnabled = false): Promise<Preview> {
+      const limit = defenseEnabled ? recoveryMax : packageMax;
+      if (file.size === 0 || file.size > limit)
+        throw new CaseError(`Choose a case package of up to ${limit / 1048576} MiB.`);
       const sum = await digest(await file.arrayBuffer());
-      const checked = await read(signal, `${base}/restore/preview`, preview, {
-        method: "POST",
-        body: file,
-        headers: { "Content-Type": "application/json" },
-      });
-      verify(sum === checked.sha256);
+      const options = { method: "POST", body: file, headers: { "Content-Type": "application/json" } };
+      const path = `${base}/restore/preview`;
+      const checked: Preview = defenseEnabled
+        ? await read(signal, path, defensePreview, options)
+        : await read(signal, path, preview, options);
+      verify(
+        sum === checked.sha256 &&
+          sum === checked.confirmation &&
+          (!defenseEnabled || checked.package_bytes === file.size),
+      );
       return checked;
     },
     restore(file: File, checked: Preview) {
@@ -605,11 +681,11 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
 }
 export type Client = ReturnType<typeof client>;
 
-function saveFile(blob: Blob, name: string) {
+export function saveFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
   link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

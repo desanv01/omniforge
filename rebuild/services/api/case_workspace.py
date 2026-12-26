@@ -68,7 +68,7 @@ def _resolve(conn, root, note):
     return archive.ResolvedNote(**note.model_dump(), resolved=resolved)
 
 
-def _add(conn, root, context, case_id, body, key, idem, save_idem):
+def _add(conn, root, context, case_id, body, key, idem, save_idem, *, defense=False):
     portable_field("note", body.text)
     case = destination.current_case(conn, context, case_id, write=True)
     operation = "note:" + str(case_id)
@@ -99,6 +99,9 @@ def _add(conn, root, context, case_id, body, key, idem, save_idem):
         "created_at": datetime.now(timezone.utc),
     }).mappings().one()
     result = archive.ResolvedNote(**row, resolved=True)
+    if defense:
+        from services.api.defense import base_capacity
+        base_capacity.preflight(conn, case_id, context.principal_id, case.revision)
     conn.execute(text("UPDATE cases SET revision=revision+1,updated_at=now() WHERE id=:id"), {"id": case_id})
     save_idem(conn, context.principal_id, operation, key, fingerprint, result.model_dump(mode="json"), 201)
     return result
@@ -150,7 +153,7 @@ def _download(engine, root, context, case_id, expected_revision, *, report=False
     })
 
 
-def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None):
+def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, defense=False):
     def no_journal():
         return None
 
@@ -163,7 +166,7 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None):
               response_model=archive.ResolvedNote, operation_id="create_case_note")
     def create_note(case_id: UUID, body: archive.NewNote, context=Depends(principal), key: str = key_header):
         with engine().begin() as conn:
-            return _add(conn, root, context, case_id, body, key, idem, save_idem)
+            return _add(conn, root, context, case_id, body, key, idem, save_idem, defense=defense)
 
     @app.get("/api/v1/cases/{case_id}/notes", response_model=archive.NotePage, operation_id="list_case_notes")
     def list_notes(case_id: UUID, context=Depends(principal)):
@@ -190,6 +193,11 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None):
              operation_id="download_case_report", responses={200: {"content": {"text/markdown": {}}}})
     def report(case_id: UUID, context=Depends(principal), expected_revision: int | None = Query(None, ge=1)):
         return _download(engine(), root, context, case_id, expected_revision, report=True)
+
+    if defense:
+        from services.api.defense import package_routes
+        package_routes.mount(app, engine, root, principal, idem, save_idem, package_schema)
+        return
 
     @app.post("/api/v1/cases/restore/preview", response_model=archive.Preview,
               operation_id="review_case_restore", openapi_extra=package_schema)

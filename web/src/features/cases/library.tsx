@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import { currentLibraryPage } from "./access";
 import type { Capabilities, CaseRecord, Preview } from "./client";
-import { date, Feedback, Notice, path, size, useWork, type WorkspaceProps } from "./common";
+import { date, Feedback, Notice, path, ScrollTarget, size, useWork, type WorkspaceProps } from "./common";
 
 function Services({ caps }: { caps: Capabilities }) {
   return (
@@ -37,6 +37,65 @@ function Services({ caps }: { caps: Capabilities }) {
 }
 
 type Mode = "library" | "create" | "restore";
+
+function PackageReview({ review, bytes }: { review: Preview; bytes: number }) {
+  const recovery = review.format === "omniforge-case-v3";
+  const version = recovery
+    ? "Defense recovery · v3"
+    : review.format === "omniforge-case-v2"
+      ? "Investigations · v2"
+      : review.format === "omniforge-case-v1"
+        ? "Case · v1"
+        : "Earlier case package";
+  const history = review.contains_investigation_history ?? review.format === "omniforge-case-v2";
+  return (
+    <section
+      aria-label="Package review"
+      className="min-w-0 space-y-3 rounded-lg bg-muted/70 p-4 text-sm [overflow-wrap:anywhere]"
+    >
+      <div>
+        <p className="text-muted-foreground text-xs">
+          {version} · {bytes} bytes
+        </p>
+        <h4 dir="auto" className="whitespace-pre-wrap font-semibold text-base">
+          {review.title}
+        </h4>
+        <p>
+          Revision {review.revision} · {review.case_id}
+        </p>
+      </div>
+      <p>
+        Origins · {review.associations} · Originals · {review.artifacts} ({review.total_bytes} bytes) · Notes ·{" "}
+        {review.notes}
+      </p>
+      {recovery ? (
+        <div className="space-y-1 border-y py-2">
+          <p>
+            Case data ({review.base_format === "omniforge-case-v2" ? "v2" : "v1"}) · {review.base_bytes} bytes
+          </p>
+          <p>Defense history · {review.appendix_bytes} bytes</p>
+          <p>Saved records · {review.defense_entries}</p>
+          <p>Files marked as reviewed · {review.defense_exposures}</p>
+          <p>Operation summaries · {review.defense_operations}</p>
+          <p className="font-mono text-xs">Defense SHA-256 · {review.appendix_sha256}</p>
+        </div>
+      ) : (
+        <p>This package omits Defense history, including comparisons, decisions and operation summaries.</p>
+      )}
+      <p>
+        {history
+          ? "Saved investigation history is preserved as a record. No AI actions resume."
+          : "No saved investigation history is included."}
+      </p>
+      <p>No profile credentials, access grants or approvals transfer. No jobs restart and no external requests run.</p>
+      <p className="font-mono text-xs">Package SHA-256 · {review.sha256}</p>
+      <p>
+        Check the title, file size and fingerprint against the export you trust. A matching checksum alone cannot
+        identify the sender.
+      </p>
+    </section>
+  );
+}
 
 export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   const accessVersion = props.accessVersion ?? 0;
@@ -85,6 +144,8 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   // permission to list any existing case. A refreshed page gates list actions.
   const ready = caps?.features.cases?.status === "available" && (mode !== "library" || !!records);
   const files = caps?.features.artifacts?.status === "available";
+  const defense = caps?.features.defense?.status === "available";
+  const invalidSize = defense && !!file && (file.size === 0 || file.size > 128 * 1024 * 1024);
   const busy = !!work.busy;
   function change(next: Mode) {
     work.clear();
@@ -183,15 +244,27 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
         </form>
       )}
       {mode === "restore" && (
-        <section className="mx-auto grid max-w-2xl gap-4 rounded-xl border bg-card p-5">
+        <section className="mx-auto grid min-w-0 max-w-2xl gap-4 rounded-xl border bg-card p-5 [overflow-wrap:anywhere]">
           <div>
             <h3 className="font-semibold text-lg">Restore a case</h3>
             <p className="mt-1 text-muted-foreground">
               Sign in to a separate, empty destination profile. Preview checks the package before any case is written.
               The destination owner controls access.
             </p>
+            {defense && (
+              <div className="mt-3 space-y-2 text-sm">
+                <p>
+                  Choose a Defense recovery package (v3, up to 128 MiB) or a case or investigation package (v1 or v2, up
+                  to 96 MiB).
+                </p>
+                <p className="rounded-lg border p-3">
+                  Packages are unencrypted and may contain private originals, notes and decisions. Use a trusted file
+                  and keep it private.
+                </p>
+              </div>
+            )}
           </div>
-          <label htmlFor="case-package" className="grid gap-2 font-medium">
+          <label htmlFor="case-package" className="grid min-w-0 gap-2 font-medium">
             Case package
             <Input
               id="case-package"
@@ -209,20 +282,27 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
           </label>
           {file && (
             <p className="text-muted-foreground text-xs">
-              {file.name} · {size(file.size)} of 96 MiB
+              <bdi>{file.name}</bdi> · {defense ? file.size + " bytes" : size(file.size) + " of 96 MiB"}
             </p>
           )}
+          {invalidSize && <Notice>Choose a nonempty package up to 128 MiB. The v1 and v2 limit is 96 MiB.</Notice>}
           {review && (
             <>
-              <div className="rounded-lg bg-muted/70 p-4">
-                <h4 className="font-medium text-base">{review.title}</h4>
-                <p>
-                  Revision {review.revision} · {review.associations} origins · {review.artifacts} originals ·{" "}
-                  {review.notes} notes · {size(review.total_bytes)}
-                </p>
-                <p className="mt-2 font-mono text-xs">SHA-256 {review.sha256}</p>
-                <p className="mt-2 text-muted-foreground text-sm">{t("packageHint")}</p>
-              </div>
+              {defense && file ? (
+                <ScrollTarget>
+                  <PackageReview review={review} bytes={file.size} />
+                </ScrollTarget>
+              ) : (
+                <div className="rounded-lg bg-muted/70 p-4">
+                  <h4 className="font-medium text-base">{review.title}</h4>
+                  <p>
+                    Revision {review.revision} · {review.associations} origins · {review.artifacts} originals ·{" "}
+                    {review.notes} notes · {size(review.total_bytes)}
+                  </p>
+                  <p className="mt-2 font-mono text-xs">SHA-256 {review.sha256}</p>
+                  <p className="mt-2 text-muted-foreground text-sm">{t("packageHint")}</p>
+                </div>
+              )}
               <label className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -231,7 +311,9 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                   onChange={(e) => setConfirmed(e.target.checked)}
                   disabled={busy}
                 />
-                I confirm this is the intended empty destination profile and want to restore the reviewed package.
+                {defense
+                  ? "I reviewed this unencrypted file, including the case title, size, checksum and omissions. Restore it to this empty destination profile."
+                  : "I confirm this is the intended empty destination profile and want to restore the reviewed package."}
               </label>
             </>
           )}
@@ -241,7 +323,7 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             </Button>
             {review && file ? (
               <Button
-                disabled={busy || !confirmed}
+                disabled={busy || !confirmed || invalidSize}
                 onClick={() =>
                   run("Restoring and checking case…", async (api) => {
                     const restored = await api.restore(file, review);
@@ -254,8 +336,18 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
               </Button>
             ) : (
               <Button
-                disabled={busy || !file}
-                onClick={() => file && run("Checking package…", async (api) => setReview(await api.preview(file)))}
+                disabled={busy || !file || invalidSize}
+                onClick={() =>
+                  file &&
+                  !invalidSize &&
+                  run("Checking package…", async (api) => {
+                    const preview = await api.preview(file, defense);
+                    if (!api.signal.aborted) {
+                      setConfirmed(false);
+                      setReview(preview);
+                    }
+                  })
+                }
               >
                 Preview package
               </Button>

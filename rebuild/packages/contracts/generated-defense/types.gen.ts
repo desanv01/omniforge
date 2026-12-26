@@ -815,6 +815,60 @@ export type Draft = {
 };
 
 /**
+ * EarlierPackage
+ */
+export type EarlierPackage = {
+    /**
+     * Artifacts
+     */
+    artifacts: number;
+    /**
+     * Associations
+     */
+    associations: number;
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Confirmation
+     */
+    confirmation: string;
+    /**
+     * Contains Investigation History
+     */
+    contains_investigation_history: boolean;
+    /**
+     * Format
+     */
+    format: 'omniforge-case-v1' | 'omniforge-case-v2';
+    /**
+     * Notes
+     */
+    notes: number;
+    /**
+     * Package Bytes
+     */
+    package_bytes: number;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Total Bytes
+     */
+    total_bytes: number;
+};
+
+/**
  * ErrorEnvelope
  */
 export type ErrorEnvelope = {
@@ -2590,48 +2644,6 @@ export type WorkspaceCapabilities = {
 /**
  * Preview
  */
-export type ServicesApiCasePackagePreview = {
-    /**
-     * Artifacts
-     */
-    artifacts: number;
-    /**
-     * Associations
-     */
-    associations: number;
-    /**
-     * Case Id
-     */
-    case_id: string;
-    /**
-     * Confirmation
-     */
-    confirmation: string;
-    /**
-     * Notes
-     */
-    notes: number;
-    /**
-     * Revision
-     */
-    revision: number;
-    /**
-     * Sha256
-     */
-    sha256: string;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Total Bytes
-     */
-    total_bytes: number;
-};
-
-/**
- * Preview
- */
 export type ServicesApiDefenseConnectedPreview = {
     /**
      * Available
@@ -2833,6 +2845,88 @@ export type ServicesApiDefenseLocalChecksReceipt = {
     verification?: {
         [key: string]: unknown;
     } | null;
+};
+
+/**
+ * Preview
+ */
+export type ServicesApiDefenseRecoveryPreview = {
+    /**
+     * Appendix Bytes
+     */
+    appendix_bytes: number;
+    /**
+     * Appendix Sha256
+     */
+    appendix_sha256: string;
+    /**
+     * Artifacts
+     */
+    artifacts: number;
+    /**
+     * Associations
+     */
+    associations: number;
+    /**
+     * Base Bytes
+     */
+    base_bytes: number;
+    /**
+     * Base Format
+     */
+    base_format: 'omniforge-case-v1' | 'omniforge-case-v2';
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Confirmation
+     */
+    confirmation: string;
+    /**
+     * Contains Investigation History
+     */
+    contains_investigation_history: boolean;
+    /**
+     * Defense Entries
+     */
+    defense_entries: number;
+    /**
+     * Defense Exposures
+     */
+    defense_exposures: number;
+    /**
+     * Defense Operations
+     */
+    defense_operations: number;
+    /**
+     * Format
+     */
+    format?: 'omniforge-case-v3';
+    /**
+     * Notes
+     */
+    notes: number;
+    /**
+     * Package Bytes
+     */
+    package_bytes: number;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Total Bytes
+     */
+    total_bytes: number;
 };
 
 /**
@@ -3509,13 +3603,13 @@ export type RestoreCasePackageData = {
     };
     headers: {
         /**
-         * Idempotency-Key
-         */
-        'Idempotency-Key': string;
-        /**
          * X-Omniforge-Package-Sha256
          */
         'X-OmniForge-Package-SHA256': string;
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
     };
     path?: never;
     query?: never;
@@ -3651,9 +3745,11 @@ export type ReviewCaseRestoreError = ReviewCaseRestoreErrors[keyof ReviewCaseRes
 
 export type ReviewCaseRestoreResponses = {
     /**
+     * Response Review Case Restore
+     *
      * Successful Response
      */
-    200: ServicesApiCasePackagePreview;
+    200: ServicesApiDefenseRecoveryPreview | EarlierPackage;
 };
 
 export type ReviewCaseRestoreResponse = ReviewCaseRestoreResponses[keyof ReviewCaseRestoreResponses];
@@ -9687,6 +9783,168 @@ export type DownloadCasePackageResponses = {
      */
     200: unknown;
 };
+
+export type DownloadDefenseRecoveryData = {
+    body?: never;
+    headers: {
+        /**
+         * X-Omniforge-Package-Sha256
+         */
+        'X-OmniForge-Package-SHA256': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+    };
+    url: '/api/v1/cases/{case_id}/recovery-package';
+};
+
+export type DownloadDefenseRecoveryErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DownloadDefenseRecoveryError = DownloadDefenseRecoveryErrors[keyof DownloadDefenseRecoveryErrors];
+
+export type DownloadDefenseRecoveryResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type ReviewDefenseRecoveryData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+    };
+    url: '/api/v1/cases/{case_id}/recovery-review';
+};
+
+export type ReviewDefenseRecoveryErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type ReviewDefenseRecoveryError = ReviewDefenseRecoveryErrors[keyof ReviewDefenseRecoveryErrors];
+
+export type ReviewDefenseRecoveryResponses = {
+    /**
+     * Successful Response
+     */
+    200: ServicesApiDefenseRecoveryPreview;
+};
+
+export type ReviewDefenseRecoveryResponse = ReviewDefenseRecoveryResponses[keyof ReviewDefenseRecoveryResponses];
 
 export type DownloadCaseReportData = {
     body?: never;

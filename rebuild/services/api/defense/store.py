@@ -18,6 +18,7 @@ from sqlalchemy import text
 from packages.contracts.export import portable
 from services.api import case_package, case_restore, case_workspace, db
 from services.api.errors import Problem
+from . import portable_metadata, structure_budget
 from .contracts import Origin
 from .engine_inputs import MAX_BYTES, digest, encoded
 
@@ -67,6 +68,23 @@ def metadata(row):
 
 def entry_digest(row, body):
     return digest(["defense-entry-v1", metadata(row), body])
+
+
+def _entry_bytes(kind, title, body):
+    # This includes generated results, even when the draft was already checked.
+    try:
+        if (type(title) is not str or not 1 <= len(title) <= 256 or "\\u0000" in title
+                or type(kind) is not str or type(body) is not dict):
+            raise ValueError()
+        title.encode("utf-8")
+        # Allow for the appendix root and its entries array.
+        portable_metadata.validate({"kind": kind, "title": title, "body": body}, depth=2)
+        return encoded(body)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        pass
+    raise Problem(422, "nonportable_metadata", "validation",
+                  "The title or record contains metadata that cannot be exported. "
+                  "Check the input and generated fields for private paths or reserved terms.")
 
 
 def decode(row):
@@ -176,13 +194,28 @@ class Log:
                 unavailable()
             revision = previous["revision"] + 1
             series, parent_id = previous["series_id"], previous["id"]
-        raw = encoded(body)
+        raw = _entry_bytes(kind, title, body)
+        message(title, "title")
         count, size = self.conn.execute(text("""SELECT count(*),coalesce(sum(octet_length(body)),0)
             FROM defense_entries WHERE case_id=:case"""), {"case": self.case_id}).one()
         if count >= MAX_ENTRIES or revision > 256 or len(raw) > MAX_BODY or size + len(raw) > CASE_BYTES:
             capacity()
+        budget = structure_budget.reserve(MAX_ENTRIES, MAX_OPERATIONS)
+        if size + len(raw) > min(budget):
+            # The case write lock also serializes competing series. Count
+            # stored bytes only, without reconstructing the whole history.
+            prior = self.conn.execute(text("SELECT body FROM defense_entries WHERE case_id=:case"),
+                                      {"case": self.case_id}).scalars()
+            fits = False
+            try:
+                structure_budget.admit((raw, *(bytes(item) for item in prior)), budget)
+                fits = True
+            except ValueError:
+                pass
+            if not fits:
+                capacity()
         row = {"id": key, "case_id": self.case_id, "owner_id": self.owner, "series_id": series,
-               "revision": revision, "parent_id": parent_id, "kind": kind, "title": message(title, "title"),
+               "revision": revision, "parent_id": parent_id, "kind": kind, "title": title,
                "created_at": now, "body": raw}
         row["digest"] = entry_digest(row, body)
         self.conn.execute(text("""INSERT INTO defense_entries
