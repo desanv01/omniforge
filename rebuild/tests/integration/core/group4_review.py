@@ -84,7 +84,7 @@ def recording(http, path, engine):
     work(7, "observe", dict(approval_id=obs["approval_id"], digest=obs["digest"]), status=409)
 
 
-def source_journey(http, path, engine, pin):
+def source_journey(http, path, engine, pin, link):
     access = cases.ok(http.get(path + "/review/links"), 200, "source grant").json()["access_revision"]
 
     def work(version, action, payload, **kwargs):
@@ -129,6 +129,30 @@ def source_journey(http, path, engine, pin):
     for identity in (None, restored):
         cases.require(work(7, "edit_open", dict(source, copy_id=identity))["sha256"] == pin["sha256"],
                       "original digest")
+    asset = work(7, "relation_asset", dict(label="Handbook", aliases=[], provenance="declared",
+                 observed_at=None, freshness="unknown", status="unresolved", reason="Training document"))["id"]
+    left = work(8, "relation_anchor", dict(kind="link", id=link, side="page"))["id"]
+    right = work(9, "relation_anchor", dict(kind="finding", id=scan, finding_id=finding["id"]))["id"]
+    selection = work(10, "relation_select", dict(label="Selected", node_ids=[asset, left, right]))["id"]
+    statement = dict(selection_id=selection, source=asset, target=left, predicate="references",
+                     provenance="declared", status="unresolved", reason="Review both independent observations.",
+                     citations=[dict(id=left, stance="support"), dict(id=right, stance="contradiction")],
+                     valid_from=None, valid_until=None, previous_id=None)
+    edge = work(11, "relation_declare", statement)["id"]
+    query = dict(selection_id=selection, root=asset, radius=1, predicate=None, status=None)
+    view = work(12, "relation_view", query)
+    cases.require(sha256(view["payload"].encode()).hexdigest() == view["reportSha256"]
+                  and edge in view["payload"], "traversal and payload pin")
+    verify = dict(query, reportSha256=view["reportSha256"], report_sha256=view["report_sha256"])
+    work(12, "relation_verify", verify)
+    for key in ("reportSha256", "report_sha256"):
+        work(12, "relation_verify", dict(verify, **{key: "0"*64}), status=409)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM review_locations WHERE record_id=:id"), {"id": right})
+    work(12, "relation_verify", verify, status=409)
+    access = cases.ok(http.get(path + "/review/links"), 200, "new scope").json()["access_revision"]
+    hidden = work(12, "relation_view", query)
+    cases.require(right not in hidden["payload"] and edge not in hidden["payload"], "hidden evidence omitted")
     # Removing access to the deterministic destination must not turn a repeat write into a SQL error.
     for item in [rows[-1], rows[1]]:
         with engine.begin() as conn:
@@ -136,9 +160,9 @@ def source_journey(http, path, engine, pin):
                          {"record": item["id"], "case": path.rsplit("/", 1)[-1]})
         access = cases.ok(http.get(path + "/review/links"), 200, "renew grant").json()["access_revision"]
         if item["kind"] == "decision":
-            work(7, "source_review", dict(decision, revision=2), status=404)
+            work(12, "source_review", dict(decision, revision=2), status=404)
         else:
-            work(7, "source_scan", dict(snapshot_id=snapshot), status=404)
+            work(12, "source_scan", dict(snapshot_id=snapshot), status=404)
 
 
 def journey(profile):
@@ -183,7 +207,7 @@ def journey(profile):
         for route in ("/package", "/recovery-review?expected_revision=3"):
             denied = ok(http.get(path + route), 409, "no lossy package")
             check(b"review_package_required" in denied.content, "explain export limit")
-        source_journey(http, path, engine, source)
+        source_journey(http, path, engine, source, saved["id"])
         attach(http, path, 3, "extra.txt", b"Review ready")
     with client(profile, witness) as http:
         detail = url + "/" + saved["id"]

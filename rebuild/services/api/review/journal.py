@@ -15,7 +15,7 @@ from .store import unavailable
 
 CAP = 16 << 20
 COUNT = 512
-READ = {"edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
+READ = {"relation_options", "relation_view", "relation_verify", "edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
 LIMIT = 9007199254740991
 
 
@@ -129,7 +129,7 @@ class Journal:
     def activity(self, before=None):
         rows = self.sql("""SELECT id,action,status,token,at,seq,deadline<=clock_timestamp() AS expired
             FROM review_actions WHERE case_id=:case AND owner_id=:owner
-            AND grant_id=:grant AND (CAST(:before AS bigint) IS NULL OR seq<:before) ORDER BY seq DESC,id DESC LIMIT 26""",
+            AND left(action,9)<>'relation_' AND grant_id=:grant AND (CAST(:before AS bigint) IS NULL OR seq<:before) ORDER BY seq DESC,id DESC LIMIT 26""",
                         before=before, grant=self.links.access_revision).mappings().all()
         values = [dict(id=str(r["id"]), action=("approval" if r["token"] and r["status"] == "committed" else r["action"]),
                        at=instant(r["at"]),
@@ -272,6 +272,11 @@ def page(j, cursor=None):
 
 
 def visible(j):
+    from . import relations
+    return relations.visible_records(j, _prior_relations(j))
+
+
+def _prior_relations(j):
     from . import edits
     return edits.visible_records(j, _prior_edits(j))
 
@@ -302,6 +307,9 @@ def read_action(j, request, available):
     from . import edits
     if request.action in edits.READS:
         return edits.dispatch(j, request.action, payload)
+    from . import relations
+    if request.action in relations.READS:
+        return relations.dispatch(j, request.action, payload)
     if request.action == "activity":
         fields(payload, "cursor")
         return page(j, payload["cursor"])
@@ -317,6 +325,8 @@ def change(j, action, payload):
     item = j.get(payload["id"], "browser")
     record = identifier(item["id"])
     if action == "remove":
+        from . import relations
+        relations.require_removable(j, record)
         # The tombstone retains sequence and identity only. It carries no submitted bytes.
         j.sql("""UPDATE review_records SET kind='removed',data='{}',digest=:digest
                  WHERE case_id=:case AND id=:id""", id=record, digest=db.digest({}))
@@ -408,6 +418,9 @@ def execute(transaction, request, key, binding, cleanup):
         if previous and action in edits.ACTIONS:
             if action != "edit_discard" and previous["result"]["id"] not in {row["id"] for row in visible(j)}:
                 unavailable()
+        from . import relations
+        if previous and action in relations.ACTIONS:
+            relations.require_visible(j, previous["result"]["id"])
         if previous:
             if action in {"admit", "observe", "archive", "unarchive"}:
                 j.get(previous["result"]["id"], "browser")
@@ -420,6 +433,8 @@ def execute(transaction, request, key, binding, cleanup):
             result = source_links.dispatch(j, action, request.payload)
         elif action in edits.ACTIONS:
             result = edits.dispatch(j, action, request.payload)
+        elif action in relations.ACTIONS:
+            result = relations.dispatch(j, action, request.payload)
         elif action in {"archive", "unarchive", "remove"}:
             result = change(j, action, request.payload)
         else:
