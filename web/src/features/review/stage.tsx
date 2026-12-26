@@ -17,7 +17,7 @@ import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common
 
 import type { EvidenceLink } from "./api";
 import { Browser } from "./browser";
-import { Relationships } from "./relations/workspace";
+import { Relationships, type RelationTarget } from "./relations/workspace";
 import { Reports } from "./reports";
 import { Source } from "./source/catalog";
 import type { DraftMemory } from "./source/editor";
@@ -135,6 +135,7 @@ type StageProps = WorkspaceProps &
     item: CaseRecord;
     origins: Artifact[];
     links: EvidenceLink[];
+    relationTarget?: RelationTarget;
     draft?: ReviewDraft;
     changeDraft: (value?: ReviewDraft) => void;
     accessRevision: string;
@@ -190,7 +191,14 @@ export function ReviewStage(props: StageProps) {
       {data && stage === "Findings" && (
         <Findings stage={{ ...work, data }} draft={props.draft} change={props.changeDraft} />
       )}
-      {data && stage === "Relationships" && <Relationships stage={{ ...work, data }} links={props.links} />}
+      {data && stage === "Relationships" && (
+        <Relationships
+          key={props.relationTarget && `${props.relationTarget.selection}/${props.relationTarget.root}`}
+          stage={{ ...work, data }}
+          links={props.links}
+          relationTarget={props.relationTarget}
+        />
+      )}
       {data && stage === "Activity" && <Activity key={data.version} stage={{ ...work, data }} />}
       {data && stage === "Report & recovery" && (
         <Reports stage={{ ...work, data }} api={props.api} item={props.item} accessRevision={props.accessRevision} />

@@ -11,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Detection } from "@/features/detection/workspace";
 import { Investigation } from "@/features/investigations/investigation";
 import { Review } from "@/features/review/workspace";
+import { Evaluation } from "@/features/workbench/evaluation/evaluation";
+import { Findings } from "@/features/workbench/findings/findings";
 import { Research } from "@/features/workbench/research/research";
 import { auth } from "@/lib/auth";
 
@@ -90,14 +92,35 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
 
 const panels = {
   research: { label: "Research", component: Research },
+  findings: { label: "Findings", component: Findings },
+  evaluation: { label: "Evaluation", component: Evaluation },
 };
 type Panel = keyof typeof panels;
 
-function CasePanel({ api, item, panel }: { api: Client; item: CaseRecord; panel: Panel }) {
+type Relation = { selection: string; root: string };
+
+function CasePanel({
+  api,
+  item,
+  panel,
+  openRelation,
+}: {
+  api: Client;
+  item: CaseRecord;
+  panel: Panel;
+  openRelation: (target: Relation) => void;
+}) {
   const request = useMemo(() => api.workbench(item.id, item.revision), [api, item.id, item.revision]);
   const View = panels[panel].component;
   return (
-    <View caseId={item.id} revision={item.revision} signal={api.signal} request={request} canWrite={api.canWrite} />
+    <View
+      openRelation={openRelation}
+      caseId={item.id}
+      revision={item.revision}
+      signal={api.signal}
+      request={request}
+      canWrite={api.canWrite}
+    />
   );
 }
 
@@ -109,6 +132,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const panel = auth.isWorkbench() && Object.hasOwn(panels, requested) ? (requested as Panel) : undefined;
   const detect = params.get("view") === "detection";
   const reviewing = params.get("view") === "review" && auth.isReview();
+  const [relation, setRelation] = useState<Relation>();
   const [openExports, setOpenExports] = useState(false);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const unsaved = useRef(false);
@@ -117,6 +141,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       return;
     setInvestigate(next === "investigate");
     setOpenExports(exports);
+    setRelation(undefined);
     if (
       panel ||
       Object.hasOwn(panels, next) ||
@@ -418,7 +443,16 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       </fieldset>
       {panel &&
         (state.workbench ? (
-          <CasePanel key={`${panel}/${item.id}/${item.revision}`} api={props.api} item={item} panel={panel} />
+          <CasePanel
+            key={`${panel}/${item.id}/${item.revision}`}
+            api={props.api}
+            item={item}
+            panel={panel}
+            openRelation={(target) => {
+              switchPanel("review");
+              setRelation(target);
+            }}
+          />
         ) : (
           <Notice>Workbench is unavailable. Check this installation.</Notice>
         ))}
@@ -426,7 +460,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       {reviewing && state.review && (
         <Review
           {...props}
-          initialStage={openExports ? "Report & recovery" : undefined}
+          relationTarget={relation}
+          initialStage={relation ? "Relationships" : openExports ? "Report & recovery" : undefined}
           item={item}
           origins={origins}
           limit={limit}

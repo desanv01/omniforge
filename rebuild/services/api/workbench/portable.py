@@ -9,6 +9,15 @@ from services.api.defense.engine_inputs import digest, encoded
 from services.api.errors import Problem
 
 MAX_BYTES = 8 << 20
+# A reversal contains a 1,000-character printable reason (up to 4,000
+# UTF-8 bytes), fixed metadata, UUIDs, one reference and two seals.
+REVERSAL_BYTES = 8192
+
+
+def reversals(rows):
+    return sum((row["kind"] == "promote") - (row["kind"] == "rollback") for row in rows)
+
+
 _INVALID = "Invalid Workbench appendix"
 _FIELDS = {"id", "generation", "case_revision", "kind", "created_at", "references", "data"}
 _ROOT = {"schema_version", "case_id", "case_revision", "generation", "excluded_drafts", "records"}
@@ -78,7 +87,7 @@ def _validate(appendix, package, defense, review, validators):
     _require(type(appendix) is dict and appendix.keys() == _ROOT | {"sha256"})
     raw = encoded(appendix)
     _require(len(raw) <= MAX_BYTES)
-    structure_budget.check(raw)
+    containers, separators = structure_budget.check(raw)
     portable_metadata.validate(appendix)
     _require(_identity(appendix["case_id"]) == case.id and type(appendix["records"]) is list)
     _number(appendix["schema_version"], 1, 1)
@@ -113,6 +122,10 @@ def _validate(appendix, package, defense, review, validators):
         check = registry[row["kind"]]
         _require(check(row, MappingProxyType(prior), package, defense, review) is None)
         prior[row["id"]] = row
+    pending = reversals(prior.values())
+    _require(0 <= pending <= 3 and len(raw) + pending * REVERSAL_BYTES <= MAX_BYTES)
+    _require(containers + pending * 8 <= structure_budget.MAX_CONTAINERS
+             and separators + pending * 64 <= structure_budget.MAX_SEPARATORS)
     return appendix
 
 

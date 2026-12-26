@@ -549,7 +549,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     async upload(item: CaseRecord, file: File, limit: number) {
       if (file.size > limit) throw new CaseError("The file is over the upload limit.");
       const bytes = await file.arrayBuffer();
-      if (!auth.isWorkbench() || !/\.pdf$/i.test(file.name)) decode(new Uint8Array(bytes));
+      if (!auth.isWorkbench() || !/\.(pdf|pcap)$/i.test(file.name)) decode(new Uint8Array(bytes));
       const sha = await digest(bytes);
       return write(
         signal,

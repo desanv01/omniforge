@@ -11,7 +11,7 @@ import { date, size } from "./common";
 
 export function searchable(a: Artifact) {
   return (
-    !(auth.isWorkbench() && /\.pdf$/i.test(a.original_name)) &&
+    !(auth.isWorkbench() && /\.(pdf|pcap)$/i.test(a.original_name)) &&
     a.publication_status === "committed" &&
     a.bytes > 0 &&
     a.bytes <= searchMax
@@ -63,7 +63,7 @@ export function Origins({
               disabled={disabled}
               accept={
                 auth.isWorkbench()
-                  ? ".txt,.md,.markdown,.csv,.pdf,.log,.jsonl,.ndjson,.json,.html,.htm,.py"
+                  ? ".txt,.md,.markdown,.csv,.pdf,.pcap,.log,.jsonl,.ndjson,.json,.html,.htm,.py"
                   : review
                     ? ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json"
                     : ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
@@ -77,7 +77,7 @@ export function Origins({
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
             {auth.isWorkbench()
-              ? "UTF-8 text, Markdown, CSV, PDF, JSON, HTML or Python. Use Research for document search"
+              ? "UTF-8 text, Markdown, CSV, PDF, PCAP metadata, JSON, HTML or Python. Use Research for document search"
               : review
                 ? "UTF-8 text, JSONL, JSON source bundles, HTML or Python"
                 : "UTF-8 text or JSONL"}{" "}

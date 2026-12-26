@@ -210,8 +210,8 @@ class ProjectedRevision(unittest.TestCase):
         from services.api.workbench import journal
         for revision in (9, 99, 999):
             with patch.object(journal, "reserved", return_value=portable.MAX_BYTES), \
-                    patch.object(journal, "capture", side_effect=lambda *args: {"case_revision": args[-1]}):
-                projected = len(journal.encoded({"case_revision": revision + 1}))
+                    patch.object(journal, "capture", side_effect=lambda *args: {"case_revision": args[-1], "records": []}):
+                projected = len(journal.encoded({"case_revision": revision + 1, "records": []}))
                 with patch.object(portable, "MAX_BYTES", projected):
                     journal.preflight_revision(None, None, None, revision)
                 with patch.object(portable, "MAX_BYTES", projected - 1), self.assertRaises(ValueError):

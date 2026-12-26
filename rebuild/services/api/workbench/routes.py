@@ -14,10 +14,10 @@ from services.api.defense import package_routes, store
 from services.api.defense.routes import KEY, body
 from services.api.errors import Problem
 from services.api.review.routes import _locked, _transaction
-from . import documents, journal, portable, research
+from . import documents, evaluation, journal, passive, portable, research
 
-READS = frozenset({"state", "search", "passage"})
-WRITES = frozenset({"index", "research_note", *research.VALIDATORS})
+READS = frozenset({"state", "search", "passage", "inspect", "scenario_preview", "experiment_preview", "suggestions"})
+WRITES = frozenset({"index", "research_note", *research.VALIDATORS, *passive.VALIDATORS, *evaluation.VALIDATORS})
 
 
 class Work(BaseModel):
@@ -104,10 +104,28 @@ def dispatch(links, session, history, scope, check, key, value):
         return len(prior), documents.search(*args, check=check, selected=selected, **options)
     if action == "passage":
         exposed(links, [origins[payload["association_id"]]])
-        return len(prior), research.passage(package, payload)
+        return len(prior), research.passage(links, package, payload)
+    if action == "inspect":
+        research.require(set(payload) == {"association_id", "kind"})
+        source = origins[payload["association_id"]]
+        exposed(links, [source])
+        return len(prior), passive.inspect(source, package.blobs[source.sha256], payload["kind"])
+    if action in ("scenario_preview", "experiment_preview"):
+        if action == "scenario_preview":
+            exposed(links, [origins[payload["association_id"]]])
+        return len(prior), evaluation.preview(action.removesuffix("_preview"), payload, prior, package, defense, review)
+    if action == "suggestions":
+        research.require(set(payload) == {"scope", "query", "choices"})
+        return len(prior), dict(indices=evaluation.apply(prior, **payload), **evaluation.active(prior, payload["scope"]))
 
     now = datetime.now(timezone.utc)
-    kind, data, references = research.propose(action, payload, prior, now)
+    if action in passive.VALIDATORS or action in evaluation.VALIDATORS:
+        if "association_id" in payload:
+            exposed(links, [origins[payload["association_id"]]])
+        propose = passive.propose if action in passive.VALIDATORS else evaluation.propose
+        kind, data, references = propose(action, payload, prior, package, defense, review)
+    else:
+        kind, data, references = research.propose(action, payload, prior, now)
     row = dict(id=str(uuid4()), generation=len(prior) + 1, case_revision=links.revision, kind=kind,
                created_at=now.isoformat(), references=references, data=data)
     journal.commit(links.conn, links.owner_id, package, defense, review, row,

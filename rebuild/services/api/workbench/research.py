@@ -58,13 +58,39 @@ def validate(record, prior, package, defense, review):
     require(encoded(expected) == encoded(data))
 
 
-def passage(package, payload):
+def targets(links, origin, start, end):
+    from services.api.review import journal, relations
+
+    current = journal.Journal(links)
+    relations._safe([links.revision, current.version, origin.revision])
+    graph = relations._Graph(current)
+    result = []
+    for key, row in graph.rows.items():
+        if row["kind"] != "selection":
+            continue
+        members = graph.visible(row)
+        if not members:
+            continue
+        for root, node in members.items():
+            if node["kind"] == "asset":
+                continue
+            proof = graph.rows[root]["data"]["proof"]
+            pin = node["pin"]
+            if (proof["association"] == str(origin.id) and proof["artifact"] == origin.sha256
+                    and pin["start_byte"] <= start < end <= pin["end_byte"]):
+                result.append(dict(selection=key, root=root, label=row["data"]["request"]["label"]))
+    graph.check()
+    return result
+
+
+def passage(links, package, payload):
     require(set(payload) == {"association_id", "start_byte", "end_byte"})
     origin = next(item for item in package.snapshot.origins if str(item.id) == payload["association_id"])
     start, end = payload["start_byte"], payload["end_byte"]
     require(type(start) is int and type(end) is int and 0 <= start < end <= origin.bytes and end - start <= 1 << 20)
     data = package.blobs[origin.sha256][start:end]
-    return {"text": data.decode("utf-8"), "passage_sha256": sha256(data).hexdigest()}
+    return {"text": data.decode("utf-8"), "passage_sha256": sha256(data).hexdigest(),
+            "targets": targets(links, origin, start, end)}
 
 
 VALIDATORS = {kind: validate for kind in ("research_correction", "research_delete", "research_expire")}

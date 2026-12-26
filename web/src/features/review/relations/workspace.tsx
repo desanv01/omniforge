@@ -23,6 +23,8 @@ import {
 } from "./graph";
 import { Asset, Declare, label, Pin, picker, Selection } from "./inputs";
 
+export type RelationTarget = { selection: string; root: string };
+
 function Endpoint({ node }: { node: Graph["nodes"][number] }) {
   return (
     <div className="min-w-0 space-y-1 border-l-2 pl-3">
@@ -233,16 +235,18 @@ function Projection({
   stage,
   catalog,
   nodes,
+  initialRoot,
 }: {
   stage: Stage;
   catalog: Options["selections"][number];
   nodes: Option[];
+  initialRoot?: string;
 }) {
   const selection = catalog.id;
   const [specific, setSpecific] = useState(catalog.edge_ids.at(-1) ?? "");
   const [scope, setScope] = useState<Query>({
     selection_id: selection,
-    root: nodes[0].id,
+    root: initialRoot ?? nodes[0].id,
     radius: 1,
     predicate: null,
     status: null,
@@ -289,6 +293,11 @@ function Projection({
     <div className="min-w-0 space-y-4">
       {!prior && (
         <>
+          {initialRoot === scope.root && !value && (
+            <p role="status">
+              The start item contains your Research passage. Choose Show relationships to verify this view.
+            </p>
+          )}
           <fieldset disabled={!!stage.busy} className="grid min-w-0 gap-2 md:grid-cols-2 xl:grid-cols-4">
             <label className="grid min-w-0 gap-1">
               Start item
@@ -397,7 +406,15 @@ function Projection({
   );
 }
 
-export function Relationships({ stage, links }: { stage: Stage; links: EvidenceLink[] }) {
+export function Relationships({
+  stage,
+  links,
+  relationTarget,
+}: {
+  stage: Stage;
+  links: EvidenceLink[];
+  relationTarget?: RelationTarget;
+}) {
   const [catalog, setCatalog] = useState<{ version: number; data: Options }>();
   const [chosen, setChosen] = useState<string>();
   const visible = catalog?.version === stage.data.version ? catalog.data : undefined;
@@ -411,18 +428,36 @@ export function Relationships({ stage, links }: { stage: Stage; links: EvidenceL
     });
   }, [stage, visible]);
   if (!visible) return null;
-  const selection = visible.selections.find((row) => row.id === chosen) ?? visible.selections.at(-1);
+  // A Research destination is a hint only. Never substitute the latest selection for a missing passage.
+  const target = chosen ? undefined : relationTarget;
+  const requested =
+    target &&
+    visible.selections.find(
+      (row) =>
+        row.id === target.selection &&
+        row.node_ids.includes(target.root) &&
+        visible.nodes.some((node) => node.id === target.root && node.kind !== "asset"),
+    );
+  const selection = target
+    ? requested
+    : (visible.selections.find((row) => row.id === chosen) ?? visible.selections.at(-1));
   const nodes = visible.nodes.filter((node) => selection?.node_ids.includes(node.id));
   return (
     <div key={stage.data.version} className="min-w-0 space-y-5">
-      {selection && !!nodes.length && (
+      {target && !requested && (
+        <Notice>
+          This Research passage is no longer available in the requested selection. Check access or choose another
+          selection.
+        </Notice>
+      )}
+      {!!visible.selections.length && (
         <>
           <label className="grid min-w-0 gap-1">
             Saved selection
             <select
               className={picker}
               disabled={!!stage.busy}
-              value={selection.id}
+              value={selection?.id ?? ""}
               onChange={(event) => {
                 const id = event.target.value;
                 stage.inspect("Rechecking the selected scope…", async (request, signal) => {
@@ -434,6 +469,11 @@ export function Relationships({ stage, links }: { stage: Stage; links: EvidenceL
                 });
               }}
             >
+              {!selection && (
+                <option value="" disabled>
+                  Choose a selection
+                </option>
+              )}
               {visible.selections.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.label} · {row.id.slice(0, 8)}
@@ -441,10 +481,14 @@ export function Relationships({ stage, links }: { stage: Stage; links: EvidenceL
               ))}
             </select>
           </label>
-          <Projection key={selection.id} stage={stage} catalog={selection} nodes={nodes} />
+          {selection && !!nodes.length && (
+            <Projection key={selection.id} stage={stage} catalog={selection} nodes={nodes} initialRoot={target?.root} />
+          )}
         </>
       )}
-      {!selection && <p>Create a selection from assets and pinned passages to review their relationships.</p>}
+      {!visible.selections.length && (
+        <p>Create a selection from assets and pinned passages to review their relationships.</p>
+      )}
       {stage.canWrite && (
         <>
           <div className="grid min-w-0 gap-5 border-t pt-4 lg:grid-cols-2">
