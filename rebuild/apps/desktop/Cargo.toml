@@ -1,0 +1,19 @@
+[package]
+name = "omniforge-workbench-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Optional Windows viewer for the local OmniForge Workbench"
+
+[build-dependencies]
+tauri-build = "=2.6.2"
+
+[target.'cfg(windows)'.dependencies]
+tauri = "=2.11.2"
+webview2-com = "=0.38.2"
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

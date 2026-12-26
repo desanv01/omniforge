@@ -54,7 +54,11 @@ if ($preparing) {
     Push-Location -LiteralPath $core
     try {
         # Supplies the already pinned certificate library. OIDC remains disabled.
-        uv sync --locked --python 3.11 --no-dev --extra e5-oidc
+        if ($Action -eq 'PrepareWorkbench') {
+            uv sync --locked --python 3.11 --no-dev --extra e5-oidc --extra workbench
+        } else {
+            uv sync --locked --python 3.11 --no-dev --extra e5-oidc
+        }
         Assert-PersonalCommand 'Install locked core dependencies'
         if ($IncludeDefenseChecks) {
             $base = & $python -I -B -c 'import sys; print(sys._base_executable)'

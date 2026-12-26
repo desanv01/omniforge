@@ -73,7 +73,7 @@ def _investigator_sources(settings, resolver):
 def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=None, investigator_resolver=None,
                runtime_engine=None, expected_migration=MIGRATION, source_preview_catalog_root=None,
                group1_principal_id=None, investigation_runtime=None, defense_owner=None, workbench_history=None,
-               workbench_backup=None):
+               workbench_backup=None, workbench_previous_stop=None):
     expected_migration = expected_schema(expected_migration)
     from services.api.db import GROUP2_MIGRATION, GROUP3_MIGRATION, GROUP4_MIGRATION, GROUP5_MIGRATION
     investigations = expected_migration == GROUP2_MIGRATION
@@ -381,7 +381,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             from services.api.workbench import health as system
             from services.api.workbench import routes as workbench_routes
             options["workbench"] = True
+            from services.api.workbench import diagnostics
             workbench_routes.mount(app, engine, settings.artifact_root, event_principal)
+            diagnostics.mount(app, engine, settings.artifact_root, event_principal, workbench_backup,
+                              workbench_previous_stop)
             system.mount(app, engine, settings.artifact_root, event_principal, health, workbench_history, workbench_backup)
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
