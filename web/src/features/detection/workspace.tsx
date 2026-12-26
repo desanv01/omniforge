@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useSearchParams } from "next/navigation";
+
 import {
   Check,
   Download,
@@ -15,9 +17,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { type Artifact, CaseError, type CaseRecord, type Client } from "@/features/cases/client";
+import { type Artifact, CaseError, type CaseRecord, type Client, caseIdentifier } from "@/features/cases/client";
 import { date, Notice, type useWork } from "@/features/cases/common";
 
+import { Advisories } from "./advisories";
 import {
   type Comparison,
   type Decision,
@@ -30,7 +33,11 @@ import {
   sourceRef,
 } from "./api";
 import { draft, Rules, Source, sample } from "./editor";
+import { Operations } from "./operations";
+import type { AdvisorySeed } from "./research-contracts";
 import { type Citation, Events, MetricsReview, Quality, tradeoff } from "./results";
+import { Revisions } from "./revisions";
+import { Scenarios } from "./scenarios";
 
 type Props = {
   canWrite: boolean;
@@ -173,6 +180,23 @@ function Provenance({ saved }: { saved: Comparison }) {
           <p>Selection {JSON.stringify(saved.options)}</p>
           <p>Mapping SHA-256 {saved.result.mapping_sha256}</p>
           <p>Dataset SHA-256 {saved.result.dataset_sha256}</p>
+          <p>Label revision SHA-256 {saved.result.label_revision_sha256}</p>
+          {saved.library && (
+            <>
+              <p>
+                Labels from saved dataset {saved.library.dataset.id} · revision {saved.library.dataset.revision}
+              </p>
+              <p>Saved dataset SHA-256 {saved.library.dataset.digest}</p>
+              <p>
+                Baseline library revision {saved.library.baseline.revision} · {saved.library.baseline.id} ·{" "}
+                {saved.library.baseline.digest}
+              </p>
+              <p>
+                Candidate library revision {saved.library.candidate.revision} · {saved.library.candidate.id} ·{" "}
+                {saved.library.candidate.digest}
+              </p>
+            </>
+          )}
           <p>Baseline SHA-256 {saved.result.baseline_rule_sha256}</p>
           <p>Candidate SHA-256 {saved.result.candidate_rule_sha256}</p>
           <p>Evaluator {saved.result.engine}</p>
@@ -183,7 +207,7 @@ function Provenance({ saved }: { saved: Comparison }) {
   );
 }
 
-type Mode = "edit" | "result" | "history";
+type Mode = "edit" | "result" | "history" | "advisories" | "scenarios" | "operations" | "revisions";
 
 export function Detection({ item, origins, limit, work, update, canWrite }: Props) {
   const { run, clear, setMessage } = work;
@@ -192,13 +216,18 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   const [saved, setSaved] = useState<Comparison>();
   const [preview, setPreview] = useState<Result>();
   const [accepted, setAccepted] = useState(false);
-  const [mode, setMode] = useState<Mode>(canWrite ? "edit" : "history");
+  const params = useSearchParams();
+  const [operationID, setOperationID] = useState(() => caseIdentifier.safeParse(params.get("operation")).data);
+  const [replay, setReplay] = useState<Pick<Comparison, "id" | "revision" | "digest">>();
+  const [mode, setMode] = useState<Mode>(operationID ? "operations" : canWrite ? "edit" : "history");
+  const [seed, setSeed] = useState<AdvisorySeed>();
   const [value, setValue] = useState<Selection>(() => draft(origins.find((o) => o.publication_status === "committed")));
   const [citation, setCitation] = useState<Citation>();
   const [operation, setOperation] = useState<AbortController>();
   const status = useRef<HTMLHeadingElement>(null);
   const busy = !!work.busy;
   const canEdit = !!limit && canWrite && overview?.can_write === true;
+  const research = overview && { item, origins, work, canEdit, overview };
   const ready = origins.some((o) => matchesSource(value, o));
   const loaded = overview !== undefined;
   const load = useCallback(() => {
@@ -206,7 +235,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
       const response = await detection(api, id).overview();
       if (!api.signal.aborted) {
         setOverview(response);
-        if (!response.can_write) setMode("history");
+        if (!response.can_write) setMode((previous) => (previous === "edit" ? "history" : previous));
       }
     });
   }, [id, run]);
@@ -224,6 +253,14 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   }
   function show(next: Mode) {
     clear();
+    setReplay(undefined);
+    if (operationID) {
+      setOperationID(undefined);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("operation");
+      window.history.replaceState(null, "", url);
+    }
+    setSeed(undefined);
     setCitation(undefined);
     setMode(next);
   }
@@ -277,6 +314,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
     });
   }
   function fork(c: Comparison) {
+    if (c.library) return;
     const {
       title,
       options,
@@ -359,6 +397,27 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
             <History />
             History {overview?.comparisons.length}
           </Button>
+          {(["revisions", "advisories", "scenarios", "operations"] as const).map((next) => (
+            <Button
+              key={next}
+              type="button"
+              variant={mode === next ? "secondary" : "ghost"}
+              aria-pressed={mode === next}
+              disabled={busy || !loaded}
+              onClick={() => {
+                if (next !== mode) show(next);
+              }}
+            >
+              {
+                {
+                  revisions: "Evidence lab",
+                  advisories: "Advisories",
+                  scenarios: "Investigations",
+                  operations: "Operations",
+                }[next]
+              }
+            </Button>
+          ))}
         </fieldset>
         {operation ? (
           <Button variant="outline" onClick={() => operation.abort()}>
@@ -374,6 +433,32 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
       </div>
       {!loaded && !busy && <Notice retry={load}>Comparison history unavailable. Check the local service.</Notice>}
       <fieldset disabled={busy || !loaded} className="min-w-0 space-y-4">
+        {research && mode === "advisories" && (
+          <Advisories
+            {...research}
+            investigate={(selected) => {
+              if (canEdit) {
+                show("scenarios");
+                setSeed(selected);
+              }
+            }}
+          />
+        )}
+        {research && mode === "revisions" && <Revisions {...research} display={display} />}
+        {research && mode === "scenarios" && <Scenarios {...research} seed={seed} />}
+        {research && mode === "operations" && (
+          <Operations
+            {...research}
+            initialID={operationID}
+            selected={replay}
+            display={display}
+            refresh={setOverview}
+            history={() => {
+              show("history");
+              load();
+            }}
+          />
+        )}
         {mode === "edit" && canEdit && (
           <>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -548,7 +633,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                   {saved.title}
                 </h3>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={!canEdit} onClick={() => fork(saved)}>
+                  <Button variant="outline" disabled={!canEdit || !!saved.library} onClick={() => fork(saved)}>
                     Edit as new
                   </Button>
                   <Button
@@ -570,6 +655,18 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                     <RotateCw />
                     Rerun
                   </Button>
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        show("operations");
+                        setReplay({ id: saved.id, revision: saved.revision, digest: saved.digest });
+                      }}
+                    >
+                      Plan replay
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     onClick={() => action("Preparing Markdown…", (service) => service.report(saved.id))}
@@ -599,6 +696,12 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
               </div>
             </div>
             <Quality result={saved.result} />
+            {saved.library && (
+              <p className="text-muted-foreground text-sm">
+                This comparison uses saved dataset revision {saved.library.dataset.revision}. Rerun preserves those
+                labels. To change a rule or label, open the saved versions in Evidence lab.
+              </p>
+            )}
             <Provenance saved={saved} />
             <DecisionForm
               canEdit={canEdit}

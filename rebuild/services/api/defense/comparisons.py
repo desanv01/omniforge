@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from services.api.errors import Problem
-from . import contracts as wire, engine
+from . import contracts as wire, engine, library
 from .engine_inputs import MAX_BYTES, digest, encoded
 from .store import corrupt, decode, message, stale, unavailable
 
@@ -79,6 +79,7 @@ def detail(log, comparison_id):
     original, tuning = _sources(log, _selection(body["selection"]))
     try:
         selection = validate_body(body, original, tuning)
+        library.validate_result(log, selection, original, tuning, body["result"])
         decisions = []
         for row, item in history[1:]:
             if row["kind"] != "decision" or item.get("comparison_digest") != body["digest"]:
@@ -113,7 +114,9 @@ def _capture(log, request, target):
             stale()
         selection = wire.Selection.model_validate(request.model_dump(include=set(wire.Selection.model_fields)))
     message(selection.title, "title")
-    return selection, _sources(log, selection)
+    original, tuning = _sources(log, selection)
+    labels = library.labels_for(log, selection, original, tuning, current=target is None)
+    return selection, (original, tuning), labels
 
 
 def _decision(log, args, request, target):
@@ -138,12 +141,12 @@ def compare(session, key, request, *, action="compare", target: UUID | None = No
             return _existing(log, previous)
         if action == "decision":
             return _decision(log, args, request, target)
-        selection, (original, tuning) = _capture(log, request, target)
+        selection, (original, tuning), labels = _capture(log, request, target)
 
     # Pure CPU work holds no case locks, transaction or database checkout.
     selected = selection.model_dump(mode="json", exclude_none=True)
     result = engine.compare(original, selected["baseline"], selected["candidate"],
-                            options=selected["options"], tuning=tuning)
+                            options=selected["options"], tuning=tuning, labels=labels)
     wire.Result.model_validate(result)
     if action == "compare" and result["excluded"] and not request.acknowledge_exclusions:
         raise Problem(409, "review_exclusions", "conflict", "Review excluded events before saving.")
@@ -156,7 +159,7 @@ def compare(session, key, request, *, action="compare", target: UUID | None = No
         args, previous = log.operation(action, key, pin)
         if previous and action != "preview":
             return _existing(log, previous)
-        if _capture(log, request, target) != (selection, (original, tuning)):
+        if _capture(log, request, target) != (selection, (original, tuning), labels):
             stale()
         if previous:
             if previous["state"] != "previewed" or bytes(previous["scope"]) != encoded(scope):

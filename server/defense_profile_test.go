@@ -147,6 +147,9 @@ func TestDefensePairedBridge(t *testing.T) {
 		"POST " + defenseRoot + "comparisons", "POST " + defenseRoot + "comparisons/" + comparison + "/decisions",
 		"POST " + defenseRoot + "comparisons/" + comparison + "/rerun", "POST " + defenseRoot + "selections/preview",
 		"GET " + defenseRoot + "reports/" + comparison + ".md",
+		"GET " + defenseRoot + "operation-pages/82", "GET " + defenseRoot + "operations/" + comparison + "/result",
+		"GET " + defenseRoot + "library/" + comparison + "/versions/2", "POST " + defenseRoot + "analyses/preview",
+		"POST " + defenseRoot + "advisories/review", "POST " + defenseRoot + "scenarios/" + comparison + "/reviews",
 		"POST /api/v1/cases/restore/preview", "POST /api/v1/cases/restore",
 		"POST /api/v1/cases/" + testPairID + "/artifacts?expected_revision=1",
 		"GET /api/v1/cases/" + testPairID + "/package?expected_revision=1",
@@ -192,6 +195,10 @@ func TestDefenseRefusesAmbiguousAndActiveRoutes(t *testing.T) {
 		status       int
 	}{
 		{"GET", defenseRoot + "overview?limit=1", 422},
+		{"GET", defenseRoot + "operation-pages/0", 422},
+		{"GET", defenseRoot + "operation-pages/02", 422},
+		{"GET", defenseRoot + "operation-pages/83", 422},
+		{"GET", defenseRoot + "library/" + comparison + "/versions/257", 422},
 		{"GET", defenseRoot + "overview?", 422},
 		{"GET", defenseRoot + "%6fverview", 400},
 		{"GET", defenseRoot + "../package", 400},

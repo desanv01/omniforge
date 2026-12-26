@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from services.api.ai_routes import _contract, parse
 from services.api.errors import Problem, response
-from . import comparisons, contracts as wire, reports
+from . import comparisons, contracts as wire, operations, reports, research_routes
 from .engine_inputs import EngineError
 from .store import Session
 
@@ -44,10 +44,10 @@ def mount(app, engine, root, principal, current):
         if request.query_params:
             raise Problem(422, "invalid_request", "validation", "Unexpected query parameters.")
         paired = Session(engine(), root, user, case_id, current, values[0])
-        # Body-bearing routes have no framework body parameter. Verify the
-        # current owner and write grant before consuming any body bytes.
+        # Authorize before consuming the body, including POST lookups.
         if request.method == "POST":
-            paired.authorize(write=True)
+            name = getattr(request.scope.get("route"), "name", None)
+            paired.authorize(write=name not in research_routes.LOOKUPS)
         return paired
 
     def execute(s, action, key, value, target=None):
@@ -91,4 +91,6 @@ def mount(app, engine, root, principal, current):
             return Response(report, media_type="text/markdown", headers={
                 "Content-Disposition": f'attachment; filename="review-{comparison_id}.md"'})
 
+    research_routes.mount(router, session, body, KEY)
+    operations.mount(router, session, body, KEY)
     app.include_router(router)

@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from .engine_inputs import validate_options, validate_rule
+from .library_refs import Pins
 
 Hash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 Revision = Annotated[int, Field(ge=1, le=2147483647)]
@@ -71,6 +72,7 @@ class Selection(Origin):
     tuning_association_id: UUID | None = None
     tuning_association_revision: Revision | None = None
     tuning_sha256: Hash | None = None
+    library: Pins | None = None
 
     @model_validator(mode="after")
     def separate_sources(self):

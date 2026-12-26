@@ -8,10 +8,21 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 )
+
+func defensePage(value string) bool {
+	n, err := strconv.Atoi(value)
+	return err == nil && n > 0 && n <= 82 && strconv.Itoa(n) == value
+}
+
+func defenseRevision(value string) bool {
+	n, err := strconv.Atoi(value)
+	return err == nil && n > 0 && n <= 256 && strconv.Itoa(n) == value
+}
 
 // Keep local failures compatible with the core ErrorEnvelope contract.
 func coreError(w http.ResponseWriter, status int, code, category, message string) {
@@ -29,6 +40,9 @@ func (s *Server) coreRoutes() http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) ||
 				strings.Contains(pattern, "{comparison}") && !canonicalID(r.PathValue("comparison")) ||
+				strings.Contains(pattern, "{record}") && !canonicalID(r.PathValue("record")) ||
+				strings.Contains(pattern, "{revision}") && !defenseRevision(r.PathValue("revision")) ||
+				strings.Contains(pattern, "{page}") && !defensePage(r.PathValue("page")) ||
 				strings.Contains(pattern, "{filename}") && !defenseReportName(r.PathValue("filename")) {
 				coreError(w, 422, "invalid_request", "validation", "Invalid record ID")
 				return
@@ -67,6 +81,20 @@ func (s *Server) coreRoutes() http.Handler {
 		register("POST " + root + "comparisons/{comparison}/rerun")
 		register("POST " + root + "selections/preview")
 		register("GET " + root + "reports/{filename}")
+		for _, endpoint := range []string{"scenarios", "scenarios/{record}", "library", "library/{record}",
+			"library/{record}/versions/{revision}", "operations", "operations/{record}",
+			"operations/{record}/result", "operation-pages/{page}"} {
+			register("GET " + root + endpoint)
+		}
+		for _, endpoint := range []string{
+			"advisories/import", "advisories/list", "advisories/item", "advisories/review",
+			"scenarios", "scenarios/{record}/revisions", "scenarios/{record}/reviews",
+			"library", "library/{record}/revisions", "library/{record}/restore", "library/{record}/replay",
+			"analyses/preview", "analyses/numeric", "analyses/suggest",
+			"operations", "operations/{record}/steps",
+		} {
+			register("POST " + root + endpoint)
+		}
 	} else if personalInvestigations() {
 		register("GET /api/v1/ai/status")
 		register("POST /api/v1/ai/previews")

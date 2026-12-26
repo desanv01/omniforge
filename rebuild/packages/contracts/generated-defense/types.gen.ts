@@ -5,6 +5,166 @@ export type ClientOptions = {
 };
 
 /**
+ * AdvisoryDetail
+ */
+export type AdvisoryDetail = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Current
+     */
+    current: boolean;
+    /**
+     * Cwes
+     */
+    cwes: Array<string>;
+    /**
+     * Decisions
+     */
+    decisions: Array<Decision>;
+    /**
+     * Display Severity
+     */
+    display_severity?: 'unknown';
+    /**
+     * Due Date
+     */
+    due_date: string | null;
+    /**
+     * Excerpt
+     */
+    excerpt: string;
+    /**
+     * Hints
+     */
+    hints: Array<Hint>;
+    inventory: SnapshotInfo | null;
+    item: AdvisorySummary;
+    /**
+     * Notes
+     */
+    notes: string;
+    /**
+     * Ransomware
+     */
+    ransomware: string | null;
+    /**
+     * References
+     */
+    references: Array<string>;
+    /**
+     * Required Action
+     */
+    required_action: string;
+    /**
+     * Severity
+     */
+    severity?: null;
+    snapshot: SnapshotInfo;
+    /**
+     * Versions
+     */
+    versions: Array<SnapshotInfo>;
+};
+
+/**
+ * AdvisorySummary
+ */
+export type AdvisorySummary = {
+    /**
+     * Date Added
+     */
+    date_added: string | null;
+    /**
+     * Date Disputed
+     */
+    date_disputed: boolean;
+    /**
+     * Decision Id
+     */
+    decision_id: string | null;
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Priority
+     */
+    priority: 'low' | 'normal' | 'high' | 'urgent' | null;
+    /**
+     * Product
+     */
+    product: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * State
+     */
+    state: 'reviewing' | 'relevant' | 'dismissed' | 'needs_evidence' | 'new' | 'withdrawn';
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Vendor
+     */
+    vendor: string;
+    /**
+     * Withdrawn
+     */
+    withdrawn: boolean;
+};
+
+/**
+ * AnalysisRecord
+ */
+export type AnalysisRecord = {
+    /**
+     * Accepted
+     */
+    accepted: number;
+    /**
+     * Capped
+     */
+    capped: boolean;
+    /**
+     * Filtered
+     */
+    filtered: number;
+    /**
+     * Kind
+     */
+    kind: 'profile' | 'filter';
+    /**
+     * Quality
+     */
+    quality: {
+        [key: string]: number;
+    };
+    receipt: PreviewSeal;
+    /**
+     * Returned
+     */
+    returned: number;
+    /**
+     * Status
+     */
+    status: 'incomplete' | 'matched' | 'empty_supplied_filter';
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
  * ArtifactAssociation
  */
 export type ArtifactAssociation = {
@@ -90,6 +250,40 @@ export type ArtifactPage = {
      * Next Cursor
      */
     next_cursor: string | null;
+};
+
+/**
+ * Assertion
+ */
+export type Assertion = {
+    /**
+     * Asset Id
+     */
+    asset_id: string;
+    /**
+     * Basis
+     */
+    basis: 'observed' | 'inferred' | 'owner_entered';
+    /**
+     * Observed At
+     */
+    observed_at: string;
+    /**
+     * Product
+     */
+    product: string | null;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Vendor
+     */
+    vendor: string | null;
+    /**
+     * Version
+     */
+    version: string | null;
 };
 
 /**
@@ -191,6 +385,32 @@ export type CasePage = {
 };
 
 /**
+ * Citation
+ */
+export type Citation = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Association Revision
+     */
+    association_revision: number;
+    /**
+     * End
+     */
+    end: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Start
+     */
+    start: number;
+};
+
+/**
  * Comparison
  */
 export type Comparison = {
@@ -224,6 +444,7 @@ export type Comparison = {
      * Id
      */
     id: string;
+    library?: Pins | null;
     options?: Options;
     /**
      * Prior Exposure
@@ -287,6 +508,239 @@ export type Condition = {
 };
 
 /**
+ * Correction
+ */
+export type Correction = {
+    /**
+     * Event Id
+     */
+    event_id: string;
+    /**
+     * Label
+     */
+    label: 'attack' | 'benign' | 'unknown' | 'disputed';
+    /**
+     * Origin
+     */
+    origin: 'owner' | 'supplied_review';
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Sha256
+     */
+    sha256: string;
+};
+
+/**
+ * Correlation
+ */
+export type Correlation = {
+    /**
+     * Actual Alert
+     */
+    actual_alert: 'not_established';
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Evidence Index
+     */
+    evidence_index: number;
+    /**
+     * Failures
+     */
+    failures: number;
+    /**
+     * Negative Verdict
+     */
+    negative_verdict: 'not_established';
+    /**
+     * Outcome
+     */
+    outcome: 'matched' | 'matched_with_unresolved' | 'not_observed_in_supplied_batch' | 'unresolved';
+    /**
+     * Rule
+     */
+    rule: 'five-failed-logins-inclusive-60s-v1';
+    /**
+     * Source Completeness
+     */
+    source_completeness: 'unverified';
+    /**
+     * Witnesses
+     */
+    witnesses: number;
+};
+
+/**
+ * DatasetSpec
+ */
+export type DatasetSpec = {
+    /**
+     * Acknowledge Exclusions
+     */
+    acknowledge_exclusions?: boolean;
+    /**
+     * Corrections
+     */
+    corrections?: Array<Correction>;
+    /**
+     * Kind
+     */
+    kind: 'dataset';
+    profile: Pin;
+    tuning?: Origin | null;
+};
+
+/**
+ * Decision
+ */
+export type Decision = {
+    /**
+     * Asset Digest
+     */
+    asset_digest: string | null;
+    /**
+     * Asset Id
+     */
+    asset_id?: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decision Id
+     */
+    decision_id: string;
+    /**
+     * Expected Case Revision
+     */
+    expected_case_revision: number;
+    finding?: Origin | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Inventory Id
+     */
+    inventory_id: string | null;
+    /**
+     * Item Digest
+     */
+    item_digest: string;
+    /**
+     * Link Case
+     */
+    link_case?: boolean;
+    /**
+     * Note
+     */
+    note?: string | null;
+    /**
+     * Previous Id
+     */
+    previous_id: string | null;
+    /**
+     * Priority
+     */
+    priority: 'low' | 'normal' | 'high' | 'urgent';
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+    /**
+     * State
+     */
+    state: 'reviewing' | 'relevant' | 'dismissed' | 'needs_evidence';
+};
+
+/**
+ * Definition
+ */
+export type Definition = {
+    /**
+     * Basis
+     */
+    basis: 'manual' | 'case' | 'finding' | 'history' | 'asset' | 'advisory' | 'comparison';
+    basis_citation?: Citation | null;
+    /**
+     * Comparison Id
+     */
+    comparison_id?: string | null;
+    /**
+     * Comparison Revision
+     */
+    comparison_revision?: number | null;
+    /**
+     * Equipment
+     */
+    equipment?: string | null;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Sensors
+     */
+    sensors?: string | null;
+    /**
+     * Stages
+     */
+    stages: Array<Stage>;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * DefinitionHistory
+ */
+export type DefinitionHistory = {
+    /**
+     * Author
+     */
+    author: 'Owner';
+    /**
+     * Basis Sha256
+     */
+    basis_sha256: string | null;
+    /**
+     * Comparison Digest
+     */
+    comparison_digest: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    definition: Definition;
+    /**
+     * Historical
+     */
+    historical: boolean;
+    /**
+     * Reason
+     */
+    reason: string | null;
+    /**
+     * Revision
+     */
+    revision: number;
+};
+
+/**
  * DependencyHealth
  */
 export type DependencyHealth = {
@@ -298,6 +752,66 @@ export type DependencyHealth = {
      * Status
      */
     status: 'not_connected' | 'ready' | 'unavailable' | 'unverified';
+};
+
+/**
+ * Draft
+ *
+ * Server-built pins. Never bind this model directly to an incoming request.
+ *
+ * External request and disclosure digests cover the complete approved profile,
+ * destination identity, limits, query, retention and disclosure shown to the owner.
+ * Source identity is mandatory even for an unversioned external source.
+ */
+export type Draft = {
+    /**
+     * Action
+     */
+    action: 'comparison' | 'splunk_check' | 'splunk_read' | 'kev_refresh';
+    /**
+     * Case Revision
+     */
+    case_revision: number;
+    /**
+     * Comparison Id
+     */
+    comparison_id?: string | null;
+    /**
+     * Comparison Revision
+     */
+    comparison_revision?: number | null;
+    /**
+     * Credential Generation
+     */
+    credential_generation?: number | null;
+    /**
+     * Dataset Revision
+     */
+    dataset_revision?: number | null;
+    /**
+     * Dataset Sha256
+     */
+    dataset_sha256?: string | null;
+    /**
+     * Disclosure Sha256
+     */
+    disclosure_sha256?: string | null;
+    /**
+     * Origins
+     */
+    origins?: Array<Origin>;
+    /**
+     * Request Sha256
+     */
+    request_sha256: string;
+    /**
+     * Source Revision
+     */
+    source_revision?: number | null;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
 };
 
 /**
@@ -341,6 +855,66 @@ export type ErrorEnvelope = {
 };
 
 /**
+ * Event
+ */
+export type Event = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Phase
+     */
+    phase: 'previewed' | 'awaiting_confirmation' | 'reserved' | 'running' | 'staged' | 'committed' | 'paused' | 'stopping' | 'canceled' | 'failed' | 'stale' | 'blocked' | 'unknown' | 'abandoned';
+    /**
+     * Sequence
+     */
+    sequence: number;
+};
+
+/**
+ * Evidence
+ */
+export type Evidence = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Association Revision
+     */
+    association_revision: number;
+    /**
+     * End
+     */
+    end: number;
+    /**
+     * Note
+     */
+    note?: string | null;
+    /**
+     * Occurred At
+     */
+    occurred_at?: string | null;
+    /**
+     * Profile
+     */
+    profile?: 'original' | 'synthetic_auth_v1';
+    /**
+     * Role
+     */
+    role: 'supporting' | 'contradictory';
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Start
+     */
+    start: number;
+};
+
+/**
  * Exclusion
  */
 export type Exclusion = {
@@ -364,6 +938,56 @@ export type Exclusion = {
      * Start
      */
     start: number;
+};
+
+/**
+ * FilterSpec
+ */
+export type FilterSpec = {
+    /**
+     * Kind
+     */
+    kind: 'filter';
+    profile: Pin;
+    query: Query;
+};
+
+/**
+ * FrozenRule
+ */
+export type FrozenRule = {
+    /**
+     * Approval
+     */
+    approval: 'not_approved';
+    /**
+     * Backend
+     */
+    backend: string;
+    /**
+     * Evaluator
+     */
+    evaluator: string;
+    /**
+     * Kind
+     */
+    kind: 'rule';
+    /**
+     * Mapping Sha256
+     */
+    mapping_sha256: string;
+    /**
+     * Normalized Sha256
+     */
+    normalized_sha256: string;
+    /**
+     * Source Format
+     */
+    source_format: 'supplied_json' | 'canonical_json';
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
 };
 
 /**
@@ -394,6 +1018,68 @@ export type Health = {
      * Status
      */
     status?: 'alive';
+};
+
+/**
+ * Hint
+ */
+export type Hint = {
+    /**
+     * Applicability
+     */
+    applicability: 'unknown';
+    /**
+     * Assertions
+     */
+    assertions: Array<Assertion>;
+    /**
+     * Asset Id
+     */
+    asset_id: string;
+    /**
+     * Basis
+     */
+    basis: Array<'observed' | 'inferred' | 'owner_entered'>;
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Status
+     */
+    status: 'product_hint' | 'unknown' | 'conflict' | 'stale' | 'unrelated';
+    /**
+     * Versions
+     */
+    versions: Array<string>;
+};
+
+/**
+ * Inbox
+ */
+export type Inbox = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    inventory: SnapshotInfo | null;
+    /**
+     * Items
+     */
+    items: Array<AdvisorySummary>;
+    kev: SnapshotInfo | null;
+    /**
+     * Total
+     */
+    total: number;
 };
 
 /**
@@ -428,6 +1114,186 @@ export type Intersection = {
      * Same Eligibility
      */
     same_eligibility: boolean;
+};
+
+/**
+ * Item
+ */
+export type Item = {
+    /**
+     * Author
+     */
+    author: 'Owner';
+    /**
+     * Blind Status
+     */
+    blind_status: 'not_established';
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Evaluation Reviewed
+     */
+    evaluation_reviewed: boolean;
+    /**
+     * Historical
+     */
+    historical: boolean;
+    /**
+     * Id
+     */
+    id: string;
+    parent: Pin | null;
+    /**
+     * Prior Exposure
+     */
+    prior_exposure: boolean;
+    /**
+     * Reason
+     */
+    reason: string;
+    restored_from: Pin | null;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Snapshot
+     */
+    snapshot: ({
+        kind: 'filter' | 'profile';
+    } & AnalysisRecord) | ({
+        kind: 'dataset';
+    } & Manifest) | ({
+        kind: 'rule';
+    } & FrozenRule);
+    /**
+     * Spec
+     */
+    spec: ({
+        kind: 'profile';
+    } & ProfileSpec) | ({
+        kind: 'filter';
+    } & FilterSpec) | ({
+        kind: 'dataset';
+    } & DatasetSpec) | ({
+        kind: 'rule';
+    } & RuleSpec);
+    /**
+     * Stale Profile
+     */
+    stale_profile: boolean;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * Listing
+ */
+export type Listing = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Items
+     */
+    items: Array<ServicesApiDefenseLibraryModelsSummary>;
+};
+
+/**
+ * Manifest
+ */
+export type Manifest = {
+    /**
+     * Evaluation
+     */
+    evaluation: number;
+    /**
+     * Excluded
+     */
+    excluded: number;
+    /**
+     * Kind
+     */
+    kind: 'dataset';
+    /**
+     * Label Origin
+     */
+    label_origin: 'attachment';
+    /**
+     * Label Revision Sha256
+     */
+    label_revision_sha256: string;
+    /**
+     * Mapping Sha256
+     */
+    mapping_sha256: string;
+    /**
+     * Members
+     */
+    members: Array<Member>;
+    /**
+     * Scoring
+     */
+    scoring: 'event';
+    /**
+     * Split Sha256
+     */
+    split_sha256: string;
+    /**
+     * Tuning
+     */
+    tuning: number;
+};
+
+/**
+ * Member
+ */
+export type Member = {
+    /**
+     * End
+     */
+    end: number;
+    /**
+     * Event Id
+     */
+    event_id: string;
+    /**
+     * Exclusion
+     */
+    exclusion: 'duplicate' | 'missing_time' | 'out_of_window' | null;
+    /**
+     * Group Sha256
+     */
+    group_sha256: string | null;
+    /**
+     * Projection Sha256
+     */
+    projection_sha256: string;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Split
+     */
+    split: 'evaluation' | 'tuning';
+    /**
+     * Start
+     */
+    start: number;
 };
 
 /**
@@ -548,6 +1414,17 @@ export type NotePage = {
 };
 
 /**
+ * Operation
+ */
+export type Operation = {
+    /**
+     * Events
+     */
+    events: Array<Event>;
+    status: Status;
+};
+
+/**
  * Options
  */
 export type Options = {
@@ -576,6 +1453,24 @@ export type Options = {
 };
 
 /**
+ * Origin
+ */
+export type Origin = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Association Revision
+     */
+    association_revision: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+};
+
+/**
  * Overview
  */
 export type Overview = {
@@ -590,7 +1485,7 @@ export type Overview = {
     /**
      * Comparisons
      */
-    comparisons: Array<Summary>;
+    comparisons: Array<ServicesApiDefenseContractsSummary>;
 };
 
 /**
@@ -613,6 +1508,33 @@ export type OwnerDecision = {
      * Reason
      */
     reason: string;
+};
+
+/**
+ * Pin
+ */
+export type Pin = {
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Revision
+     */
+    revision: number;
+};
+
+/**
+ * Pins
+ */
+export type Pins = {
+    baseline: Pin;
+    candidate: Pin;
+    dataset: Pin;
 };
 
 /**
@@ -658,6 +1580,82 @@ export type Preview = {
 };
 
 /**
+ * PreviewSeal
+ */
+export type PreviewSeal = {
+    /**
+     * Mapping Sha256
+     */
+    mapping_sha256: string;
+    /**
+     * Observation Sha256
+     */
+    observation_sha256: string;
+    /**
+     * Policy Sha256
+     */
+    policy_sha256: string;
+    /**
+     * Query Sha256
+     */
+    query_sha256: string;
+    /**
+     * Result Sha256
+     */
+    result_sha256: string;
+    /**
+     * Schema Version
+     */
+    schema_version: string;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
+};
+
+/**
+ * ProfileSpec
+ */
+export type ProfileSpec = {
+    /**
+     * Kind
+     */
+    kind: 'profile';
+    options?: Options;
+    origin: Origin;
+};
+
+/**
+ * Query
+ */
+export type Query = {
+    /**
+     * Bucket
+     */
+    bucket?: 'hour' | 'day' | null;
+    /**
+     * Descending
+     */
+    descending?: boolean;
+    /**
+     * Filters
+     */
+    filters?: Array<Condition>;
+    /**
+     * Group By
+     */
+    group_by?: string | null;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Sort By
+     */
+    sort_by?: string;
+};
+
+/**
  * Rates
  */
 export type Rates = {
@@ -677,6 +1675,19 @@ export type Rates = {
      * Recall
      */
     recall: number | null;
+};
+
+/**
+ * ReplayResult
+ */
+export type ReplayResult = {
+    item: Pin;
+    /**
+     * Preview
+     */
+    preview: {
+        [key: string]: unknown;
+    };
 };
 
 /**
@@ -841,6 +1852,87 @@ export type Result = {
 };
 
 /**
+ * ReviewHistory
+ */
+export type ReviewHistory = {
+    /**
+     * Author
+     */
+    author: 'Owner';
+    /**
+     * Conclusion
+     */
+    conclusion: 'observed' | 'inferred' | 'insufficient' | 'failed';
+    /**
+     * Correlations
+     */
+    correlations: Array<Correlation>;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Definition Revision
+     */
+    definition_revision: number;
+    /**
+     * Detection
+     */
+    detection?: 'detected' | 'not_detected' | 'untested' | 'inconclusive';
+    /**
+     * Evidence
+     */
+    evidence?: Array<Evidence>;
+    /**
+     * Evidence Sha256
+     */
+    evidence_sha256: Array<string>;
+    /**
+     * Expected Revision
+     */
+    expected_revision: number;
+    /**
+     * Follow Up
+     */
+    follow_up?: string | null;
+    /**
+     * Gaps
+     */
+    gaps?: Array<string>;
+    /**
+     * Historical
+     */
+    historical: boolean;
+    /**
+     * Prevention
+     */
+    prevention?: 'prevented' | 'not_prevented' | 'untested' | 'inconclusive';
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Stage Id
+     */
+    stage_id: string;
+};
+
+/**
+ * ReviewResult
+ */
+export type ReviewResult = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    decision: Decision;
+};
+
+/**
  * Row
  */
 export type Row = {
@@ -910,6 +2002,123 @@ export type Rule = {
      * Name
      */
     name: string;
+};
+
+/**
+ * RuleSpec
+ */
+export type RuleSpec = {
+    /**
+     * Kind
+     */
+    kind: 'rule';
+    profile: Pin;
+    /**
+     * Raw Source
+     */
+    raw_source?: string | null;
+    rule: Rule;
+};
+
+/**
+ * Scenario
+ */
+export type Scenario = {
+    /**
+     * Basis
+     */
+    basis: 'manual' | 'case' | 'finding' | 'history' | 'asset' | 'advisory' | 'comparison';
+    basis_citation?: Citation | null;
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Comparison Id
+     */
+    comparison_id?: string | null;
+    /**
+     * Comparison Revision
+     */
+    comparison_revision?: number | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Definition Revision
+     */
+    definition_revision: number;
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Equipment
+     */
+    equipment?: string | null;
+    /**
+     * Failure Count
+     */
+    failure_count: number;
+    /**
+     * History
+     */
+    history: Array<DefinitionHistory>;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Reviews
+     */
+    reviews: Array<ReviewHistory>;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Sensors
+     */
+    sensors?: string | null;
+    /**
+     * Source Counts
+     */
+    source_counts: Array<SourceCounts>;
+    /**
+     * Stages
+     */
+    stages: Array<StageStatus>;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Timeline
+     */
+    timeline: Array<TimelineItem>;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * ScenarioList
+ */
+export type ScenarioList = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Scenarios
+     */
+    scenarios: Array<ServicesApiDefenseContractsSummary>;
 };
 
 /**
@@ -985,9 +2194,314 @@ export type SearchResponse = {
 };
 
 /**
+ * SnapshotInfo
+ */
+export type SnapshotInfo = {
+    /**
+     * Added
+     */
+    added: number;
+    /**
+     * Age Days
+     */
+    age_days: number;
+    /**
+     * Digest
+     */
+    digest: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'kev' | 'inventory';
+    origin: Origin;
+    /**
+     * Publisher
+     */
+    publisher: string;
+    /**
+     * Reappeared
+     */
+    reappeared: number;
+    /**
+     * Retrieved At
+     */
+    retrieved_at: string;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Source At
+     */
+    source_at: string;
+    /**
+     * Source Version
+     */
+    source_version: string | number;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Updated
+     */
+    updated: number;
+    /**
+     * Withdrawn
+     */
+    withdrawn: number;
+};
+
+/**
+ * SnapshotResult
+ */
+export type SnapshotResult = {
+    /**
+     * Case Id
+     */
+    case_id: string;
+    /**
+     * Duplicate
+     */
+    duplicate: boolean;
+    snapshot: SnapshotInfo;
+};
+
+/**
+ * SourceCounts
+ */
+export type SourceCounts = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Contradictory
+     */
+    contradictory: number;
+    /**
+     * Historical
+     */
+    historical: number;
+    /**
+     * Missing Time
+     */
+    missing_time: number;
+    /**
+     * Supporting
+     */
+    supporting: number;
+};
+
+/**
+ * Stage
+ */
+export type Stage = {
+    /**
+     * Alternative
+     */
+    alternative: string;
+    /**
+     * Data Type
+     */
+    data_type?: string | null;
+    /**
+     * Depends On
+     */
+    depends_on?: Array<string>;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Required Fields
+     */
+    required_fields?: Array<string>;
+    /**
+     * Source
+     */
+    source?: string | null;
+};
+
+/**
+ * StageStatus
+ */
+export type StageStatus = {
+    /**
+     * Alternative
+     */
+    alternative: string;
+    /**
+     * Blocked By
+     */
+    blocked_by: Array<string>;
+    /**
+     * Data Type
+     */
+    data_type?: string | null;
+    /**
+     * Depends On
+     */
+    depends_on?: Array<string>;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Required Fields
+     */
+    required_fields?: Array<string>;
+    /**
+     * Review Revision
+     */
+    review_revision: number | null;
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * State
+     */
+    state: 'pending' | 'blocked' | 'observed' | 'inferred' | 'insufficient' | 'failed';
+};
+
+/**
+ * Status
+ */
+export type Status = {
+    /**
+     * Abandoned
+     */
+    abandoned: boolean;
+    /**
+     * Approval Digest
+     */
+    approval_digest: string | null;
+    /**
+     * Attempt Id
+     */
+    attempt_id: string;
+    /**
+     * Current Session
+     */
+    current_session: boolean;
+    draft: Draft;
+    /**
+     * Entry Id
+     */
+    entry_id: string | null;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+    /**
+     * External
+     */
+    external: boolean;
+    /**
+     * Generation
+     */
+    generation: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Outstanding
+     */
+    outstanding: boolean;
+    /**
+     * Result Sha256
+     */
+    result_sha256: string | null;
+    /**
+     * State
+     */
+    state: 'previewed' | 'awaiting_confirmation' | 'reserved' | 'running' | 'staged' | 'committed' | 'paused' | 'stopping' | 'canceled' | 'failed' | 'stale' | 'blocked' | 'unknown';
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * TimelineItem
+ */
+export type TimelineItem = {
+    /**
+     * Association Id
+     */
+    association_id: string;
+    /**
+     * Evidence Index
+     */
+    evidence_index: number;
+    /**
+     * Historical
+     */
+    historical: boolean;
+    /**
+     * Occurred At Utc
+     */
+    occurred_at_utc: string | null;
+    /**
+     * Review Revision
+     */
+    review_revision: number;
+    /**
+     * Role
+     */
+    role: 'supporting' | 'contradictory';
+    /**
+     * Stage Id
+     */
+    stage_id: string;
+    /**
+     * Time Conflict
+     */
+    time_conflict: boolean;
+};
+
+/**
+ * WorkspaceCapabilities
+ */
+export type WorkspaceCapabilities = {
+    /**
+     * Features
+     */
+    features: {
+        [key: string]: Capability;
+    };
+    /**
+     * Schema Version
+     */
+    schema_version?: 1;
+    /**
+     * Upload Limit
+     */
+    upload_limit: number;
+};
+
+/**
  * Summary
  */
-export type Summary = {
+export type ServicesApiDefenseContractsSummary = {
     /**
      * Created At
      */
@@ -1011,23 +2525,37 @@ export type Summary = {
 };
 
 /**
- * WorkspaceCapabilities
+ * Summary
  */
-export type WorkspaceCapabilities = {
+export type ServicesApiDefenseLibraryModelsSummary = {
     /**
-     * Features
+     * Created At
      */
-    features: {
-        [key: string]: Capability;
-    };
+    created_at: string;
     /**
-     * Schema Version
+     * Digest
      */
-    schema_version?: 1;
+    digest: string;
     /**
-     * Upload Limit
+     * Historical
      */
-    upload_limit: number;
+    historical: boolean;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'profile' | 'dataset' | 'filter' | 'rule';
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Title
+     */
+    title: string;
 };
 
 export type GetArtifactAssociationData = {
@@ -1819,6 +3347,903 @@ export type UploadArtifactResponses = {
 
 export type UploadArtifactResponse = UploadArtifactResponses[keyof UploadArtifactResponses];
 
+export type DefenseInboxImportData = {
+    /**
+     * ImportSnapshot
+     */
+    body: {
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Kind
+         */
+        kind: 'kev' | 'inventory';
+        /**
+         * Origin
+         */
+        origin: {
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * Sha256
+             */
+            sha256: string;
+        };
+        /**
+         * Previous Id
+         */
+        previous_id: string | null;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/advisories/import';
+};
+
+export type DefenseInboxImportErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseInboxImportError = DefenseInboxImportErrors[keyof DefenseInboxImportErrors];
+
+export type DefenseInboxImportResponses = {
+    /**
+     * Successful Response
+     */
+    200: SnapshotResult;
+};
+
+export type DefenseInboxImportResponse = DefenseInboxImportResponses[keyof DefenseInboxImportResponses];
+
+export type DefenseInboxItemData = {
+    /**
+     * OpenItem
+     */
+    body: {
+        /**
+         * Id
+         */
+        id: string;
+        /**
+         * Snapshot Id
+         */
+        snapshot_id?: string | null;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/advisories/item';
+};
+
+export type DefenseInboxItemErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseInboxItemError = DefenseInboxItemErrors[keyof DefenseInboxItemErrors];
+
+export type DefenseInboxItemResponses = {
+    /**
+     * Successful Response
+     */
+    200: AdvisoryDetail;
+};
+
+export type DefenseInboxItemResponse = DefenseInboxItemResponses[keyof DefenseInboxItemResponses];
+
+export type DefenseInboxListData = {
+    /**
+     * Listing
+     */
+    body: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Recent Days
+         */
+        recent_days?: number | null;
+        /**
+         * Search
+         */
+        search?: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/advisories/list';
+};
+
+export type DefenseInboxListErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseInboxListError = DefenseInboxListErrors[keyof DefenseInboxListErrors];
+
+export type DefenseInboxListResponses = {
+    /**
+     * Successful Response
+     */
+    200: Inbox;
+};
+
+export type DefenseInboxListResponse = DefenseInboxListResponses[keyof DefenseInboxListResponses];
+
+export type DefenseInboxReviewData = {
+    /**
+     * Review
+     */
+    body: {
+        /**
+         * Asset Id
+         */
+        asset_id?: string | null;
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        finding?: {
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * Sha256
+             */
+            sha256: string;
+        } | null;
+        /**
+         * Id
+         */
+        id: string;
+        /**
+         * Inventory Id
+         */
+        inventory_id: string | null;
+        /**
+         * Item Digest
+         */
+        item_digest: string;
+        /**
+         * Link Case
+         */
+        link_case?: boolean;
+        /**
+         * Note
+         */
+        note?: string | null;
+        /**
+         * Previous Id
+         */
+        previous_id: string | null;
+        /**
+         * Priority
+         */
+        priority: 'low' | 'normal' | 'high' | 'urgent';
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Snapshot Id
+         */
+        snapshot_id: string;
+        /**
+         * State
+         */
+        state: 'reviewing' | 'relevant' | 'dismissed' | 'needs_evidence';
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/advisories/review';
+};
+
+export type DefenseInboxReviewErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseInboxReviewError = DefenseInboxReviewErrors[keyof DefenseInboxReviewErrors];
+
+export type DefenseInboxReviewResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReviewResult;
+};
+
+export type DefenseInboxReviewResponse = DefenseInboxReviewResponses[keyof DefenseInboxReviewResponses];
+
+export type DefenseNumericData = {
+    /**
+     * Numeric
+     */
+    body: {
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Ingested At
+         */
+        ingested_at: string;
+        /**
+         * Origin
+         */
+        origin: {
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * Sha256
+             */
+            sha256: string;
+        };
+        /**
+         * Owner Supplied Rule
+         */
+        owner_supplied_rule: true;
+        /**
+         * Rule Source
+         */
+        rule_source: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/analyses/numeric';
+};
+
+export type DefenseNumericErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseNumericError = DefenseNumericErrors[keyof DefenseNumericErrors];
+
+export type DefenseNumericResponses = {
+    /**
+     * Response Defense Numeric
+     *
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type DefenseNumericResponse = DefenseNumericResponses[keyof DefenseNumericResponses];
+
+export type DefenseAnalyzeData = {
+    /**
+     * Inspect
+     */
+    body: {
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Observed At
+         */
+        observed_at?: string | null;
+        /**
+         * ProfileSpec
+         */
+        profile: {
+            /**
+             * Kind
+             */
+            kind: 'profile';
+            /**
+             * Options
+             */
+            options?: {
+                /**
+                 * End
+                 */
+                end?: string | null;
+                /**
+                 * Field Map
+                 */
+                field_map?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format
+                 */
+                format?: 'jsonl' | 'json' | 'csv' | 'sysmon';
+                /**
+                 * Ingested At
+                 */
+                ingested_at?: string | null;
+                /**
+                 * Start
+                 */
+                start?: string | null;
+            };
+            /**
+             * Origin
+             */
+            origin: {
+                /**
+                 * Association Id
+                 */
+                association_id: string;
+                /**
+                 * Association Revision
+                 */
+                association_revision: number;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            };
+        };
+        /**
+         * Query
+         */
+        query?: {
+            /**
+             * Bucket
+             */
+            bucket?: 'hour' | 'day' | null;
+            /**
+             * Descending
+             */
+            descending?: boolean;
+            /**
+             * Filters
+             */
+            filters?: Array<{
+                /**
+                 * Case Sensitive
+                 */
+                case_sensitive: boolean;
+                /**
+                 * Field
+                 */
+                field: string;
+                /**
+                 * Op
+                 */
+                op: 'equals' | 'contains';
+                /**
+                 * Value
+                 */
+                value: string;
+            }>;
+            /**
+             * Group By
+             */
+            group_by?: string | null;
+            /**
+             * Limit
+             */
+            limit?: number;
+            /**
+             * Sort By
+             */
+            sort_by?: string;
+        };
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/analyses/preview';
+};
+
+export type DefenseAnalyzeErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseAnalyzeError = DefenseAnalyzeErrors[keyof DefenseAnalyzeErrors];
+
+export type DefenseAnalyzeResponses = {
+    /**
+     * Response Defense Analyze
+     *
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type DefenseAnalyzeResponse = DefenseAnalyzeResponses[keyof DefenseAnalyzeResponses];
+
+export type DefenseSuggestData = {
+    /**
+     * Suggest
+     */
+    body: {
+        /**
+         * Pin
+         */
+        baseline: {
+            /**
+             * Digest
+             */
+            digest: string;
+            /**
+             * Id
+             */
+            id: string;
+            /**
+             * Revision
+             */
+            revision: number;
+        };
+        /**
+         * Pin
+         */
+        dataset: {
+            /**
+             * Digest
+             */
+            digest: string;
+            /**
+             * Id
+             */
+            id: string;
+            /**
+             * Revision
+             */
+            revision: number;
+        };
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Fields
+         */
+        fields: Array<string>;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/analyses/suggest';
+};
+
+export type DefenseSuggestErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseSuggestError = DefenseSuggestErrors[keyof DefenseSuggestErrors];
+
+export type DefenseSuggestResponses = {
+    /**
+     * Response Defense Suggest
+     *
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type DefenseSuggestResponse = DefenseSuggestResponses[keyof DefenseSuggestResponses];
+
 export type DefenseCompareData = {
     /**
      * Compare
@@ -1910,6 +4335,59 @@ export type DefenseCompareData = {
          * Expected Case Revision
          */
         expected_case_revision: number;
+        library?: {
+            /**
+             * Pin
+             */
+            baseline: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Pin
+             */
+            candidate: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Pin
+             */
+            dataset: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+        } | null;
         /**
          * Options
          */
@@ -2306,6 +4784,1639 @@ export type DefenseRerunResponses = {
 
 export type DefenseRerunResponse = DefenseRerunResponses[keyof DefenseRerunResponses];
 
+export type DefenseLibraryData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library';
+};
+
+export type DefenseLibraryErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryError = DefenseLibraryErrors[keyof DefenseLibraryErrors];
+
+export type DefenseLibraryResponses = {
+    /**
+     * Successful Response
+     */
+    200: Listing;
+};
+
+export type DefenseLibraryResponse = DefenseLibraryResponses[keyof DefenseLibraryResponses];
+
+export type DefenseLibrarySaveData = {
+    /**
+     * Save
+     */
+    body: {
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Spec
+         */
+        spec: {
+            /**
+             * Kind
+             */
+            kind: 'profile';
+            /**
+             * Options
+             */
+            options?: {
+                /**
+                 * End
+                 */
+                end?: string | null;
+                /**
+                 * Field Map
+                 */
+                field_map?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format
+                 */
+                format?: 'jsonl' | 'json' | 'csv' | 'sysmon';
+                /**
+                 * Ingested At
+                 */
+                ingested_at?: string | null;
+                /**
+                 * Start
+                 */
+                start?: string | null;
+            };
+            /**
+             * Origin
+             */
+            origin: {
+                /**
+                 * Association Id
+                 */
+                association_id: string;
+                /**
+                 * Association Revision
+                 */
+                association_revision: number;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            };
+        } | {
+            /**
+             * Kind
+             */
+            kind: 'filter';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Query
+             */
+            query: {
+                /**
+                 * Bucket
+                 */
+                bucket?: 'hour' | 'day' | null;
+                /**
+                 * Descending
+                 */
+                descending?: boolean;
+                /**
+                 * Filters
+                 */
+                filters?: Array<{
+                    /**
+                     * Case Sensitive
+                     */
+                    case_sensitive: boolean;
+                    /**
+                     * Field
+                     */
+                    field: string;
+                    /**
+                     * Op
+                     */
+                    op: 'equals' | 'contains';
+                    /**
+                     * Value
+                     */
+                    value: string;
+                }>;
+                /**
+                 * Group By
+                 */
+                group_by?: string | null;
+                /**
+                 * Limit
+                 */
+                limit?: number;
+                /**
+                 * Sort By
+                 */
+                sort_by?: string;
+            };
+        } | {
+            /**
+             * Acknowledge Exclusions
+             */
+            acknowledge_exclusions?: boolean;
+            /**
+             * Corrections
+             */
+            corrections?: Array<{
+                /**
+                 * Event Id
+                 */
+                event_id: string;
+                /**
+                 * Label
+                 */
+                label: 'attack' | 'benign' | 'unknown' | 'disputed';
+                /**
+                 * Origin
+                 */
+                origin: 'owner' | 'supplied_review';
+                /**
+                 * Reason
+                 */
+                reason: string;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            }>;
+            /**
+             * Kind
+             */
+            kind: 'dataset';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            tuning?: {
+                /**
+                 * Association Id
+                 */
+                association_id: string;
+                /**
+                 * Association Revision
+                 */
+                association_revision: number;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            } | null;
+        } | {
+            /**
+             * Kind
+             */
+            kind: 'rule';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Raw Source
+             */
+            raw_source?: string | null;
+            /**
+             * Rule
+             */
+            rule: {
+                /**
+                 * Any
+                 */
+                any: Array<{
+                    /**
+                     * All
+                     */
+                    all: Array<{
+                        /**
+                         * Case Sensitive
+                         */
+                        case_sensitive: boolean;
+                        /**
+                         * Field
+                         */
+                        field: string;
+                        /**
+                         * Op
+                         */
+                        op: 'equals' | 'contains';
+                        /**
+                         * Value
+                         */
+                        value: string;
+                    }>;
+                }>;
+                /**
+                 * Name
+                 */
+                name: string;
+            };
+        };
+        /**
+         * Title
+         */
+        title: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library';
+};
+
+export type DefenseLibrarySaveErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibrarySaveError = DefenseLibrarySaveErrors[keyof DefenseLibrarySaveErrors];
+
+export type DefenseLibrarySaveResponses = {
+    /**
+     * Successful Response
+     */
+    200: Item;
+};
+
+export type DefenseLibrarySaveResponse = DefenseLibrarySaveResponses[keyof DefenseLibrarySaveResponses];
+
+export type DefenseLibraryCurrentData = {
+    body?: never;
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library/{record_id}';
+};
+
+export type DefenseLibraryCurrentErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryCurrentError = DefenseLibraryCurrentErrors[keyof DefenseLibraryCurrentErrors];
+
+export type DefenseLibraryCurrentResponses = {
+    /**
+     * Successful Response
+     */
+    200: Item;
+};
+
+export type DefenseLibraryCurrentResponse = DefenseLibraryCurrentResponses[keyof DefenseLibraryCurrentResponses];
+
+export type DefenseLibraryReplayData = {
+    /**
+     * Replay
+     */
+    body: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library/{record_id}/replay';
+};
+
+export type DefenseLibraryReplayErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryReplayError = DefenseLibraryReplayErrors[keyof DefenseLibraryReplayErrors];
+
+export type DefenseLibraryReplayResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReplayResult;
+};
+
+export type DefenseLibraryReplayResponse = DefenseLibraryReplayResponses[keyof DefenseLibraryReplayResponses];
+
+export type DefenseLibraryRestoreData = {
+    /**
+     * Restore
+     */
+    body: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Pin
+         */
+        source: {
+            /**
+             * Digest
+             */
+            digest: string;
+            /**
+             * Id
+             */
+            id: string;
+            /**
+             * Revision
+             */
+            revision: number;
+        };
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library/{record_id}/restore';
+};
+
+export type DefenseLibraryRestoreErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryRestoreError = DefenseLibraryRestoreErrors[keyof DefenseLibraryRestoreErrors];
+
+export type DefenseLibraryRestoreResponses = {
+    /**
+     * Successful Response
+     */
+    200: Item;
+};
+
+export type DefenseLibraryRestoreResponse = DefenseLibraryRestoreResponses[keyof DefenseLibraryRestoreResponses];
+
+export type DefenseLibraryReviseData = {
+    /**
+     * Revise
+     */
+    body: {
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Spec
+         */
+        spec: {
+            /**
+             * Kind
+             */
+            kind: 'profile';
+            /**
+             * Options
+             */
+            options?: {
+                /**
+                 * End
+                 */
+                end?: string | null;
+                /**
+                 * Field Map
+                 */
+                field_map?: {
+                    [key: string]: string;
+                };
+                /**
+                 * Format
+                 */
+                format?: 'jsonl' | 'json' | 'csv' | 'sysmon';
+                /**
+                 * Ingested At
+                 */
+                ingested_at?: string | null;
+                /**
+                 * Start
+                 */
+                start?: string | null;
+            };
+            /**
+             * Origin
+             */
+            origin: {
+                /**
+                 * Association Id
+                 */
+                association_id: string;
+                /**
+                 * Association Revision
+                 */
+                association_revision: number;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            };
+        } | {
+            /**
+             * Kind
+             */
+            kind: 'filter';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Query
+             */
+            query: {
+                /**
+                 * Bucket
+                 */
+                bucket?: 'hour' | 'day' | null;
+                /**
+                 * Descending
+                 */
+                descending?: boolean;
+                /**
+                 * Filters
+                 */
+                filters?: Array<{
+                    /**
+                     * Case Sensitive
+                     */
+                    case_sensitive: boolean;
+                    /**
+                     * Field
+                     */
+                    field: string;
+                    /**
+                     * Op
+                     */
+                    op: 'equals' | 'contains';
+                    /**
+                     * Value
+                     */
+                    value: string;
+                }>;
+                /**
+                 * Group By
+                 */
+                group_by?: string | null;
+                /**
+                 * Limit
+                 */
+                limit?: number;
+                /**
+                 * Sort By
+                 */
+                sort_by?: string;
+            };
+        } | {
+            /**
+             * Acknowledge Exclusions
+             */
+            acknowledge_exclusions?: boolean;
+            /**
+             * Corrections
+             */
+            corrections?: Array<{
+                /**
+                 * Event Id
+                 */
+                event_id: string;
+                /**
+                 * Label
+                 */
+                label: 'attack' | 'benign' | 'unknown' | 'disputed';
+                /**
+                 * Origin
+                 */
+                origin: 'owner' | 'supplied_review';
+                /**
+                 * Reason
+                 */
+                reason: string;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            }>;
+            /**
+             * Kind
+             */
+            kind: 'dataset';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            tuning?: {
+                /**
+                 * Association Id
+                 */
+                association_id: string;
+                /**
+                 * Association Revision
+                 */
+                association_revision: number;
+                /**
+                 * Sha256
+                 */
+                sha256: string;
+            } | null;
+        } | {
+            /**
+             * Kind
+             */
+            kind: 'rule';
+            /**
+             * Pin
+             */
+            profile: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Raw Source
+             */
+            raw_source?: string | null;
+            /**
+             * Rule
+             */
+            rule: {
+                /**
+                 * Any
+                 */
+                any: Array<{
+                    /**
+                     * All
+                     */
+                    all: Array<{
+                        /**
+                         * Case Sensitive
+                         */
+                        case_sensitive: boolean;
+                        /**
+                         * Field
+                         */
+                        field: string;
+                        /**
+                         * Op
+                         */
+                        op: 'equals' | 'contains';
+                        /**
+                         * Value
+                         */
+                        value: string;
+                    }>;
+                }>;
+                /**
+                 * Name
+                 */
+                name: string;
+            };
+        };
+        /**
+         * Title
+         */
+        title: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library/{record_id}/revisions';
+};
+
+export type DefenseLibraryReviseErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryReviseError = DefenseLibraryReviseErrors[keyof DefenseLibraryReviseErrors];
+
+export type DefenseLibraryReviseResponses = {
+    /**
+     * Successful Response
+     */
+    200: Item;
+};
+
+export type DefenseLibraryReviseResponse = DefenseLibraryReviseResponses[keyof DefenseLibraryReviseResponses];
+
+export type DefenseLibraryVersionData = {
+    body?: never;
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Revision
+         */
+        revision: number;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/library/{record_id}/versions/{revision}';
+};
+
+export type DefenseLibraryVersionErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseLibraryVersionError = DefenseLibraryVersionErrors[keyof DefenseLibraryVersionErrors];
+
+export type DefenseLibraryVersionResponses = {
+    /**
+     * Successful Response
+     */
+    200: Item;
+};
+
+export type DefenseLibraryVersionResponse = DefenseLibraryVersionResponses[keyof DefenseLibraryVersionResponses];
+
+export type DefenseOperationPageData = {
+    body?: never;
+    path: {
+        /**
+         * Page
+         */
+        page: number;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operation-pages/{page}';
+};
+
+export type DefenseOperationPageErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationPageError = DefenseOperationPageErrors[keyof DefenseOperationPageErrors];
+
+export type DefenseOperationPageResponses = {
+    /**
+     * Response Defense Operation Page
+     *
+     * Successful Response
+     */
+    200: Array<Status>;
+};
+
+export type DefenseOperationPageResponse = DefenseOperationPageResponses[keyof DefenseOperationPageResponses];
+
+export type DefenseOperationsData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operations';
+};
+
+export type DefenseOperationsErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationsError = DefenseOperationsErrors[keyof DefenseOperationsErrors];
+
+export type DefenseOperationsResponses = {
+    /**
+     * Response Defense Operations
+     *
+     * Successful Response
+     */
+    200: Array<Status>;
+};
+
+export type DefenseOperationsResponse = DefenseOperationsResponses[keyof DefenseOperationsResponses];
+
+export type DefenseOperationStartData = {
+    /**
+     * Start
+     */
+    body: {
+        /**
+         * Comparison Id
+         */
+        comparison_id: string;
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operations';
+};
+
+export type DefenseOperationStartErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationStartError = DefenseOperationStartErrors[keyof DefenseOperationStartErrors];
+
+export type DefenseOperationStartResponses = {
+    /**
+     * Successful Response
+     */
+    200: Status;
+};
+
+export type DefenseOperationStartResponse = DefenseOperationStartResponses[keyof DefenseOperationStartResponses];
+
+export type DefenseOperationData = {
+    body?: never;
+    path: {
+        /**
+         * Operation Id
+         */
+        operation_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operations/{operation_id}';
+};
+
+export type DefenseOperationErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationError = DefenseOperationErrors[keyof DefenseOperationErrors];
+
+export type DefenseOperationResponses = {
+    /**
+     * Successful Response
+     */
+    200: Operation;
+};
+
+export type DefenseOperationResponse = DefenseOperationResponses[keyof DefenseOperationResponses];
+
+export type DefenseOperationResultData = {
+    body?: never;
+    path: {
+        /**
+         * Operation Id
+         */
+        operation_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operations/{operation_id}/result';
+};
+
+export type DefenseOperationResultErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationResultError = DefenseOperationResultErrors[keyof DefenseOperationResultErrors];
+
+export type DefenseOperationResultResponses = {
+    /**
+     * Successful Response
+     */
+    200: Comparison;
+};
+
+export type DefenseOperationResultResponse = DefenseOperationResultResponses[keyof DefenseOperationResultResponses];
+
+export type DefenseOperationStepData = {
+    /**
+     * Step
+     */
+    body: {
+        /**
+         * Expected Generation
+         */
+        expected_generation: number;
+        /**
+         * Step
+         */
+        step: 'reserve' | 'execute' | 'pause' | 'stop' | 'resume' | 'recover';
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Operation Id
+         */
+        operation_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/operations/{operation_id}/steps';
+};
+
+export type DefenseOperationStepErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseOperationStepError = DefenseOperationStepErrors[keyof DefenseOperationStepErrors];
+
+export type DefenseOperationStepResponses = {
+    /**
+     * Successful Response
+     */
+    200: Status;
+};
+
+export type DefenseOperationStepResponse = DefenseOperationStepResponses[keyof DefenseOperationStepResponses];
+
 export type DefenseOverviewData = {
     body?: never;
     path: {
@@ -2458,6 +6569,669 @@ export type DefenseReportResponses = {
 
 export type DefenseReportResponse = DefenseReportResponses[keyof DefenseReportResponses];
 
+export type DefenseScenariosData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/scenarios';
+};
+
+export type DefenseScenariosErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseScenariosError = DefenseScenariosErrors[keyof DefenseScenariosErrors];
+
+export type DefenseScenariosResponses = {
+    /**
+     * Successful Response
+     */
+    200: ScenarioList;
+};
+
+export type DefenseScenariosResponse = DefenseScenariosResponses[keyof DefenseScenariosResponses];
+
+export type DefenseScenarioStartData = {
+    /**
+     * Start
+     */
+    body: {
+        /**
+         * Basis
+         */
+        basis: 'manual' | 'case' | 'finding' | 'history' | 'asset' | 'advisory' | 'comparison';
+        basis_citation?: {
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * End
+             */
+            end: number;
+            /**
+             * Sha256
+             */
+            sha256: string;
+            /**
+             * Start
+             */
+            start: number;
+        } | null;
+        /**
+         * Comparison Id
+         */
+        comparison_id?: string | null;
+        /**
+         * Comparison Revision
+         */
+        comparison_revision?: number | null;
+        /**
+         * Equipment
+         */
+        equipment?: string | null;
+        /**
+         * Expected Case Revision
+         */
+        expected_case_revision: number;
+        /**
+         * Question
+         */
+        question: string;
+        /**
+         * Sensors
+         */
+        sensors?: string | null;
+        /**
+         * Stages
+         */
+        stages: Array<{
+            /**
+             * Alternative
+             */
+            alternative: string;
+            /**
+             * Data Type
+             */
+            data_type?: string | null;
+            /**
+             * Depends On
+             */
+            depends_on?: Array<string>;
+            /**
+             * Id
+             */
+            id: string;
+            /**
+             * Question
+             */
+            question: string;
+            /**
+             * Required Fields
+             */
+            required_fields?: Array<string>;
+            /**
+             * Source
+             */
+            source?: string | null;
+        }>;
+        /**
+         * Title
+         */
+        title: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/scenarios';
+};
+
+export type DefenseScenarioStartErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseScenarioStartError = DefenseScenarioStartErrors[keyof DefenseScenarioStartErrors];
+
+export type DefenseScenarioStartResponses = {
+    /**
+     * Successful Response
+     */
+    200: Scenario;
+};
+
+export type DefenseScenarioStartResponse = DefenseScenarioStartResponses[keyof DefenseScenarioStartResponses];
+
+export type DefenseScenarioData = {
+    body?: never;
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/scenarios/{record_id}';
+};
+
+export type DefenseScenarioErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseScenarioError = DefenseScenarioErrors[keyof DefenseScenarioErrors];
+
+export type DefenseScenarioResponses = {
+    /**
+     * Successful Response
+     */
+    200: Scenario;
+};
+
+export type DefenseScenarioResponse = DefenseScenarioResponses[keyof DefenseScenarioResponses];
+
+export type DefenseScenarioReviewData = {
+    /**
+     * Review
+     */
+    body: {
+        /**
+         * Conclusion
+         */
+        conclusion: 'observed' | 'inferred' | 'insufficient' | 'failed';
+        /**
+         * Detection
+         */
+        detection?: 'detected' | 'not_detected' | 'untested' | 'inconclusive';
+        /**
+         * Evidence
+         */
+        evidence?: Array<{
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * End
+             */
+            end: number;
+            /**
+             * Note
+             */
+            note?: string | null;
+            /**
+             * Occurred At
+             */
+            occurred_at?: string | null;
+            /**
+             * Profile
+             */
+            profile?: 'original' | 'synthetic_auth_v1';
+            /**
+             * Role
+             */
+            role: 'supporting' | 'contradictory';
+            /**
+             * Sha256
+             */
+            sha256: string;
+            /**
+             * Start
+             */
+            start: number;
+        }>;
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Follow Up
+         */
+        follow_up?: string | null;
+        /**
+         * Gaps
+         */
+        gaps?: Array<string>;
+        /**
+         * Prevention
+         */
+        prevention?: 'prevented' | 'not_prevented' | 'untested' | 'inconclusive';
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Stage Id
+         */
+        stage_id: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/scenarios/{record_id}/reviews';
+};
+
+export type DefenseScenarioReviewErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseScenarioReviewError = DefenseScenarioReviewErrors[keyof DefenseScenarioReviewErrors];
+
+export type DefenseScenarioReviewResponses = {
+    /**
+     * Successful Response
+     */
+    200: Scenario;
+};
+
+export type DefenseScenarioReviewResponse = DefenseScenarioReviewResponses[keyof DefenseScenarioReviewResponses];
+
+export type DefenseScenarioReviseData = {
+    /**
+     * Revise
+     */
+    body: {
+        /**
+         * Basis
+         */
+        basis: 'manual' | 'case' | 'finding' | 'history' | 'asset' | 'advisory' | 'comparison';
+        basis_citation?: {
+            /**
+             * Association Id
+             */
+            association_id: string;
+            /**
+             * Association Revision
+             */
+            association_revision: number;
+            /**
+             * End
+             */
+            end: number;
+            /**
+             * Sha256
+             */
+            sha256: string;
+            /**
+             * Start
+             */
+            start: number;
+        } | null;
+        /**
+         * Comparison Id
+         */
+        comparison_id?: string | null;
+        /**
+         * Comparison Revision
+         */
+        comparison_revision?: number | null;
+        /**
+         * Equipment
+         */
+        equipment?: string | null;
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Question
+         */
+        question: string;
+        /**
+         * Reason
+         */
+        reason: string;
+        /**
+         * Sensors
+         */
+        sensors?: string | null;
+        /**
+         * Stages
+         */
+        stages: Array<{
+            /**
+             * Alternative
+             */
+            alternative: string;
+            /**
+             * Data Type
+             */
+            data_type?: string | null;
+            /**
+             * Depends On
+             */
+            depends_on?: Array<string>;
+            /**
+             * Id
+             */
+            id: string;
+            /**
+             * Question
+             */
+            question: string;
+            /**
+             * Required Fields
+             */
+            required_fields?: Array<string>;
+            /**
+             * Source
+             */
+            source?: string | null;
+        }>;
+        /**
+         * Title
+         */
+        title: string;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Record Id
+         */
+        record_id: string;
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/defense/scenarios/{record_id}/revisions';
+};
+
+export type DefenseScenarioReviseErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type DefenseScenarioReviseError = DefenseScenarioReviseErrors[keyof DefenseScenarioReviseErrors];
+
+export type DefenseScenarioReviseResponses = {
+    /**
+     * Successful Response
+     */
+    200: Scenario;
+};
+
+export type DefenseScenarioReviseResponse = DefenseScenarioReviseResponses[keyof DefenseScenarioReviseResponses];
+
 export type DefensePreviewData = {
     /**
      * Compare
@@ -2549,6 +7323,59 @@ export type DefensePreviewData = {
          * Expected Case Revision
          */
         expected_case_revision: number;
+        library?: {
+            /**
+             * Pin
+             */
+            baseline: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Pin
+             */
+            candidate: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+            /**
+             * Pin
+             */
+            dataset: {
+                /**
+                 * Digest
+                 */
+                digest: string;
+                /**
+                 * Id
+                 */
+                id: string;
+                /**
+                 * Revision
+                 */
+                revision: number;
+            };
+        } | null;
         /**
          * Options
          */

@@ -178,6 +178,9 @@ def main():
     with cases.profile(root, url, container, cluster) as profile:
         migrate.upgrade(migrate.GROUP3, settings=profile[0], engine=profile[1])
         journey(profile)
+        from tests.integration.core import group3_operations, group3_research
+        indexed, target = group3_research.journey(profile)
+        group3_operations.journey(profile, indexed, target)
     print("Group 3 committed evidence, scoring, disclosure, history, replay and revocation passed")
 
 

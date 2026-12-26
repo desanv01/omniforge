@@ -46,6 +46,22 @@ Branches are alternatives. Conditions inside each branch must all hold. Supporte
 
 A review is a preference, never deployment authority. A fresh replay can differ after changing an engine version. To resolve an interrupted save, reopen history before starting a new one. The browser reuses the pending idempotency key for the same request. A changed request with a reused key is refused. The ordinary case package contains the case, notes and original files only. **It excludes defense decisions and comparisons.** Keep the complete private profile until a verified recovery package is available. A Markdown review is a readable extract, unsuitable for restoring the case.
 
+## Evidence lab and review history
+
+1. Attach a local event file under Cases. In Detection, open **Evidence lab**. Choose its profile, time semantics and field map. Save a version with a reason to reuse it. Keep the actual source distinct from later observations and any tuning set.
+2. For exploratory analysis, apply an exact filter, group or time bucket and inspect the quality counts and source references. The visible page can be smaller than the set counted. A saved filter uses its recorded mapping. Opening its results for evaluation marks those inputs reviewed, including replay.
+3. For a fresh study, save a dataset and baseline **before** previewing evaluation records. Choose a separate tuning file. Check the support and limitations of any proposed change. Applying a suggestion edits a draft only. Save the two rules before comparing their results on the same dataset. Use independent labels for any claim about performance on unseen data.
+4. Record the reason for any label correction. A correction produces a new dataset revision. The original is unchanged. A result tied to saved versions can be rerun exactly. Return to Evidence lab to revise it so the labels cannot silently revert to the attachment. Restoring an old definition appends another revision.
+5. In **Operations**, open a saved comparison, reserve its replay and run it explicitly. Pause before execution or request a stop during evaluation. After an interruption, reopen the operation by ID and inspect the last recorded state before deciding whether to resume. Pages show 50 jobs at a time with pending work first. The original result remains available if a late replay is discarded.
+
+## Advisory and investigation review
+
+Import a saved advisory catalog and optional inventory as case files. **Advisories** retains their separate dates and source evidence. Treat matching names as review leads. Record a decision and reason for that revision. New information can reopen review without replacing a previous judgment.
+
+In **Investigations**, start with a question or a reviewed advisory. Set out the stages in order and declare which earlier observations they need. Inspect supporting and conflicting citations in the original attachment. Record missing intervals and alternatives. A blocked dependency stays visible. Keep judgments about observation, detection and prevention separate.
+
+These views operate on the files you supply. Store the complete private profile for recovery. The ordinary case package also omits the advisory, stage, revision and operation histories.
+
 ## Verification
 
 The comparison checks use synthetic data and do not require an external source. Run these commands from the rebuild directory.
