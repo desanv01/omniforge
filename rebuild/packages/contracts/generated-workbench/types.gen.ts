@@ -707,6 +707,32 @@ export type Correlation = {
 };
 
 /**
+ * Counts
+ */
+export type Counts = {
+    /**
+     * Archived
+     */
+    archived: number;
+    /**
+     * Conflicting
+     */
+    conflicting: number;
+    /**
+     * Converted
+     */
+    converted: number;
+    /**
+     * Excluded
+     */
+    excluded: number;
+    /**
+     * Unsupported
+     */
+    unsupported: number;
+};
+
+/**
  * DatasetSpec
  */
 export type DatasetSpec = {
@@ -1959,6 +1985,65 @@ export type Rates = {
      * Recall
      */
     recall: number | null;
+};
+
+/**
+ * ReleaseStatus
+ */
+export type ReleaseStatus = {
+    /**
+     * Blockers
+     */
+    blockers: Array<string>;
+    /**
+     * Checkpoint
+     */
+    checkpoint: string | null;
+    counts: Counts | null;
+    /**
+     * Destination
+     */
+    destination: string | null;
+    /**
+     * Edition
+     */
+    edition: string;
+    /**
+     * Free Bytes
+     */
+    free_bytes: number | null;
+    /**
+     * Last Clean Stop
+     */
+    last_clean_stop: string | null;
+    /**
+     * Next Action
+     */
+    next_action: string;
+    /**
+     * Return Route
+     */
+    return_route: string;
+    /**
+     * Source
+     */
+    source: string | null;
+    /**
+     * Stage
+     */
+    stage: 'source' | 'inventory' | 'dry_run' | 'differences' | 'recovery' | 'decision';
+    /**
+     * Synthetic
+     */
+    synthetic: boolean;
+    /**
+     * Verified Backup
+     */
+    verified_backup: string | null;
+    /**
+     * Workspace
+     */
+    workspace: string;
 };
 
 /**
@@ -11921,6 +12006,75 @@ export type WorkbenchDiagnosticsResponses = {
      */
     200: unknown;
 };
+
+export type WorkbenchReleaseData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/workbench/release';
+};
+
+export type WorkbenchReleaseErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type WorkbenchReleaseError = WorkbenchReleaseErrors[keyof WorkbenchReleaseErrors];
+
+export type WorkbenchReleaseResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReleaseStatus;
+};
+
+export type WorkbenchReleaseResponse = WorkbenchReleaseResponses[keyof WorkbenchReleaseResponses];
 
 export type WorkbenchStatusData = {
     body?: never;

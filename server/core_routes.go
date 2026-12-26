@@ -98,6 +98,7 @@ func (s *Server) coreRoutes() http.Handler {
 			register("GET " + workbenchStatusPath)
 			register("GET /api/v1/workbench/unsettled")
 			register("GET /api/v1/workbench/diagnostics")
+			register("GET /api/v1/workbench/release")
 			register("POST /api/v1/workbench/support-bundle/preview")
 			register("POST /api/v1/workbench/support-bundle/download")
 			register("POST /api/v1/cases/{id}/workbench/work")
