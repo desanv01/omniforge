@@ -198,7 +198,7 @@ func (s *Server) serveWorkbenchRecovery(w http.ResponseWriter, r *http.Request) 
 	if !reset {
 		session = s.authenticatedOwner(r)
 		gens := r.Header.Values("X-OmniForge-Session")
-		if session == nil || !session.paired || len(gens) != 1 || gens[0] != session.id {
+		if session == nil || !session.paired || (enroll && session.federated != nil) || len(gens) != 1 || gens[0] != session.id {
 			writeErr(w, 401, authErrUnauthorized)
 			return
 		}

@@ -137,7 +137,7 @@ def _principal(settings, engine, principal, token, target=migrate.GROUP1):
 
 @contextmanager
 def _serve_core(root, session, ports, settings, principal, *, owner_port=None, ai_factory=None,
-                defense=False, review=False, workbench=False, history_settings=None):
+                defense=False, review=False, workbench=False, history_settings=None, local_oidc=False):
     import uvicorn
     from services.api.app import create_app
     token = profile.read(root / "core", "auth-token", ports).decode("ascii")
@@ -172,6 +172,10 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
         def backup_status():
             from infra.core import workbench_backup
             return workbench_backup.status(root, ports)
+
+        if local_oidc:
+            from infra.core.workbench_oidc import activate
+            activate(root, session, ports, engine, principal, owner_port, backup_status)
 
         app = create_app(settings, runtime_engine=engine, expected_migration=target,
                          group1_principal_id=principal, investigation_runtime=runtime,
@@ -228,7 +232,7 @@ def _child_environment(root, session, ports, history):
 
 
 @contextmanager
-def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, workbench=False, history_only=False):
+def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, workbench=False, history_only=False, local_oidc=False):
     binary = root / "omniforge.exe"
     profile.node(binary)
     ports.private(binary)
@@ -239,6 +243,9 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
         env["OMNIFORGE_DEFENSE"] = "1"
         if workbench:
             env["OMNIFORGE_WORKBENCH"] = "1"
+            if local_oidc:
+                ports.private(session / "oidc.json")
+                env["OMNIFORGE_WORKBENCH_OIDC"] = "1"
         elif review:
             env["OMNIFORGE_REVIEW"] = "1"
         if history_only:
@@ -290,7 +297,7 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
 
 
 @contextmanager
-def application(root, ports, port, *, history_only=False, ai_factory=None, defense_mode=False, review_mode=False, workbench_mode=False):
+def application(root, ports, port, *, history_only=False, ai_factory=None, defense_mode=False, review_mode=False, workbench_mode=False, local_oidc=False):
     import tempfile
     profile.canonical(root)
     ports.private(root, protected=True)
@@ -305,6 +312,7 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         need(type(review_mode) is bool and review_mode == review, "wrong_profile")
         workbench = ids.get("edition") == "personal-workbench-v1"
         need(type(workbench_mode) is bool and workbench_mode == workbench, "wrong_profile")
+        need(type(local_oidc) is bool and (not local_oidc or workbench), "wrong_profile")
         if workbench:
             preflight(port)
             profile.node(root / "omniforge.exe")
@@ -325,9 +333,10 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
             settings = stack.enter_context(_database(root / "core", ids["core"], ports))
             server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
                 owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense, review=review,
-                workbench=workbench, history_settings=history))
+                workbench=workbench, history_settings=history, local_oidc=local_oidc))
         go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations,
-                                        defense=defense, review=review, workbench=workbench, history_only=history_only))
+                                        defense=defense, review=review, workbench=workbench, history_only=history_only,
+                                        local_oidc=local_oidc))
         yield go, server
 
 
@@ -366,7 +375,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "prepare-investigations", "prepare-defense",
                                            "run", "history-only", "run-defense", "defense-history-only",
-                                           "prepare-review", "run-review", "prepare-workbench", "run-workbench", "rotate-workbench"))
+                                           "prepare-review", "run-review", "prepare-workbench", "run-workbench", "run-workbench-oidc", "rotate-workbench"))
     parser.add_argument("root", type=Path)
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
@@ -385,11 +394,12 @@ def main():
             print("Prepared. Install the static executable in the owner profile before running.")
             return 0
         defense = args.action in ("run-defense", "defense-history-only")
-        workbench = args.action == "run-workbench"
+        workbench = args.action in ("run-workbench", "run-workbench-oidc")
         review = args.action == "run-review"
         if args.port is None:
             args.port = 8827 if workbench else 8817 if review else (8807 if defense else 8787)
         with application(args.root, ports, args.port, defense_mode=defense, review_mode=review, workbench_mode=workbench,
+                         local_oidc=args.action == "run-workbench-oidc",
                          history_only=args.action in ("history-only", "defense-history-only")) as (go, _):
             try:
                 print(f"Ready at http://{HOST}:{args.port}/login/ (Ctrl+C to close)", flush=True)

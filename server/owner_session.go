@@ -29,6 +29,7 @@ const (
 // One local owner, one active generation. Replacing the generation also closes
 // EventSource requests and cancels in-flight calls to the private core.
 type ownerSessions struct {
+	oidc      workbenchOIDC
 	mu        sync.Mutex
 	defense   bool
 	review    bool
@@ -41,6 +42,7 @@ type ownerSessions struct {
 }
 
 type ownerSession struct {
+	federated                *workbenchOIDCSession
 	secretHash, passwordHash [sha256.Size]byte
 	id, scope                string
 	paired                   bool
@@ -57,6 +59,9 @@ func newOwnerSessions(profile string) *ownerSessions {
 		profile: profile, pair: loadCorePairing(profile),
 		defense: defenseRequested(), review: workbench || os.Getenv("OMNIFORGE_REVIEW") == "1",
 		workbench: workbench,
+	}
+	if workbench {
+		o.oidc = loadWorkbenchOIDC(profile, o.pair)
 	}
 	value := os.Getenv("OMNIFORGE_SETUP_SHA256")
 	if digest, err := hex.DecodeString(value); err == nil && len(digest) == sha256.Size && value == hex.EncodeToString(digest) {
@@ -77,6 +82,7 @@ func (o *ownerSessions) acceptsSetup(r *http.Request) bool {
 }
 
 func (o *ownerSessions) clearLocked() {
+	o.oidc.clearLocked()
 	if o.active != nil {
 		o.active.cancel()
 		o.active = nil
@@ -193,7 +199,7 @@ func (s *Server) authenticatedOwner(r *http.Request) *ownerSession {
 	}
 	// Also invalidate a session after an out-of-process password reset.
 	password, ok, err := s.m.pg.GetSetting(authPassKey)
-	if err != nil || !ok || sha256.Sum256([]byte(password)) != session.passwordHash {
+	if err != nil || !ok || sha256.Sum256([]byte(password)) != session.passwordHash || !s.oidcSessionAlive(session.ctx, session) {
 		o.revoke(session)
 		return nil
 	}
@@ -297,6 +303,10 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		}
 		if defense && r.Method != http.MethodGet && r.Method != http.MethodPost {
 			coreError(w, 405, "method_not_allowed", "method_not_allowed", "Method not allowed")
+			return
+		}
+		if s.owner.workbench && strings.HasPrefix(p, "/api/auth/oidc/") {
+			s.serveWorkbenchOIDC(w, r)
 			return
 		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
