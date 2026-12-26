@@ -33,6 +33,57 @@ def attach(http, path, revision, name, data):
             "start_byte": start, "end_byte": start + len(b"Review ready")}
 
 
+def workspace(http, path, access, revision, version, action, payload, *, status=200, key=None):
+    request = dict(expected_revision=revision, access_revision=access, version=version, action=action, payload=payload)
+    return post(http, path + "/review/work", request, key=key, status=status)
+
+
+def recording(http, path, engine):
+    access = cases.ok(http.get(path + "/review/links"), 200, "review grant").json()["access_revision"]
+
+    def work(version, action, payload, **kwargs):
+        return workspace(http, path, access, 1, version, action, payload, **kwargs)
+
+    supplied = {"kind": "html", "name": "guide.html", "content": "<p>Review ready</p>", "retain_bodies": False}
+    initial = work(0, "state", {})
+    cases.require(initial["result"]["items"] == [], "initial records")
+    denial = work(0, "preview", supplied)["result"]
+    work(0, "decline", {"approval_id": denial["approval_id"]})
+    cases.require(not work(0, "state", {})["result"]["items"], "decline is inert")
+    pending = work(1, "preview", supplied)["result"]
+    def accept(pre, data):
+        return dict(approval_id=pre["approval_id"], digest=pre["digest"], submission=data)
+    work(1, "admit", accept(pending, dict(supplied, name="altered.html")), status=409)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE review_actions SET deadline=now() WHERE id=:id"), {"id": pending["approval_id"]})
+    work(1, "admit", accept(pending, supplied), status=409)
+    work(1, "decline", {"approval_id": pending["approval_id"]}, status=409)
+    live = work(1, "preview", supplied)["result"]
+    key = str(uuid4())
+    approved = accept(live, supplied)
+    saved = work(1, "admit", approved, key=key)
+    cases.require(saved == work(1, "admit", approved, key=key), "receipt after reconnect")
+    work(1, "admit", dict(approved, digest="a"*64), key=key, status=409)
+    work(2, "admit", approved, status=409)
+    row = work(0, "state", {})["result"]["items"][0]
+    cases.require(row["data"]["text"] == supplied["content"] and row["id"] == saved["result"]["id"], "exact page")
+    work(2, "archive", saved["result"])
+    work(3, "unarchive", saved["result"])
+    work(4, "remove", saved["result"])
+    cases.require(not work(0, "state", {})["result"]["items"], "removed")
+    # Negative zero is normalized by PostgreSQL numeric. Verify it survives the journal digest.
+    har = dict(kind="har", name="sample.har", retain_bodies=False, content=(
+        '{"log":{"version":"1.2","entries":[{"time":-0.0,"request":{"method":"GET",'
+        '"url":"https://training.invalid/start"},"response":{"status":200,"content":{}}}]}}'))
+    capture = work(5, "preview", har)["result"]
+    work(5, "admit", accept(capture, har))
+    cases.require(work(0, "state", {})["result"]["items"][0]["data"]["exchanges"][0]["duration_ms"] == 0,
+                  "round trip normalized duration")
+    obs = work(6, "preview", {"kind": "example"})["result"]
+    work(6, "cancel", {"approval_id": obs["approval_id"]})
+    work(7, "observe", dict(approval_id=obs["approval_id"], digest=obs["digest"]), status=409)
+
+
 def journey(profile):
     _, engine, owner, _ = profile
     witness = Witness()
@@ -44,6 +95,7 @@ def journey(profile):
         path = cases.CASES + "/" + case["id"]
         other = post(http, cases.CASES, {"title": "Unrelated case"}, status=201)
         second = cases.CASES + "/" + other["id"]
+        recording(http, second, engine)
         url = path + "/review/links"
         ok(http.get(path + "/defense/overview"), 200, "preserved Defense")
         page = attach(http, path, 1, "handbook.html", "<p>Review ready</p>\r\n<p>Café · Review ready</p>".encode())

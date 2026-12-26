@@ -2951,6 +2951,30 @@ export type Window = {
 };
 
 /**
+ * WorkResult
+ */
+export type WorkResult = {
+    /**
+     * Access Revision
+     */
+    access_revision: string;
+    /**
+     * Case Revision
+     */
+    case_revision: number;
+    /**
+     * Result
+     */
+    result: {
+        [key: string]: unknown;
+    };
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
  * WorkspaceCapabilities
  */
 export type WorkspaceCapabilities = {
@@ -11209,6 +11233,112 @@ export type ReviewOpenLinkResponses = {
 };
 
 export type ReviewOpenLinkResponse = ReviewOpenLinkResponses[keyof ReviewOpenLinkResponses];
+
+export type ReviewWorkspaceData = {
+    /**
+     * Work
+     */
+    body: {
+        /**
+         * Access Revision
+         */
+        access_revision: string;
+        /**
+         * Action
+         */
+        action: 'state' | 'preview' | 'decline' | 'admit' | 'observe' | 'cancel' | 'archive' | 'unarchive' | 'remove' | 'redacted' | 'activity';
+        /**
+         * Expected Revision
+         */
+        expected_revision: number;
+        /**
+         * Payload
+         */
+        payload: {
+            [key: string]: unknown;
+        };
+        /**
+         * Version
+         */
+        version: number;
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/review/work';
+};
+
+export type ReviewWorkspaceErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type ReviewWorkspaceError = ReviewWorkspaceErrors[keyof ReviewWorkspaceErrors];
+
+export type ReviewWorkspaceResponses = {
+    /**
+     * Successful Response
+     */
+    200: WorkResult;
+};
+
+export type ReviewWorkspaceResponse = ReviewWorkspaceResponses[keyof ReviewWorkspaceResponses];
 
 export type GetSystemHealthData = {
     body?: never;

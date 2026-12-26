@@ -76,3 +76,19 @@ class LinkPage(Strict):
     case_revision: Revision
     access_revision: UUID
     items: list[Link] = Field(max_length=MAX_LINKS)
+
+
+class Work(Strict):
+    action: Literal["state", "preview", "decline", "admit", "observe", "cancel", "archive", "unarchive",
+                    "remove", "redacted", "activity"]
+    expected_revision: Revision
+    access_revision: UUID
+    version: int = Field(ge=0, le=9007199254740991)
+    payload: dict[str, object]
+
+
+class WorkResult(Strict):
+    version: int
+    access_revision: UUID
+    case_revision: Revision
+    result: dict[str, object]

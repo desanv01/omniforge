@@ -22,3 +22,9 @@ Use the local address printed by the runner. Review defaults to port 8817. Compl
 4. Stop the runner with Ctrl+C, wait for shutdown and start the same profile again. Reopen the case and the saved link. The server checks current access and the original bytes on each open.
 
 This first preview covers one local case. It does not open a live browser target, connect a repository, execute a supplied file or call a model. The other Windows editions retain their existing entry points.
+
+## Supplied recordings and an isolated observation
+
+Select **Browser** and choose **Load training HAR** or a sanitized UTF-8 input. Check the preview, retained fields and omissions before choosing **Admit recording**. Declining saves no recording. Supplied times, HTTP statuses and redirect labels are assertions in the input. Open a saved recording to compare attempts, download the body-free HAR, archive or remove it. Private Review history requires a v4 package.
+
+**Preview example** offers one fixed handbook document, only when the local Linux Docker engine and the exact pinned browser image are available. Review never downloads an image or falls back to an installed personal browser. Approval expires after 60 seconds. Each run uses a new non-root sandbox with network disabled, no host mounts and a read-only filesystem. Only the fixed GET can receive the bundled bytes. Check the receipt and **Activity** for settlement before starting another example. Cancellation prevents publication while the worker is still running. A cleanup warning requires resolution before reuse.
