@@ -334,8 +334,12 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         get<T>(path: string, schema: z.ZodType<T>) {
           return read(current, endpoint(path), schema);
         },
-        inspect<T>(path: "advisories/list" | "advisories/item", body: unknown, schema: z.ZodType<T>) {
-          verify(path === "advisories/list" || path === "advisories/item");
+        inspect<T>(
+          path: "advisories/list" | "advisories/item" | "case-report" | "windows/compare",
+          body: unknown,
+          schema: z.ZodType<T>,
+        ) {
+          verify(["advisories/list", "advisories/item", "case-report", "windows/compare"].includes(path));
           return read(current, endpoint(path), schema, json(body, crypto.randomUUID()));
         },
         post<T>(path: string, body: unknown, schema: z.ZodType<T>) {

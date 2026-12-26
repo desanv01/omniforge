@@ -22,6 +22,7 @@ import {
   type Summary,
   same,
 } from "./revisions-api";
+import type { FreshPreview } from "./revisions-checks";
 import { type Persist, RawRule, Save, Suggestions } from "./revisions-controls";
 import { Corrections, HistoryPanel } from "./revisions-history";
 import {
@@ -39,6 +40,7 @@ import {
   valid,
   withTuning,
 } from "./revisions-state";
+import { OptionalCheck } from "./revisions-verification";
 
 type Props = ResearchProps & { display: (c: Comparison) => void };
 type Service = ReturnType<typeof revisions>;
@@ -55,6 +57,7 @@ export function Revisions(props: Props) {
   const [observation, stamp] = useState("");
   const [analysis, preview] = useState<Analysis>();
   const [numeric, inspect] = useState<Numeric>();
+  const [check, offer] = useState<FreshPreview>();
   const [tuneReport, checkTuning] = useState<Analysis>();
   const [changes, correct] = useState<Fix[]>([]);
   const [suggestion, propose] = useState<Recommendation>();
@@ -118,6 +121,7 @@ export function Revisions(props: Props) {
       mark(parent.spec.origin.sha256);
   }
   function resetReports() {
+    offer(undefined);
     preview(undefined);
     inspect(undefined);
     checkTuning(undefined);
@@ -126,6 +130,7 @@ export function Revisions(props: Props) {
     ack(false);
   }
   function goto(next: Tab) {
+    offer(undefined);
     work.clear();
     // The numeric rule draft belongs to the source panel and resets on unmount.
     inspect(undefined);
@@ -178,6 +183,7 @@ export function Revisions(props: Props) {
     }
   });
   function sourceChange(next: Selection) {
+    offer(undefined);
     if (!sameData(source, sourceOf(next))) resetReports();
     if (!sameData(tuning, tuningOf(next))) {
       checkTuning(undefined);
@@ -324,6 +330,7 @@ export function Revisions(props: Props) {
   }
   function view(kind: "preview" | "replay" | "tuning") {
     if (!validSource) return;
+    offer(undefined);
     const otherSplit = kind === "tuning";
     const input = otherSplit && tuning ? { ...source, origin: tuning } : source;
     if (otherSplit) checkTuning(undefined);
@@ -338,12 +345,16 @@ export function Revisions(props: Props) {
           result.receipt.result_sha256 === filter.snapshot.receipt.result_sha256 &&
             result.source_sha256 === source.origin.sha256,
         );
-      } else
-        result = await service.inspect(
+      } else {
+        const captured = await service.inspect(
           input,
           otherSplit ? filterDraft() : query,
           otherSplit ? undefined : observation || undefined,
         );
+        signal.throwIfAborted();
+        result = captured.result;
+        offer(captured);
+      }
       signal.throwIfAborted();
       mark(input.origin.sha256);
       if (otherSplit) checkTuning(result);
@@ -470,6 +481,7 @@ export function Revisions(props: Props) {
               change={(v) => {
                 change(v);
                 preview(undefined);
+                offer(undefined);
                 work.clear();
               }}
             />
@@ -482,6 +494,7 @@ export function Revisions(props: Props) {
                 onChange={(e) => {
                   stamp(e.target.value);
                   preview(undefined);
+                  offer(undefined);
                 }}
               />
             </Field>
@@ -505,6 +518,9 @@ export function Revisions(props: Props) {
               )}
             </div>
             {analysis && <Preview result={analysis} reader={props} source={source} />}
+            {check?.engine === "aggregate" && analysis === check.result && (
+              <OptionalCheck reader={props} fresh={check} />
+            )}
             {fresh && (
               <p className="text-sm">
                 Saving a filter records review of its source, even if you skip preview. Use a fresh evaluation file for
@@ -519,19 +535,25 @@ export function Revisions(props: Props) {
           </section>
           {value.options.format === "sysmon" && validSource && (
             <NumericRule
-              clear={() => inspect(undefined)}
+              clear={() => {
+                inspect(undefined);
+                offer(undefined);
+              }}
               result={numeric}
               run={(rule) => {
                 inspect(undefined);
+                offer(undefined);
                 request("Checking numeric fields…", async (service, signal) => {
                   const result = await service.numeric(source, rule);
                   signal.throwIfAborted();
                   mark(source.origin.sha256);
-                  inspect(result);
+                  inspect(result.result);
+                  offer(result);
                 });
               }}
             />
           )}
+          {check?.engine === "sigma" && numeric === check.result && <OptionalCheck reader={props} fresh={check} />}
         </>
       );
     if (!fresh || !profile || !stats)
@@ -573,6 +595,9 @@ export function Revisions(props: Props) {
                   <p>Check the tuning file before saving. Any rejected or conflicting events must be resolved.</p>
                 )}
                 {tuneReport && <Preview result={tuneReport} reader={props} source={{ ...source, origin: tuning }} />}
+                {check?.engine === "aggregate" && tuneReport === check.result && (
+                  <OptionalCheck reader={props} fresh={check} />
+                )}
               </>
             ))}
           {stats.quality.rejected || stats.quality.conflicting || !stats.accepted ? (

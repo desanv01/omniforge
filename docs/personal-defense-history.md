@@ -39,6 +39,38 @@ The restricted application retains the [original case operations](personal-cases
 
 The bridge limits these requests to 2 MiB and buffers up to 16 MiB of response data before rechecking the session and releasing any report. The core can apply smaller limits. Oversized requests return 413 before dispatch. An oversized or incomplete core response returns 502. Reopen the case to reconcile an uncertain write before retrying. The browser's cookies and supplied owner binding stay out of the paired request. The server supplies its own pairing identity and active binding.
 
+## Local evidence and optional checks
+
+The same paired session protects the following operations under the case's `defense/` prefix. All reads check the current case grant. Writes require a current write grant and an idempotency key. POST lookups keep private filters out of URLs.
+
+| Area | GET | POST |
+| --- | --- | --- |
+| Evidence lab | `library`, `library/{id}`, `library/{id}/versions/{revision}` | `library`, version, restore and replay actions. `analyses/preview`, `analyses/numeric`, `analyses/suggest`, `analyses/check-aggregate`, `analyses/check-sigma` |
+| Supplied observations | `windows`, `windows/{id}` | `windows`, `windows/compare` |
+| Connected work | `sources/{id}`, `sources/{id}/result` | `sources/preview`, `sources/{id}/approve`, `sources/{id}/control` |
+| Investigations and advisories | `scenarios`, `scenarios/{id}` | `scenarios`, revision and review actions, `advisories/import`, `advisories/list`, `advisories/item`, `advisories/review` |
+| Work and reporting | `operations`, `operation-pages/{page}`, `operations/{id}`, `operations/{id}/result` | `operations`, `operations/{id}/steps`, `case-report` |
+
+### Supplied windows
+
+Attach a saved results envelope or newline-delimited export. Choose **Source windows**, the exact association, time interval, observation time, source identifier and channel. The interval includes the start and excludes the end. The upper bounds are one day, 1 MiB and 200 rows. Review terminal status separately from actual ingestion. An empty supplied window makes no claim about events absent from the file.
+
+Only a complete audit window with a supported structured payload can produce a new JSONL association. Each projected event links back to an exact byte range of the original. Refresh the case to select the new association in **Evidence lab**. Both files count as previously examined. Alerts remain separate. Compare later intervals as observations only. A later count cannot establish the effect of a policy change.
+
+The installed edition supplies no connection profiles, live public feed or credential lookup. A missing source stays unavailable. Isolated tests inject a scripted peer or mirror and invented identity metadata. They exercise explicit approval, immutable scope, a single dispatch, publication, cancellation and lost-reply handling. No result here certifies a real source, production alert or deployed rule.
+
+### Local checks
+
+On Windows, add `-IncludeDefenseChecks` to **PrepareDefense** for a new profile to install the separate locked environment. The ordinary comparison needs neither tool. Keep the installation and interpreter under private trusted custody. Do not replace executables, libraries or the optional environment while in use.
+
+1. Run a source preview. Choose **Check aggregate counts** to compare the admitted numeric projection against a fixed local DuckDB calculation. User SQL, paths, labels and source text are excluded from that calculation.
+2. For a supplied Sysmon Event 1 version 5 export, explicitly review the supported numeric condition. The optional pySigma step checks only the fixed translation profile. It never installs or submits a rule. Unsupported mappings remain unavailable.
+3. A timeout, refused permission, changed preview, missing dependency or uncertain process shutdown cannot produce a verified result. Reconcile an interrupted request before deciding on a new attempt. Preserve the same key when the response delivery alone is uncertain.
+
+### Reports
+
+Choose **Case report** and review the content before saving. Markdown and JSON omit owner prose by default. A private report can include owner explanations. Even redacted reports contain evidence identifiers, times and derived measurements. Treat both as sensitive. The report is a summary and cannot restore the case.
+
 ## Verification scope
 
 `server/defense_profile_test.go` uses an isolated in-memory settings table, a synthetic historical iteration and an in-process HTTP transport. It exercises the paired routes, current owner proof, launch restrictions, history-only recovery, generation retirement, blocked direct actions, export separation and transfer limits. The route ledger also reflects source inspection of the registered handlers. Native Windows startup, all PostgreSQL queries, browser navigation, historical migration and an authorized real source read require their own evidence.

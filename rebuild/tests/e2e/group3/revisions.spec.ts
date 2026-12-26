@@ -172,7 +172,17 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await field(page, "Filter value 1").fill("start");
     await field(page, "Group by field").fill("service");
     await combo(page, "UTC buckets").selectOption("hour");
-    const result = await post(page, "analyses/preview", "Preview filter");
+    const checks: unknown[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname.endsWith("/defense/analyses/check-aggregate")) checks.push(r.postDataJSON());
+    });
+    const [request, result] = await Promise.all([
+      page.waitForRequest(
+        (r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/defense/analyses/preview"),
+        { timeout: 15000 },
+      ),
+      post(page, "analyses/preview", "Preview filter"),
+    ]);
     expect(result).toMatchObject({
       accepted: 3,
       filtered: 1,
@@ -183,10 +193,39 @@ test("Evidence lab preserves corrected labels, replay and historical versions", 
     await expect(visible.getByText("svc-E1", { exact: true })).toBeVisible();
     await visible.getByText(/^UTC distribution/).click();
     await expect(visible.getByText(/2026-01-02T00:00:00Z · 1/)).toBeVisible();
+    const enabled = process.env.OF_GROUP3_TOOLS === "yes";
+    await expect(button(page, "Check aggregate counts")).toBeEnabled();
+    expect(checks).toHaveLength(0);
+    if (enabled) {
+      const receipt = await post(page, "analyses/check-aggregate", "Check aggregate counts");
+      expect(checks).toEqual([{ preview: request.postDataJSON(), result_sha256: result.receipt.result_sha256 }]);
+      expect(receipt).toMatchObject({
+        engine: "aggregate",
+        state: "verified",
+        settled: true,
+        result_sha256: result.receipt.result_sha256,
+        verification: {
+          engine: "duckdb",
+          reference_sha256: result.reference_sha256,
+          grouped: true,
+          accepted: 3,
+          filtered: 1,
+          group_count: 1,
+          matched: true,
+          closed: true,
+        },
+      });
+      await expect(page.getByRole("region", { name: "Local check receipt" })).toContainText(
+        "DuckDB 2.0.1 confirmed the preview counts.",
+      );
+    }
     const saved = await save(page, "filter");
     const replay = await post(page, "library/" + saved.id + "/replay", "Replay saved filter");
     expect(replay.preview.receipt.result_sha256).toBe(result.receipt.result_sha256);
     await expect(visible.getByText("svc-E1", { exact: true })).toBeVisible();
+    await expect(button(page, "Check aggregate counts")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Local check receipt" })).toHaveCount(0);
+    expect(checks).toHaveLength(enabled ? 1 : 0);
   });
   await test.step("compare saved pins, then preserve corrected labels on rerun", async () => {
     await button(page, "Compare saved").click();

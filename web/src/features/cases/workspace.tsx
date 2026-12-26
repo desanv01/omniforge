@@ -245,7 +245,12 @@ export function Workspace(props: WorkspaceProps & { id: string }) {
             Revision {item.revision} · Updated {date(item.updated_at)} · <span className="font-mono">{id}</span>
           </p>
         </div>
-        {!detect && (
+        {detect ? (
+          <Button variant="outline" disabled={busy} onClick={load}>
+            <RefreshCw />
+            Refresh case
+          </Button>
+        ) : (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="icon" aria-label="Refresh case" disabled={busy} onClick={load}>
               <RefreshCw />
