@@ -84,6 +84,44 @@ def recording(http, path, engine):
     work(7, "observe", dict(approval_id=obs["approval_id"], digest=obs["digest"]), status=409)
 
 
+def source_journey(http, path, engine, pin):
+    access = cases.ok(http.get(path + "/review/links"), 200, "source grant").json()["access_revision"]
+
+    def work(version, action, payload, **kwargs):
+        return workspace(http, path, access, 3, version, action, payload, **kwargs)["result"] if (
+            kwargs.get("status", 200) == 200) else workspace(http, path, access, 3, version, action, payload, **kwargs)
+
+    supplied = {key: pin[key] for key in ("association_id", "association_revision", "sha256")}
+    selection = dict(mode="files", repository="Handbook", revision=None, origins=[supplied])
+    manifest = work(0, "source_preview", selection)
+    work(0, "source_commit", dict(selection, manifest_sha256="0"*64), status=409)
+    snapshot = work(0, "source_commit", dict(selection, manifest_sha256=manifest["manifest_sha256"]))["id"]
+    source = dict(snapshot_id=snapshot, member_id=manifest["members"][0]["id"])
+    excerpt = work(1, "source_locate", dict(source, text="Review ready", occurrence=2))
+    cases.require(excerpt["start_byte"] == pin["start_byte"], "second exact source passage")
+    scan = work(1, "source_scan", dict(snapshot_id=snapshot))["id"]
+    rows = work(0, "state", {})["items"]
+    finding = rows[-1]["data"]["findings"][0]
+    contrary = {**source, **{k: excerpt[k] for k in ("start_byte", "end_byte", "passage_sha256")}}
+    decision = dict(scan_id=scan, finding_id=finding["id"], revision=1, severity="low",
+                    status="disputed", reason="The second label may describe another version.", contradiction=contrary)
+    work(2, "source_review", decision)
+    work(3, "source_review", decision, status=409)
+    work(3, "source_review", dict(decision, revision=2, status="retest", contradiction=None))
+    rows = work(0, "state", {})["items"]
+    cases.require([r["kind"] for r in rows] == ["snapshot", "scan", "decision", "decision"], "decision history")
+    # Removing access to the deterministic destination must not turn a repeat write into a SQL error.
+    for item in [rows[-1], rows[1]]:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM review_locations WHERE record_id=:record AND case_id=:case"),
+                         {"record": item["id"], "case": path.rsplit("/", 1)[-1]})
+        access = cases.ok(http.get(path + "/review/links"), 200, "renew grant").json()["access_revision"]
+        if item["kind"] == "decision":
+            work(4, "source_review", dict(decision, revision=2), status=404)
+        else:
+            work(4, "source_scan", dict(snapshot_id=snapshot), status=404)
+
+
 def journey(profile):
     _, engine, owner, _ = profile
     witness = Witness()
@@ -99,7 +137,7 @@ def journey(profile):
         url = path + "/review/links"
         ok(http.get(path + "/defense/overview"), 200, "preserved Defense")
         page = attach(http, path, 1, "handbook.html", "<p>Review ready</p>\r\n<p>Café · Review ready</p>".encode())
-        source = attach(http, path, 2, "handbook.py", 'a = "Review ready"\nb = "Café · Review ready"\n'.encode())
+        source = attach(http, path, 2, "handbook.py", 'from math import *\na = "Review ready"\nb = "Café · Review ready"\n'.encode())
         ok(http.get(path + "/recovery-review?expected_revision=3"), 200, "before link")
         access = ok(http.get(url), 200, "initial access").json()["access_revision"]
         body = dict(expected_revision=3, access_revision=access, reason="Check the second status label.", page=page, member=source)
@@ -126,6 +164,7 @@ def journey(profile):
         for route in ("/package", "/recovery-review?expected_revision=3"):
             denied = ok(http.get(path + route), 409, "no lossy package")
             check(b"review_package_required" in denied.content, "explain export limit")
+        source_journey(http, path, engine, source)
         attach(http, path, 3, "extra.txt", b"Review ready")
     with client(profile, witness) as http:
         detail = url + "/" + saved["id"]

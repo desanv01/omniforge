@@ -114,6 +114,32 @@ test("linked passages survive a lost list response and a cold restart", async ({
     }
   }
   await expect(button(page, "Open recording")).toHaveCount(process.env.OF_ISOLATED_EXAMPLE === "yes" ? 2 : 1);
+  await tab("Source").click();
+  if (!reopen) {
+    await page.getByRole("checkbox", {name: /handbook.py/}).check();
+    await page.getByLabel("Repository label").fill("Handbook");
+    await button(page, "Preview snapshot").click();
+    await button(page, "Commit snapshot").click();
+  }
+  await button(page, "Open member").click();
+  await page.getByLabel("Exact text").fill("Review ready");
+  await page.getByLabel("Occurrence").fill("2");
+  await button(page, "Find passage").click();
+  await expect(page.getByText(/Line 4 · bytes \[85, 97\)/)).toBeVisible();
+  await button(page, "Back to members").click();
+  if (!reopen) {
+    await button(page, "Scan Python").click();
+    await expect(page.getByText(/1 observations/).first()).toBeVisible();
+  }
+  await tab("Findings").click();
+  await button(page, "Open finding").click();
+  const reviewReason = "Keep attribution unresolved until independent confirmation.";
+  if (!reopen) {
+    await page.getByLabel("Review status").selectOption("unresolved");
+    await page.getByLabel("Review reason").fill(reviewReason);
+    await button(page, "Save review").click();
+  }
+  await expect(page.getByText(reviewReason, {exact:false}).first()).toBeVisible();
   expect(errors).toEqual([]);
   expect(external.size).toBe(0);
 });

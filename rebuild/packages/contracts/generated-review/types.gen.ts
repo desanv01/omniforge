@@ -11246,7 +11246,7 @@ export type ReviewWorkspaceData = {
         /**
          * Action
          */
-        action: 'state' | 'preview' | 'decline' | 'admit' | 'observe' | 'cancel' | 'archive' | 'unarchive' | 'remove' | 'redacted' | 'activity';
+        action: 'state' | 'preview' | 'decline' | 'admit' | 'observe' | 'cancel' | 'archive' | 'unarchive' | 'remove' | 'redacted' | 'activity' | 'source_preview' | 'source_read' | 'source_locate' | 'source_commit' | 'source_scan' | 'source_review';
         /**
          * Expected Revision
          */

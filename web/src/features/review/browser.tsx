@@ -265,6 +265,7 @@ export function Browser(props: BrowserProps) {
   const [limit, setLimit] = useState(25);
   const [fresh, setFresh] = useState<{ state: Stage["data"]; items: Stage["data"]["items"] }>();
   const [checking, setChecking] = useState(false);
+  const [needsReload, setNeedsReload] = useState(false);
   const generation = useRef(0);
   useLayoutEffect(
     () => () => {
@@ -283,7 +284,7 @@ export function Browser(props: BrowserProps) {
   const entry = current?.checked.data;
   const exit = () => {
     generation.current++;
-    if (checking) setFresh({ state: stage.data, items: [] });
+    if (checking) setNeedsReload(true);
     setChecking(false);
     returnId.current = selected;
     setSelected(undefined);
@@ -312,6 +313,8 @@ export function Browser(props: BrowserProps) {
     (document.getElementById(`browser-${returnId.current}`) ?? title.current)?.focus();
     returnId.current = undefined;
   }, [stage.busy, current]);
+  if (needsReload)
+    return <Notice>Inspection closed before access was confirmed. Choose Refresh review to reload recordings.</Notice>;
   if (checking)
     return (
       <Button variant="outline" onClick={exit}>
