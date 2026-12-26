@@ -38268,7 +38268,14 @@
                       "edit_draft",
                       "edit_discard",
                       "edit_publish",
-                      "edit_rollback"
+                      "edit_rollback",
+                      "relation_asset",
+                      "relation_anchor",
+                      "relation_select",
+                      "relation_declare",
+                      "relation_options",
+                      "relation_view",
+                      "relation_verify"
                     ],
                     "title": "Action",
                     "type": "string"

@@ -160,6 +160,26 @@ test("linked passages survive a lost list response and a cold restart", async ({
   }
   await expect(button(page, "Open revision 2")).toBeVisible();
   await expect(button(page, "Open revision 1")).toBeVisible();
+  await tab("Relationships").click();
+  if (!reopen) {
+    await page.getByLabel("Asset label").fill("Handbook");
+    await page.getByLabel("Asset reason").fill("Record a supplied training document.");
+    await button(page, "Add asset").click();
+    await button(page, "Pin evidence").click();
+    await expect(page.getByRole("form", {name: "New selection"}).getByRole("checkbox")).toHaveCount(2);
+    await page.getByLabel("Selection label").fill("Training evidence");
+    await button(page, "Select visible items").click();
+    await button(page, "Save selection").click();
+    await page.getByRole("checkbox", {name: /^Use citation /}).first().check();
+    await page.getByLabel("Relationship reason").fill("Attribution remains unresolved.");
+    await button(page, "Save relationship").click();
+  }
+  await button(page, "Show relationships").click();
+  await button(page, "Inspect relationship").first().press("Enter");
+  await expect(page.getByText("Attribution remains unresolved.", {exact:false}).first()).toBeVisible();
+  await button(page, "Back to relationships").click();
+  await button(page, "Diagram").click();
+  await expect(button(page, "Diagram")).toHaveAttribute("aria-pressed", "true");
   expect(errors).toEqual([]);
   expect(external.size).toBe(0);
 });

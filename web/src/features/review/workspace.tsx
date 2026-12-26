@@ -257,7 +257,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
           setMessage("");
           setRecording(undefined);
           setStage(next);
-          if (next === "Linked evidence") refresh();
+          if (next === "Linked evidence" || next === "Relationships") refresh();
         }}
       />
       <div id="review-panel" role="tabpanel" aria-label={stage} className="min-w-0 space-y-4">
@@ -272,6 +272,7 @@ export function Review({ api, deny, item, origins, limit, accessVersion, update,
             deny={deny}
             item={item}
             origins={origins}
+            links={list.entries}
             draft={draft}
             scratch={scratch}
             changeScratch={changeScratch}
