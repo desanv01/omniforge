@@ -25,6 +25,7 @@ from services.api import evidence, import_core
 from services.api.contracts import ArtifactAssociation, ContractModel, ErrorEnvelope, ERROR_RESPONSES
 from services.api.db import MIGRATION, digest, lock, migration_at
 from services.api.errors import Problem
+from services.api.import_activation import ApplicationActivation, require_context, unavailable as application_unavailable
 
 
 JOB = "postgres-durable-import"
@@ -154,10 +155,12 @@ def sync_directory(path):
         os.close(descriptor)
 
 
-def reserve_slot(activation):
+def reserve_slot(activation, slots=None):
     activation.check_root()
     budget = activation.root / BUDGET
-    for slot in SLOTS:
+    if isinstance(activation, ApplicationActivation) and slots is None:
+        raise application_unavailable()
+    for slot in (slots if isinstance(activation, ApplicationActivation) else SLOTS):
         directory = budget / slot
         try:
             directory.mkdir(mode=0o700)
@@ -167,6 +170,8 @@ def reserve_slot(activation):
             continue
         sync_directory(budget)
         return slot
+    if isinstance(activation, ApplicationActivation):
+        raise Problem(503, "import_application_budget_exhausted", "storage", "Managed import admission budget is exhausted")
     raise Problem(503, "import_fixture_budget_exhausted", "storage", "Disposable import staging budget is exhausted")
 
 
@@ -247,7 +252,7 @@ def journal_row(conn, identity, *, locked):
                              + (" FOR UPDATE" if locked else "")), identity).mappings().one_or_none()
 
 
-def read_envelope(row, activation, case_id, fingerprint=None):
+def read_envelope(row, activation, case_id, fingerprint=None, *, slots=None):
     if fingerprint is not None and row["body_hash"] != fingerprint:
         raise Problem(409, "idempotency_conflict", "conflict", "Idempotency key was used with different input")
     try:
@@ -258,7 +263,14 @@ def read_envelope(row, activation, case_id, fingerprint=None):
     expected = [("original", receipt.original)]
     if receipt.extracted is not None:
         expected.append(("extracted", receipt.extracted))
-    if (envelope.activation != activation.identity or envelope.slot not in SLOTS or len(expected) != len(envelope.members)
+    allowed = SLOTS
+    if isinstance(activation, ApplicationActivation):
+        if slots is None:
+            raise application_unavailable()
+        allowed = slots
+        if envelope.slot in allowed:
+            activation.check_reserved_slot(envelope.slot)
+    if (envelope.activation != activation.identity or envelope.slot not in allowed or len(expected) != len(envelope.members)
             or row["status"] != (201 if receipt.status == "committed" else 202)
             or envelope.operation_id != receipt.original.id
             or len({member.association_id for member in envelope.members}) != len(expected)
@@ -338,16 +350,23 @@ def insert_member(conn, activation, slot, operation_id, case_id, role, name, med
 
 def admit(engine, activation, context, case_id, identity, fingerprint, expected_revision, extracted, capture):
     ready_to_commit = False
+    if isinstance(activation, ApplicationActivation):
+        require_context(context, identity.get("p"))
+        if not valid_key(identity.get("k")) or identity != operation_key(context.principal_id, case_id, identity["k"]):
+            raise application_unavailable()
     try:
         with engine.begin() as conn:
+            if isinstance(activation, ApplicationActivation):
+                activation.check_connection(conn)
             authorize(conn, context, case_id, locked=True)
             previous = journal_row(conn, identity, locked=True)
+            slots = activation.slots(conn) if isinstance(activation, ApplicationActivation) else None
             if previous is not None:
-                return read_envelope(previous, activation, case_id, fingerprint).receipt
+                return read_envelope(previous, activation, case_id, fingerprint, slots=slots).receipt
             revision = conn.execute(text("SELECT revision FROM cases WHERE id=:id FOR UPDATE"), {"id": case_id}).scalar_one()
             if revision != expected_revision:
                 raise Problem(409, "stale_revision", "conflict", "Case revision is stale")
-            slot = reserve_slot(activation)
+            slot = reserve_slot(activation, slots) if isinstance(activation, ApplicationActivation) else reserve_slot(activation)
             original_sha, extracted_sha = extracted.artifact.sha256, extracted.extracted_artifact.sha256
             if original_sha == extracted_sha and extracted.original != extracted.extracted:
                 raise integrity()
@@ -389,21 +408,30 @@ def admit(engine, activation, context, case_id, identity, fingerprint, expected_
 
 def complete_import(engine, activation, principal_id, case_id, key, *, context=None, fingerprint=None):
     """One exact receipt transaction. The CLI supplies no request authority context."""
+    if isinstance(activation, ApplicationActivation):
+        require_context(context, principal_id)
+        if not valid_key(key):
+            raise application_unavailable()
     identity = operation_key(principal_id, case_id, key)
     checked_receipt = None
     try:
         with engine.begin() as conn:
+            if isinstance(activation, ApplicationActivation):
+                activation.check_connection(conn)
             if context is not None:
                 authorize(conn, context, case_id, locked=True)
             row = journal_row(conn, identity, locked=True)
             if row is None:
                 return None
-            envelope = read_envelope(row, activation, case_id, fingerprint)
+            slots = activation.slots(conn) if isinstance(activation, ApplicationActivation) else None
+            envelope = read_envelope(row, activation, case_id, fingerprint, slots=slots)
             checked_receipt = envelope.receipt
             if checked_receipt.status == "committed":
                 return checked_receipt
             check_members(conn, envelope)
             activation.check_root()
+            if isinstance(activation, ApplicationActivation):
+                activation.check_member_files(envelope)
             directory = activation.root / BUDGET / envelope.slot
             if directory.is_symlink() or not directory.is_dir():
                 raise integrity()
@@ -542,6 +570,17 @@ class ImportService:
         self.tasks = set()
 
     async def activate(self, manifest):
+        application = self.settings is not None and getattr(self.settings, "imports", None) is not None
+        if application:
+            if manifest is not None:
+                raise application_unavailable()
+            try:
+                activation = await run_in_threadpool(ApplicationActivation.load, self.settings)
+                await run_in_threadpool(activation.check_database, self.engine())
+            except (Problem, OSError, ValueError, SQLAlchemyError, RuntimeError):
+                return
+            self.activation = activation
+            return
         if manifest is None:
             return
         try:
@@ -553,11 +592,22 @@ class ImportService:
 
     def require_activation(self):
         if self.activation is None or self.closed:
+            if self.settings is not None and getattr(self.settings, "imports", None) is not None:
+                raise application_unavailable()
             raise unavailable()
-        self.activation.check_root()
+        if isinstance(self.activation, ApplicationActivation):
+            self.activation.read_slots(durable=False)
+        else:
+            self.activation.check_root()
 
     def acquire(self):
-        self.require_activation()
+        if isinstance(self.activation, ApplicationActivation):
+            # The synchronous dependency and protected thread transactions carry
+            # the filesystem checks. This event-loop handoff only spends a slot.
+            if self.closed:
+                raise application_unavailable()
+        else:
+            self.require_activation()
         if self.slots >= 2:
             raise Problem(429, "import_capacity", "validation", "Both import slots are occupied", True)
         self.slots += 1
@@ -592,14 +642,24 @@ class ImportService:
 
     def preflight(self, context, case_id):
         with self.engine().connect() as conn:
+            if isinstance(self.activation, ApplicationActivation):
+                require_context(context)
+                self.activation.check_connection(conn)
             authorize(conn, context, case_id, locked=False)
 
     def prepare(self, context, case_id, identity, fingerprint, original, name, mime, limit):
+        if isinstance(self.activation, ApplicationActivation):
+            require_context(context, identity.get("p"))
+            if identity != operation_key(context.principal_id, case_id, identity.get("k")) or not valid_key(identity.get("k")):
+                raise application_unavailable()
         with self.engine().begin() as conn:
+            if isinstance(self.activation, ApplicationActivation):
+                self.activation.check_connection(conn)
             authorize(conn, context, case_id, locked=True)
             previous = journal_row(conn, identity, locked=False)
+            slots = self.activation.slots(conn) if isinstance(self.activation, ApplicationActivation) else None
             if previous is not None:
-                return read_envelope(previous, self.activation, case_id, fingerprint).receipt, None
+                return read_envelope(previous, self.activation, case_id, fingerprint, slots=slots).receipt, None
         chunks = (original[start:start + 65536] for start in range(0, len(original), 65536))
         try:
             result = import_core.import_chunks(chunks, logical_name=name, media_type=mime, association_id=uuid4(),
