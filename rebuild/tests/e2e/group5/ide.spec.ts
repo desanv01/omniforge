@@ -132,6 +132,15 @@ test("the detached IDE publishes one reviewed training change and the Source edi
   await expect(button(page, "Open editor tab")).toBeEnabled({ timeout: 45000 });
   const [guest] = await Promise.all([context.waitForEvent("page", { timeout: 30000 }), local("Open editor tab")]);
   await guest.bringToFront();
+  // A fresh browser may ask about folder trust after Explorer appears.
+  // Keep the guest restricted. Never accept a generic dialog or enable tasks.
+  const trust = guest.locator(".monaco-dialog-box").filter({
+    hasText: "Do you trust the authors of the files in this folder?",
+  });
+  await guest.addLocatorHandler(trust, async () => {
+    expect(new URL(guest.url()).origin).toBe(guestOrigin);
+    await trust.getByText("No, I don't trust the authors", { exact: true }).click();
+  }, { times: 1 });
   const file = guest.locator(".monaco-list-row").filter({ hasText: "training.txt" }).first();
   await expect(guest.locator(".monaco-workbench").first()).toBeVisible({ timeout: 40000 });
   if (!(await file.isVisible())) await guest.keyboard.press("Control+Shift+e");
