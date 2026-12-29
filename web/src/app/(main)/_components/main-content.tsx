@@ -49,6 +49,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   }, []);
 
   const workbench = auth.isWorkbench();
+  const account = workbench ? { ...currentUser, name: "Owner", role: "Offline", avatar: "" } : currentUser;
   if (isFullBleed(pathname)) {
     return <>{children}</>;
   }
@@ -97,7 +98,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             {!auth.isDefense() && <UpdateBadge />}
             <LayoutControls />
             <ThemeSwitcher />
-            <AccountSwitcher users={[currentUser]} />
+            <AccountSwitcher users={[account]} />
           </div>
         </div>
       </header>

@@ -43,6 +43,9 @@ test("Home Switch searches an authorized next page, restores mobile focus and ma
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
+    await expect(menu.getByText("Owner", { exact: true })).toBeVisible();
+    await expect(menu.getByText("Offline", { exact: true })).toBeVisible();
+    await expect(menu).not.toContainText("ARTEX");
     await expect.poll(() => menu.evaluate((element) => {
       const { left, right } = element.getBoundingClientRect();
       return left >= 0 && right <= innerWidth && element.scrollWidth <= element.clientWidth;
