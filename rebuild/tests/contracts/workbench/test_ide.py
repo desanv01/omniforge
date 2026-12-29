@@ -14,7 +14,7 @@ from packages.contracts.evidence.models import Provenance
 from packages.contracts.source import snapshot
 from services.api.errors import Problem
 from services.api.review import edits
-from services.api.workbench import access, ide, ide_change as change
+from services.api.workbench import access, ide, ide_change as change, portable
 
 ORIGIN = "http://127.0.0.1:8827"
 EDITED = b"Workbench training\nReview complete\n"
@@ -28,6 +28,7 @@ class LeaseTests(TestCase):
                                      access_revision=uuid4(), conn=Mock(), require_access=Mock())
         self.binding = "a" * 64
         self.rows, self.published = {}, []
+        self.links.conn.execute.side_effect = self.records
         self.enterContext(patch.object(access, "current", side_effect=lambda *a, **kw: self.scope))
         self.enterContext(patch.object(ide.db, "lock"))
         self.enterContext(patch.object(ide._Store, "sql", side_effect=self.sql))
@@ -58,7 +59,13 @@ class LeaseTests(TestCase):
         self.assertIs(links, self.links)
         self.assertEqual(len(op), 64)
         self.assertEqual(len(fingerprint), 64)
-        self.published.append(row)
+        self.published = portable.build(links.case_id, links.revision, [row])["records"]
+
+    def records(self, statement, params):
+        self.assertIn("FROM workbench_records", str(statement))
+        self.assertEqual(params["case"], self.links.case_id)
+        return [(self.scope.id, self.scope.owner, UUID(item["id"]), item["generation"], item)
+                for item in self.published]
 
     @contextmanager
     def tx(self, *, write=False):
@@ -134,6 +141,9 @@ class LeaseTests(TestCase):
         back = edits.dispatch(self.journal, "edit_rollback_preview", rollback)
         edits.dispatch(self.journal, "edit_rollback", dict(**rollback, preview_sha256=back["preview_sha256"]))
         self.assertEqual(self.series.version(self.series.head)[0], change.BASE)
+        self.assertEqual(self.call("publish", req), result)
+        self.assertNotEqual(self.series.head, result["copy_id"])
+        self.assertEqual(len(self.published), 1)
         origin = SimpleNamespace(id=UUID(self.member["association_id"]), sha256=change.SHA,
                                  original_name=change.NAME, revision=1)
         package = SimpleNamespace(snapshot=SimpleNamespace(origins=[origin]), blobs={change.SHA: change.BASE})
@@ -160,6 +170,50 @@ class LeaseTests(TestCase):
             self.call("changes", ref)
         self.assertEqual(self.call("reconcile", ref)["status"], "closed")
         self.read.assert_not_called()
+
+    def test_lost_publish_reply_requires_visible_matching_copy_and_receipt(self):
+        request = self.proposal()
+        result = self.call("publish", request)
+        identity = UUID(request["id"])
+        copy = result["copy_id"]
+        saved = deepcopy(self.published)
+        versions = deepcopy(self.series.copies)
+        reads = self.read.call_count
+        for fault in ("missing_receipt", "replaced_receipt", "missing_copy", "changed_copy", "wrong_copy",
+                      "damaged_seal", "missing_seal", "changed_timestamp", "extra_field", "changed_grant"):
+            with self.subTest(fault=fault):
+                self.published, self.series.copies = deepcopy(saved), deepcopy(versions)
+                self.rows[identity]["copy_id"] = UUID(copy)
+                self.links.access_revision = self.rows[identity]["grant_id"]
+                if fault == "missing_receipt":
+                    self.published.clear()
+                elif fault == "replaced_receipt":
+                    entry = self.published[0]
+                    entry.pop("sha256")
+                    entry["data"]["result_sha256"] = change.SHA
+                    self.published = portable.build(self.links.case_id, self.links.revision, [entry])["records"]
+                elif fault == "damaged_seal":
+                    self.published[0]["sha256"] = "0" * 64
+                elif fault == "missing_seal":
+                    self.published[0].pop("sha256")
+                elif fault == "changed_timestamp":
+                    self.published[0]["created_at"] = (self.clock + timedelta(seconds=1)).isoformat()
+                elif fault == "extra_field":
+                    self.published[0]["extra"] = "unexpected"
+                elif fault == "changed_grant":
+                    self.links.access_revision = uuid4()
+                elif fault == "missing_copy":
+                    self.series.copies.clear()
+                elif fault == "changed_copy":
+                    self.series.copies[copy]["text"] = "Different bytes"
+                else:
+                    self.rows[identity]["copy_id"] = uuid4()
+                with self.assertRaises(Problem):
+                    self.call("publish", request)
+                with self.assertRaises(Problem):
+                    ide.execute(self.tx, self.binding, None, "status", {}, lease_id=identity)
+        self.assertEqual(self.read.call_count, reads)
+        self.finish.assert_called_once()
 
     def test_binding_or_changed_manifest_cannot_dispatch(self):
         plan = self.plan()

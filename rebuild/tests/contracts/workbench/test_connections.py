@@ -155,6 +155,39 @@ class ConnectionsTests(TestCase):
         self.assertEqual(len(self.tables["workbench_sync"]), 1)
         self.assertEqual(len(self.tables["workbench_records"]), 1)
 
+    def test_outbound_confirms_racing_a_lost_reply_have_one_delivery(self):
+        self.enable("outbound")
+        for scenario in api.SCENARIOS[1:]:
+            with self.subTest(scenario=scenario):
+                plan = self.plan("outbound", scenario)
+                self.assertEqual(self.confirm(plan, key=scenario)["outcome"], scenario)
+                self.assertEqual(self.confirm(plan, key=scenario)["outcome"], scenario)
+                self.assertEqual(self.state("outbound")["cursor"], 0)
+                self.assertFalse(self.tables["workbench_outbox"] or self.tables["workbench_records"])
+        plan = self.plan("outbound")
+        respond = api._PEER.respond
+
+        def overlapping_confirmation(preview, position):
+            # Both confirmations passed admission before either reply arrived.
+            reply = respond(preview, position)
+            with patch.object(api._PEER, "respond", side_effect=respond):
+                self.assertEqual(self.confirm(plan, key="same")["outcome"], "success")
+            return reply
+
+        with patch.object(api._PEER, "respond", side_effect=overlapping_confirmation):
+            self.assertEqual(self.confirm(plan, key="same")["outcome"], "success")
+        with patch.object(api._PEER, "respond", side_effect=AssertionError):
+            self.assertEqual(self.confirm(plan, key="same")["outcome"], "success")
+            with self.assertRaises(Problem):
+                self.confirm(plan, key="different")
+        self.assertEqual(self.state("outbound")["cursor"], 1)
+        self.assertEqual(list(self.tables["workbench_outbox"]), [UUID(plan["id"])])
+        self.assertEqual(list(self.tables["workbench_records"]), [plan["id"]])
+        self.assertIsNone(self.tables["workbench_connections"]["outbound"]["pending"])
+        self.call("outbound", "revoke")
+        with self.assertRaises(Problem):
+            self.confirm(plan, key="same")
+
     def test_status_only_inbox_read_pause_disable_and_revoke(self):
         for connector in ("local", "inbound"):
             self.enable(connector)

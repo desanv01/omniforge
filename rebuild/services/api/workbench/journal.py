@@ -47,6 +47,24 @@ def capture(conn, owner, case_id, revision):
     return result
 
 
+def receipt_data(links, row, kind):
+    """Recheck the sealed case history before reporting a completed operation."""
+    try:
+        records = capture(links.conn, links.owner_id, links.case_id, links.revision)["records"]
+    except (TypeError, ValueError, KeyError, AttributeError):
+        conflict()
+    # A lease pins the generation immediately before its receipt was appended.
+    index = row["generation"]
+    if not 0 <= index < len(records):
+        conflict()
+    saved = records[index]
+    if (saved["id"] != str(row["id"]) or saved["generation"] != index + 1
+            or saved["kind"] != kind or saved["case_revision"] != row["case_revision"]
+            or saved["references"] != []):
+        conflict()
+    return saved["data"]
+
+
 def preflight_revision(conn, owner, case_id, revision):
     # Only the decimal width of the revision can grow. The outer SHA-256
     # remains a fixed width and prior record seals carry their original revision.

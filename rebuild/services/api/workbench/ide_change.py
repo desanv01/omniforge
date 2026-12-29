@@ -76,6 +76,18 @@ def receipt(source, copy_id, digest, engine):
                 path=NAME, line=2, settled=True)
 
 
+def saved_receipt(links, source, copy_id, engine):
+    """Reopen the published version, even if a later rollback changed the head."""
+    series = edits._series(journal.Journal(links), (source["snapshot_id"], source["member_id"]))
+    raw, _ = series.version(copy_id)
+    copy = series.copies[copy_id]
+    check(series.tree.snapshot_sha256 == source["snapshot_sha256"] and series.member["path"] == NAME
+          and series.tree.content_for(NAME) == BASE and copy["operation"] == "publish"
+          and copy["parent_id"] == source["parent_id"] and copy["base_sha256"] == SHA
+          and copy["reason"] == REASON and _LINE.fullmatch(raw) and raw != BASE)
+    return receipt(source, copy_id, sha256(raw).hexdigest(), engine)
+
+
 def verify_receipt(record, package, review, engine):
     """Recover an inert cross-reference. No lease or runtime is reissued."""
     data = record["data"]

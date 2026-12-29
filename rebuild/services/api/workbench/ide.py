@@ -10,7 +10,7 @@ from sqlalchemy import text
 from infra.ide import workbench as runtime
 from services.api import db
 from services.api.errors import Problem
-from . import access, ide_change as change
+from . import access, ide_change as change, journal
 
 DDL = """CREATE TABLE workbench_ide_leases (
     id uuid PRIMARY KEY,
@@ -154,6 +154,11 @@ class _Store:
 
     def view(self, row, binding):
         status = row["status"]
+        if status == "published":
+            change.check(row["copy_id"] is not None)
+            saved = journal.receipt_data(self.links, row, "ide_receipt")
+            expected = change.saved_receipt(self.links, row["source"], str(row["copy_id"]), runtime.ENGINE)
+            change.check(db.digest(saved) == db.digest(expected))
         expires = row["deadline"] - _CONSENT_MARGIN if status == "planned" else row["deadline"]
         if status == "planned" and self.now() >= expires:
             status = "expired"
@@ -281,8 +286,9 @@ def _copy(transaction, binding, identity, action, payload, op, fingerprint, publ
         publish(links, entry, op, fingerprint)
         row["copy_id"] = UUID(copy)
         store.save(row, "published")
+        result = store.view(row, binding)
         change.check(store.now() < row["deadline"])
-        return store.view(row, binding)
+        return result
 
 
 def execute(transaction, binding, key, action, payload, *, lease_id=None, publish=None, origin=None):

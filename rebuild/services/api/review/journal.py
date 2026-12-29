@@ -455,6 +455,10 @@ def execute(transaction, request, key, binding, cleanup):
         if action in READ:
             observed.append(j.version)
             return j.respond(read_action(j, request, available, key, binding))
+        if action == "observe":
+            # The release hold also applies to cached requests. Saved recordings
+            # remain available through ordinary authorized reads.
+            example.require_enabled()
         previous = j.previous(key, fingerprint, binding)
         if action == "preview":
             return preview(j, request, key, fingerprint, binding, previous)
