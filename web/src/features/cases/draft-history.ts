@@ -18,6 +18,20 @@ function markEntry(browser: Window, index: number | undefined) {
   return cursor ?? undefined;
 }
 
+type Binding = { pop?: (event: PopStateEvent) => void };
+const bindings = new WeakMap<Window, Binding>();
+
+// Keep the native listener in its original position across route changes.
+// With no active case it leaves navigation entirely to the router.
+export function installHistoryListener(browser: Window) {
+  const existing = bindings.get(browser);
+  if (existing) return existing;
+  const binding: Binding = {};
+  browser.addEventListener("popstate", (event) => binding.pop?.(event), { capture: true });
+  bindings.set(browser, binding);
+  return binding;
+}
+
 // Own the traversal before the router can change the keyed session. A
 // noncancelable history move has to be undone in popstate capture, not by
 // pushing the case again (which would erase the Forward stack).
@@ -114,10 +128,11 @@ export function guardHistory(
     }
   }
   nav?.addEventListener("navigate", navigate, { capture: true });
-  browser.addEventListener("popstate", pop, { capture: true });
+  const binding = installHistoryListener(browser);
+  binding.pop = pop;
   return () => {
     active = false;
     nav?.removeEventListener("navigate", navigate, { capture: true });
-    browser.removeEventListener("popstate", pop, { capture: true });
+    if (binding.pop === pop) binding.pop = undefined;
   };
 }

@@ -25,16 +25,24 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   page.on("pageerror", () => errors++);
   let drop = true;
   let lost = 0;
+  let committedId = "";
+  const noteKeys: string[] = [];
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== baseURL || url.pathname.startsWith("/api/v1/ai/")) {
       errors++;
       return route.abort();
     }
-    if (drop && url.pathname.endsWith("/workbench/work") && route.request().postDataJSON().action === "research_note") {
+    if (url.pathname.endsWith("/workbench/work") && route.request().postDataJSON().action === "research_note") {
+      // The synthetic 422 handler intercepts the first attempt before this route.
+      noteKeys.push(route.request().headers()["idempotency-key"]);
+      if (!drop) return route.continue();
       drop = false;
       const response = await route.fetch({ maxRedirects: 0 });
-      if (response.ok()) lost++;
+      if (response.ok()) {
+        committedId = (await response.json()).result.id;
+        lost++;
+      }
       await response.dispose();
       return route.abort("failed");
     }
@@ -145,19 +153,35 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await expect(editor).toHaveValue(note);
   await expect(button(page, "Save research note")).toBeDisabled();
   expect(lost).toBe(1);
+  expect(committedId).toMatch(uuid);
+  expect(noteKeys).toHaveLength(1);
+  expect(noteKeys[0]).toMatch(uuid);
+  // Refresh now resolves this exact operation. Opening a fresh editor and
+  // submitting identical text afterward would intentionally create a new note.
+  const lookup = page.waitForResponse(response => response.url().endsWith("/workbench/work") &&
+    response.request().postDataJSON().action === "research_receipt");
   await button(page, "Refresh research").click();
-  await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
-  await select();
-  await find("Exact text", query);
-  await button(page, "Verify result 4").click();
-  await editor.fill(note);
-  await button(page, "Save research note").press("Enter");
+  const receipt = await lookup;
+  expect(receipt.ok()).toBe(true);
+  expect(receipt.request().headers()["idempotency-key"]).toBe(noteKeys[0]);
+  const proof = (await receipt.json()).result;
+  expect(proof.saved_id).toBe(committedId);
+  expect(proof.records.filter((row: { kind: string }) => row.kind === "research_note")).toEqual([
+    expect.objectContaining({
+      id: committedId,
+      data: expect.objectContaining({
+        association_id: ids[1], start_byte: start, end_byte: start + Buffer.byteLength(query), text: note,
+      }),
+    }),
+  ]);
   await expect(panel.getByText("Research note saved.")).toBeVisible();
   await expect(passage).toHaveCount(0);
   await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload();
   await expect(panel.getByText(note, { exact: true })).toBeVisible();
+  await expect(panel.getByRole("article")).toHaveCount(1);
+  expect(noteKeys).toHaveLength(1);
   await button(page, "Reopen original").press("Enter");
   await verify();
   await button(page, "Close passage").press("Enter");
@@ -182,6 +206,9 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await editor.fill(note);
   await button(page, "Save research note").click();
   await button(page, "Expire now").click();
+  expect(noteKeys).toHaveLength(2);
+  expect(noteKeys[1]).toMatch(uuid);
+  expect(noteKeys[1]).not.toBe(noteKeys[0]);
   await panel.getByLabel("Reason", { exact: true }).fill("Close the demonstration.");
   await button(page, "Confirm expiry").click();
   await expect(panel.getByText("Note expired.")).toBeVisible();
