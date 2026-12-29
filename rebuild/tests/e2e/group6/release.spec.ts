@@ -87,14 +87,15 @@ async function fits(region: Locator) {
 test("authenticated Home and Settings show the running local release read-only", async ({ page, baseURL }) => {
   const errors = await signIn(page, baseURL);
   const home = summary(page);
-  await expect(field(home, "Running edition")).toHaveText(/^Personal 6 (?:•|-) Workbench$/);
-  await expect(field(home, "Workspace")).toHaveText("Personal workspace");
+  await expect(field(home, "Running edition")).toHaveText(/^Personal 6 (?:•|-) Workbench · [0-9a-f]{10}$/);
+  const current = await field(home, "Workspace").innerText();
+  expect(current).toMatch(/^(Primary|Recovered copy) · [0-9a-f]{10}$/);
   for (const label of ["Last clean stop", "Last independently verified backup", "Storage available"]) {
     await expect(field(home, label)).toHaveText(/\S/);
   }
   await open(page);
   const report = panel(page);
-  await expect(field(report, "Workspace")).toHaveText("Personal workspace");
+  await expect(field(report, "Workspace")).toHaveText(current);
   const request = page.waitForResponse((response) => response.url() === baseURL + endpoint && response.ok());
   await refresh(page).press("Enter");
   const response = await request;

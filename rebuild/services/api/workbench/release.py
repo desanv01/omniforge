@@ -30,7 +30,7 @@ class ReleaseStatus(BaseModel):
     synthetic: bool
 
 
-def project(previous, proof, space, comparison, scope):
+def project(previous, proof, space, comparison, scope, identity=None):
     counts = None
     problems = []
     try:
@@ -71,7 +71,8 @@ def project(previous, proof, space, comparison, scope):
     if example.held():
         problems.append("Training browser disabled. Cancellation timing remains unverified. Use saved records.")
     return ReleaseStatus(
-        edition="Personal 6 - Workbench", workspace="Personal workspace",
+        edition="Personal 6 - Workbench" + (" · " + identity[0] if identity else ""),
+        workspace=identity[1] if identity else "Personal workspace",
         last_clean_stop=previous.isoformat() if previous else None,
         verified_backup=proof["verified_at"] if proof else None,
         free_bytes=space["free_mib"] * 1048576 if space else None,

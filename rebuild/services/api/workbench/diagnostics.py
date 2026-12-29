@@ -258,7 +258,7 @@ def mount(app, engine, root, principal, backup=None, previous_stop=None, compari
         actor, verify = allowed
         now = _now()
         result = release.project(_date(previous_stop, now), _backup(backup, now),
-                                 _storage(root), comparison, actor[0])
+                                 _storage(root), comparison, actor[0], getattr(app.state, "release_identity", None))
         verify()
         return result
 

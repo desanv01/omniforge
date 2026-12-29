@@ -83,7 +83,20 @@ def _executable(root, ports, build):
          and digest.hexdigest() == build.sha256, "wrong_binary")
 
 
-def _stopped(root, ids, ports):
+def check_stop(state, *, allow_new=False):
+    """A fresh container has no earlier stop receipt. An unclean one must remain stopped."""
+    need(state.get("Running") is False and state.get("Pid") == 0 and
+         state.get("ExitCode") == 0 and state.get("OOMKilled") is False and not state.get("Error"),
+         "stop_unconfirmed")
+    if allow_new and state.get("Status") == "created":
+        need(state.get("StartedAt") == state.get("FinishedAt") == "0001-01-01T00:00:00Z", "stop_unconfirmed")
+        return False
+    need(state.get("Status") == "exited" and _utc(state["StartedAt"]) <= _utc(state["FinishedAt"]),
+         "stop_unconfirmed")
+    return True
+
+
+def _stopped(root, ids, ports, *, allow_new=False):
     """Bind the actual clean stop of each owned store, including its container identity."""
     stops = {}
     for name in stores.STORES:
@@ -93,9 +106,8 @@ def _stopped(root, ids, ports):
             need(receipt["installation_id"] == ids[name] and receipt["image_id"] == profile.IMAGE,
                  "wrong_profile")
             state = profile.owned(path, receipt, ports)
-            need(state["Running"] is False and state["Status"] == "exited" and state["Pid"] == 0
-                 and state["ExitCode"] == 0 and state["OOMKilled"] is False
-                 and _utc(state["StartedAt"]) <= _utc(state["FinishedAt"]), "stop_unconfirmed")
+            if not check_stop(state, allow_new=allow_new):
+                continue
             stops[name] = dict(container=receipt["container_id"], volume=receipt["volume_pin"],
                                start=state["StartedAt"], end=state["FinishedAt"])
     return stops

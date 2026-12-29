@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 EDITION = "personal-workbench-v1"
 SCHEMA = "0019_workbench_sessions"
@@ -131,8 +132,10 @@ def main():
     record = json.loads((folder / "trusted.json").read_bytes())
     root = folder.parent / ("personal-" + record["head"][:10])
     mode = sys.argv[1]
+    start = time.monotonic()
+    print("Checking the pinned release files", flush=True)
     head = verify(root, record, mode)
-    print("Verified Personal 6", head[:10], flush=True)
+    print("Verified Personal 6", head[:10], f"in {time.monotonic()-start:.3f} s", flush=True)
     if mode == "verify":
         return 0
     require(shutil.disk_usage(root).free >= (1 << 30), "low disk, preserve both installations")
