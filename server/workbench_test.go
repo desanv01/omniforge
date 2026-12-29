@@ -90,6 +90,26 @@ func TestWorkbenchOnlyStatus(t *testing.T) {
 	}
 }
 
+func TestWorkbenchNoteReceipt(t *testing.T) {
+	s := workbenchFixture(t)
+	h := s.Handler()
+	cookie, meta := offlineSignIn(t, h, s.owner.cookieName())
+	path := "/api/v1/cases/" + testPairID + "/note-receipt"
+	serveOwner(t, h, generationRequest("GET", path, "", cookie, meta), 400)
+	serveOwner(t, h, generationRequest("GET", path+"?key=x", "", cookie, meta), 422)
+	s.owner.pair.client.Transport = defenseTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.RequestURI() != path || r.Header.Get("Idempotency-Key") != "operation" {
+			t.Fatal("incorrect receipt dispatch")
+		}
+		return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	req := generationRequest("GET", path, "", cookie, meta)
+	req.Header.Set("Idempotency-Key", "operation")
+	serveOwner(t, h, req, 200)
+	req.Header.Add("Idempotency-Key", "second")
+	serveOwner(t, h, req, 400)
+}
+
 func TestWorkbenchPairedStatus(t *testing.T) {
 	s := workbenchFixture(t)
 	h := s.Handler()
@@ -130,7 +150,7 @@ func TestWorkbenchPairedStatus(t *testing.T) {
 	read.Header.Set("Idempotency-Key", "invalid")
 	serveOwner(t, h, read, 400)
 	binding := sessionBinding(s.owner.active)
-	for _, path := range []string{"/api/v1/workbench/status", reviewLinks, defenseRoot + "overview", "/api/v1/cases"} {
+	for _, path := range []string{"/api/v1/workbench/status", "/api/v1/cases/switch", reviewLinks, defenseRoot + "overview", "/api/v1/cases"} {
 		s.owner.pair.client.Transport = defenseTransport(func(r *http.Request) (*http.Response, error) {
 			if r.Method != "GET" || r.URL.RequestURI() != path || r.Header.Get("X-OmniForge-Owner-Binding") != binding ||
 				r.Header.Get("X-OmniForge-Principal") != testPairID || r.Header.Get("Authorization") != "Bearer "+testPairToken ||

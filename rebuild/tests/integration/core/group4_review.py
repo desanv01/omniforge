@@ -262,6 +262,12 @@ def journey(profile, *, client=client):
             rec = saved[side]
             check(rec["text"] == "Review ready" and rec["start_byte"] == pin["start_byte"]
                   and rec["passage_sha256"] == sha256(b"Review ready").hexdigest(), "exact linked passage")
+        snapshot = ok(http.get(path + "/review/relationships"), 200, "relationship page").json()
+        check(snapshot["links"] == ok(http.get(url), 200, "checked links").json()
+              and snapshot["links"]["items"] == [saved]
+              and snapshot["state"]["access_revision"] == body["access_revision"]
+              and snapshot["state"]["case_revision"] == 3
+              and "relation_options" in snapshot["state"]["result"], "single authorized projection")
         check(post(http, url, body, key, 201) == saved, "idempotent save")
         post(http, url, dict(body, reason="Different."), key, 409)
         for route in ("/package",):

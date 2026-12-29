@@ -340,6 +340,28 @@ def _scan_status(j, request, items, key, binding):
     return dict(status="committed", id=result["id"])
 
 
+def relationship_page(transaction):
+    """Discover grant, verified link excerpts and journal state under one case lock."""
+    from . import example
+    from time import perf_counter
+    from services.api.workbench.measure import current
+    from .contracts import RelationshipPage, Work
+    available = example.available()
+    observed = []
+    with transaction(observed=observed) as links:
+        journal = _RelationshipSnapshot(links)
+        observed.append(journal.version)
+        request = Work(action="state", payload=RELATIONSHIP_VIEW, version=0,
+                       access_revision=links.access_revision, expected_revision=links.revision)
+        started = perf_counter()
+        listing = links.listing()
+        result = read_action(journal, request, available, None, None)
+        timing = current.get()
+        if timing:
+            timing.projection = perf_counter() - started
+        return RelationshipPage(links=listing, state=journal.respond(result))
+
+
 def read_action(j, request, available, key, binding):
     payload = request.payload
     if request.action == "state":
