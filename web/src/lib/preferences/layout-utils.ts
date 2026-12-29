@@ -1,3 +1,9 @@
+import type { Density } from "./layout";
+
+export function applyDensity(value: Density) {
+  document.documentElement.setAttribute("data-density", value);
+}
+
 export function applyContentLayout(value: "centered" | "full-width") {
   const root = document.documentElement;
   root.setAttribute("data-content-layout", value);

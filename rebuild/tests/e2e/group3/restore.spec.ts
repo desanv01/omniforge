@@ -186,7 +186,7 @@ test("restore a reviewed Defense export in a fresh profile and reproduce the dec
     await button(page, "History 1").click();
     const [response] = await Promise.all([
       page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(endpoint)),
-      button(page, "Reopen Service start review").click(),
+      page.getByRole("button", { name: /^Reopen Service start review · revision / }).click(),
     ]);
     expect(response.status()).toBe(200);
     const comparison = await response.json();

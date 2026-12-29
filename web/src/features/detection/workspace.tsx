@@ -60,7 +60,9 @@ function DecisionForm({
   saved,
   record,
   canEdit,
+  onDirty,
 }: {
+  onDirty: (value: boolean) => void;
   saved: Comparison;
   record: (choice: Decision, reason: string) => void;
   canEdit: boolean;
@@ -102,7 +104,10 @@ function DecisionForm({
                   name="decision"
                   checked={choice === key}
                   disabled={key === "accept_candidate" && !saved.result.comparable}
-                  onChange={() => setChoice(key)}
+                  onChange={() => {
+                    setChoice(key);
+                    onDirty(key !== "keep_baseline" || !!reason);
+                  }}
                 />
                 {decisions[key]}
               </label>
@@ -119,7 +124,10 @@ function DecisionForm({
               required
               maxLength={2000}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                onDirty(!!e.target.value || choice !== "keep_baseline");
+              }}
               placeholder="Which changes and missing evidence influenced this decision?"
             />
           </label>
@@ -235,6 +243,9 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   const [mode, setMode] = useState<Mode>(operationID ? "operations" : canWrite ? "edit" : "history");
   const [seed, setSeed] = useState<AdvisorySeed>();
   const [value, setValue] = useState<Selection>(() => draft(origins.find((o) => o.publication_status === "committed")));
+  const [editing, setEditing] = useState(false);
+  const [deciding, setDeciding] = useState(false);
+  const [reset, setReset] = useState(0);
   const [citation, setCitation] = useState<Citation>();
   const [operation, setOperation] = useState<AbortController>();
   const status = useRef<HTMLHeadingElement>(null);
@@ -262,6 +273,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
   }, [mode, saved]);
 
   function change(next: Selection) {
+    setEditing(true);
     setValue(next);
     setPreview(undefined);
     setAccepted(false);
@@ -269,6 +281,10 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
     clear();
   }
   function show(next: Mode) {
+    if (deciding && next !== mode) {
+      setMessage("Record or discard your decision before leaving this result.");
+      return;
+    }
     clear();
     setReplay(undefined);
     if (operationID) {
@@ -386,6 +402,7 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
       action("Freezing and comparing rules…", async (service, _, signal) => {
         const c = await service.compare(input, item.revision, accepted && partial);
         signal.throwIfAborted();
+        setEditing(false);
         display(c);
         setMessage("Comparison saved.");
       });
@@ -400,9 +417,65 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
       });
   }
   return (
-    <section className="@container min-w-0 space-y-4 border-t pt-4" aria-label="Detection workspace">
+    <section
+      className="@container min-w-0 space-y-4 border-t pt-4"
+      aria-label="Detection workspace"
+      data-case-dirty={editing || deciding || busy}
+    >
+      {(editing || deciding) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-2 text-sm">
+          <span>{deciding ? "Decision in progress" : "Comparison draft in progress"}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              if (deciding) {
+                setDeciding(false);
+                setReset((previous) => previous + 1);
+              } else {
+                setValue(draft(origins.find((origin) => origin.publication_status === "committed")));
+                setEditing(false);
+                setPreview(undefined);
+                setAccepted(false);
+              }
+              clear();
+            }}
+          >
+            {deciding ? "Discard decision draft" : "Discard comparison draft"}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <fieldset className="flex min-w-0 flex-wrap gap-1.5" aria-label="Detection views">
+        <label className="flex w-full min-w-0 items-center gap-2 @2xl:hidden">
+          <span className="font-medium">Detection</span>
+          <select
+            className="min-w-0 flex-1 rounded-md border bg-background px-2 py-2"
+            disabled={busy}
+            value={mode}
+            onChange={(event) => {
+              const selected = event.target.value as Mode;
+              show(selected);
+              if (selected === "history") load();
+            }}
+          >
+            <option value="edit" disabled={!canEdit}>
+              Compare
+            </option>
+            {saved && <option value="result">Saved result</option>}
+            <option value="history">History {overview?.comparisons.length}</option>
+            <optgroup label="Tools" disabled={!loaded}>
+              <option value="revisions">Evidence lab</option>
+              <option value="sources">Source windows</option>
+              <option value="advisories">Advisories</option>
+              <option value="scenarios">Investigations</option>
+              <option value="operations">Operations</option>
+              <option value="report">Case report</option>
+              <option value="recovery">Recovery</option>
+            </optgroup>
+          </select>
+        </label>
+        <fieldset className="hidden min-w-0 flex-wrap gap-1.5 @2xl:flex" aria-label="Detection views">
           <Button
             variant={mode === "edit" ? "secondary" : "ghost"}
             aria-pressed={mode === "edit"}
@@ -661,13 +734,16 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                   <div className="min-w-0">
                     <h4 className="font-medium">{c.title}</h4>
                     <p className="text-muted-foreground text-xs">
-                      {date(c.created_at)} · {c.created_at} · revision {c.revision} · {c.id.slice(0, 8)}
+                      <time dateTime={c.created_at} title={c.created_at}>
+                        {date(c.created_at)}
+                      </time>{" "}
+                      · revision {c.revision} · {c.id.slice(0, 8)}
                     </p>
                   </div>
                   <Button
                     type="button"
                     variant="outline"
-                    aria-label={"Reopen " + c.title}
+                    aria-label={`Reopen ${c.title} · revision ${c.revision} · ${date(c.created_at)} · ${c.id.slice(0, 8)}`}
                     onClick={() =>
                       action("Opening saved comparison…", async (service, _, signal) => {
                         const opened = await service.open(c.id);
@@ -692,12 +768,16 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
                   {saved.title}
                 </h3>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={!canEdit || !!saved.library} onClick={() => fork(saved)}>
+                  <Button
+                    variant="outline"
+                    disabled={!canEdit || !!saved.library || deciding || editing}
+                    onClick={() => fork(saved)}
+                  >
                     Edit as new
                   </Button>
                   <Button
                     variant="outline"
-                    disabled={!canEdit}
+                    disabled={!canEdit || deciding}
                     onClick={() =>
                       action("Rerunning frozen inputs…", async (service, _, signal) => {
                         const replay = await service.rerun(saved);
@@ -771,12 +851,14 @@ export function Detection({ item, origins, limit, work, update, canWrite }: Prop
             <Provenance saved={saved} />
             <DecisionForm
               canEdit={canEdit}
-              key={saved.id + "/" + saved.revision}
+              key={`${saved.id}/${saved.revision}/${reset}`}
+              onDirty={setDeciding}
               saved={saved}
               record={(choice, reason) =>
                 action("Recording decision…", async (service, _, signal) => {
                   const current = await service.record(saved, choice, reason);
                   signal.throwIfAborted();
+                  setDeciding(false);
                   display(current);
                   setMessage("Decision recorded.");
                 })

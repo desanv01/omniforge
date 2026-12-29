@@ -14,10 +14,11 @@ import {
 import { Button } from "@/components/ui/button";
 import type { Artifact, CaseRecord } from "@/features/cases/client";
 import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common";
+import type { OriginalPin } from "@/features/cases/evidence";
 
 import type { EvidenceLink } from "./api";
 import { Browser } from "./browser";
-import type { Write } from "./navigation";
+import { dismissReview, type Write } from "./navigation";
 import { Relationships, type RelationTarget } from "./relations/workspace";
 import { Reports } from "./reports";
 import { type IntakeMemory, Source } from "./source/catalog";
@@ -26,11 +27,11 @@ import type { DraftMemory } from "./source/editor";
 import { Findings, type ReviewDraft } from "./source/findings";
 import { activityPage, type Stage, useStage } from "./stage-client";
 
-const stages = [
+export const stages = [
   "Linked evidence",
   "Browser",
   "Source",
-  "Findings",
+  "Source findings",
   "Relationships",
   "Activity",
   "Report & recovery",
@@ -150,6 +151,8 @@ type StageProps = WorkspaceProps &
   IntakeMemory &
   DraftMemory & {
     item: CaseRecord;
+    original?: OriginalPin;
+    clearOriginal: () => void;
     origins: Artifact[];
     links: EvidenceLink[];
     relationTarget?: RelationTarget;
@@ -173,7 +176,7 @@ export function ReviewStage(props: StageProps) {
   const { stage, recording, setRecording, close } = props;
   useEffect(() => {
     function dismiss(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) close();
+      if (dismissReview(event)) close();
     }
     window.addEventListener("keydown", dismiss);
     return () => window.removeEventListener("keydown", dismiss);
@@ -204,6 +207,8 @@ export function ReviewStage(props: StageProps) {
       )}
       {data && stage === "Source" && (
         <Source
+          original={props.original}
+          clearOriginal={props.clearOriginal}
           intake={props.intake}
           setIntake={props.setIntake}
           target={props.scanTarget}
@@ -215,7 +220,7 @@ export function ReviewStage(props: StageProps) {
           changeScratch={props.changeScratch}
         />
       )}
-      {data && stage === "Findings" && (
+      {data && stage === "Source findings" && (
         <Findings
           stage={{ ...work, data }}
           draft={props.draft}

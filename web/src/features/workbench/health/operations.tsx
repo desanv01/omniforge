@@ -167,6 +167,24 @@ const messages = {
   preview: "Verifying the exact preview…",
   download: "Checking the authorized bytes…",
 };
+
+function Elapsed({ job }: { job: Job }) {
+  const [seconds, setSeconds] = useState(0);
+  useLayoutEffect(() => {
+    const started = performance.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-s-2 border-primary ps-3">
+      <span role="status">{messages[job]}</span>
+      <span className="text-muted-foreground tabular-nums">{seconds} s</span>
+      <span className="text-muted-foreground text-xs">
+        {job === "check" ? "Read only. No tasks will start." : "Wait for the receipt before trying again."}
+      </span>
+    </div>
+  );
+}
 export function Operations({ api }: { api: Client }) {
   const [data, setData] = useState<Report>();
   const [preview, setPreview] = useState<Ticket>();
@@ -281,9 +299,13 @@ export function Operations({ api }: { api: Client }) {
       </div>
       <p className="text-muted-foreground">Review local storage, recovery and pending work. Checks run on demand.</p>
       {error && <Notice>{error}</Notice>}
-      <p role="status" className="empty:hidden">
-        {busy ? messages[busy] : message}
-      </p>
+      {busy ? (
+        <Elapsed key={busy} job={busy} />
+      ) : (
+        <p role="status" className="empty:hidden">
+          {message}
+        </p>
+      )}
       {data && (
         <>
           <Snapshot data={data} />

@@ -153,7 +153,7 @@ test("Workbench checks local health, saves the second citation and reopens it af
   await expect(page.getByText(note, { exact: true })).toHaveCount(1);
   const id = new URL(page.url()).searchParams.get("id");
   expect(id).toMatch(uuid);
-  const trigger = button(page, "Reopen citation");
+  const trigger = page.getByRole("button", { name: /^Reopen citation · handoff\.txt · .+ · revision \d+ · bytes \[/ });
   await trigger.press("Enter");
   expect(await citation(page)).toBe(association);
   await button(page, "Close passage").press("Enter");

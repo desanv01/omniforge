@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useSearchParams } from "next/navigation";
 
@@ -10,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Detection } from "@/features/detection/workspace";
 import { Investigation } from "@/features/investigations/investigation";
+import { type StageName, stages } from "@/features/review/stage";
 import { Review } from "@/features/review/workspace";
 import { Evaluation } from "@/features/workbench/evaluation/evaluation";
 import { Findings } from "@/features/workbench/findings/findings";
@@ -19,6 +29,7 @@ import { SessionRecovery } from "@/features/workbench/tasks/recovery";
 import { Tasks } from "@/features/workbench/tasks/tasks";
 import { auth } from "@/lib/auth";
 
+import styles from "./case-layout.module.css";
 import {
   type Artifact,
   CaseError,
@@ -29,6 +40,7 @@ import {
   type Results,
 } from "./client";
 import { Back, date, Feedback, Notice, ScrollTarget, useWork, type WorkspaceProps } from "./common";
+import { type EvidencePane, exactTime, matchedOrigin, type OriginalPin, originLabel } from "./evidence";
 import { Origins, searchable } from "./origins";
 
 type Snapshot = {
@@ -95,7 +107,7 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
 
 const panels = {
   research: { label: "Research", component: Research },
-  findings: { label: "Findings", component: Findings },
+  findings: { label: "Case findings", component: Findings },
   recovery: { label: "Session recovery", component: SessionRecovery },
   tasks: { label: "Tasks and Lab", component: Tasks },
   integrations: { label: "Integrations", component: Integrations },
@@ -110,13 +122,26 @@ function CasePanel({
   item,
   panel,
   openRelation,
+  writing,
 }: {
   api: Client;
   item: CaseRecord;
   panel: Panel;
   openRelation: (target: Relation) => void;
+  writing: (active: boolean) => void;
 }) {
-  const request = useMemo(() => api.workbench(item.id, item.revision), [api, item.id, item.revision]);
+  const request = useMemo(() => {
+    const send = api.workbench(item.id, item.revision);
+    return async (...args: Parameters<typeof send>) => {
+      if (!args[2]) return send(...args);
+      writing(true);
+      try {
+        return await send(...args);
+      } finally {
+        writing(false);
+      }
+    };
+  }, [api, item.id, item.revision, writing]);
   const View = panels[panel].component;
   return (
     <View
@@ -137,20 +162,57 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const requested = params.get("view") ?? "";
   const panel = auth.isWorkbench() && Object.hasOwn(panels, requested) ? (requested as Panel) : undefined;
   const detect = params.get("view") === "detection";
-  const reviewing = params.get("view") === "review" && auth.isReview();
+  const reviewing = (requested === "review" || requested === "report") && auth.isReview();
   const [relation, setRelation] = useState<Relation>();
-  const [openExports, setOpenExports] = useState(false);
-  const reviewStart = openExports ? "Report & recovery" : undefined;
+  const [original, setOriginal] = useState<OriginalPin>();
+  const [reviewStage, setReviewStage] = useState<StageName>(
+    requested === "report" ? "Report & recovery" : "Linked evidence",
+  );
+  const requestStage = useRef<((name: StageName) => void) | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const sectionChooser = useRef<HTMLSelectElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [navigationError, setNavigationError] = useState("");
+  const [pane, setPane] = useState<EvidencePane>("sources");
+  const [sourceWidth, setSourceWidth] = useState(28);
+  const [inspector, setInspector] = useState(true);
+  const [panelWriting, setPanelWriting] = useState(false);
+  const [reviewDirty, setReviewDirty] = useState(false);
   const unsaved = useRef(false);
-  const [reviewWriting, setReviewWriting] = useState(false);
-  function switchPanel(next: "notes" | "investigate" | "detection" | "review" | Panel, exports = false) {
-    if (reviewing && reviewWriting) return;
-    if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
+  const [reviewLock, setReviewLock] = useState<boolean | "exercise">(false);
+  const reviewWriting = !!reviewLock;
+  function switchPanel(
+    next: "notes" | "investigate" | "detection" | "review" | Panel,
+    stage: StageName = "Linked evidence",
+  ) {
+    if (!state || props.api.signal.aborted || document.hidden || root.current?.closest("[hidden]")) return;
+    if (reviewLock === "exercise") {
+      root.current?.querySelector<HTMLElement>("#exercise-navigation")?.focus();
       return;
+    }
+    if (work.busy || panelWriting || (reviewWriting && next !== "review"))
+      return setNavigationError("Wait for the current action to finish before changing sections.");
+    if (
+      (next === "review" && !state.review) ||
+      (next === "detection" && !state.defense) ||
+      (Object.hasOwn(panels, next) && !state.workbench)
+    )
+      return setNavigationError("This section is unavailable in the current case.");
+    if (panel && panel !== next && root.current?.querySelector('[data-case-dirty="true"]'))
+      return setNavigationError("Finish or discard the current edit before switching sections.");
+    if (detect && next !== "detection" && root.current?.querySelector('[data-case-dirty="true"]'))
+      return setNavigationError("Wait for Detection to finish or discard its edits before changing sections.");
+    if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
+      return setNavigationError("Your Review draft is still open.");
+    setNavigationError("");
+    if (reviewing && next === "review") {
+      requestStage.current?.(stage);
+      return;
+    }
     setInvestigate(next === "investigate");
-    setOpenExports(exports);
+    if (next === "review") setReviewStage(stage);
     setRelation(undefined);
+    setOriginal(undefined);
     if (
       panel ||
       Object.hasOwn(panels, next) ||
@@ -158,12 +220,18 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       reviewing !== (next === "review")
     ) {
       const url = new URL(window.location.href);
-      if (next === "detection" || next === "review" || Object.hasOwn(panels, next)) url.searchParams.set("view", next);
+      if (next === "review" && stage === "Report & recovery") url.searchParams.set("view", "report");
+      else if (next === "detection" || next === "review" || Object.hasOwn(panels, next))
+        url.searchParams.set("view", next);
       else url.searchParams.delete("view");
       window.history.replaceState(null, "", url);
-      if (reviewing) reviewButton.current?.focus();
+      if (reviewing) {
+        if (sectionChooser.current?.getClientRects().length) sectionChooser.current.focus();
+        else reviewButton.current?.focus();
+      }
     }
     work.clear();
+    return true;
   }
   const { id } = props;
   const work = useWork(props);
@@ -179,12 +247,23 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const trigger = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
   const searchField = useRef<HTMLInputElement>(null);
+  const returnPane = useRef<EvidencePane>("reader");
+  const quickSwitch = useEffectEvent((event: Event) => {
+    if (!(event instanceof CustomEvent)) return;
+    const name = event.detail;
+    if (name === "report") switchPanel("review", "Report & recovery");
+    else if (name === "notes" || name === "review" || name === "detection" || name === "findings") switchPanel(name);
+  });
+  useEffect(() => {
+    window.addEventListener("omniforge:case-section", quickSwitch);
+    return () => window.removeEventListener("omniforge:case-section", quickSwitch);
+  }, []);
   useLayoutEffect(() => {
     if (!restoreFocus.current || work.busy || passage) return;
     restoreFocus.current = false;
     const source = trigger.current;
     trigger.current = null;
-    if (source?.isConnected && !source.matches(":disabled")) source.focus();
+    if (source?.isConnected && !source.matches(":disabled") && source.getClientRects().length) source.focus();
     else searchField.current?.focus();
   }, [work.busy, passage]);
   const load = useCallback(
@@ -281,7 +360,12 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       return;
     }
     run("Verifying the original bytes…", async (api) => {
-      if (auth.isWorkbench() && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
+      if (document.activeElement instanceof HTMLElement) {
+        trigger.current = document.activeElement;
+        const from = trigger.current.closest<HTMLElement>("[data-pane]")?.dataset.pane;
+        returnPane.current = from === "sources" || from === "timeline" ? from : "reader";
+      }
+      setPane("reader");
       setPending("");
       setPassage(undefined);
       const checked = await api.passage(id, ref, start, end, draft ? { ...expected, digest: draft.digest } : expected);
@@ -289,7 +373,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     });
   }
   function discard() {
-    restoreFocus.current = auth.isWorkbench();
+    restoreFocus.current = true;
+    setPane(returnPane.current);
     setDraft(undefined);
     setPassage(undefined);
     setPending("");
@@ -308,7 +393,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     run("Saving cited note…", async (api) => {
       const saved = await api.save(item, current, draft.text);
       if (api.signal.aborted) return;
-      restoreFocus.current = auth.isWorkbench();
+      restoreFocus.current = true;
+      setPane(returnPane.current);
       setDraft(undefined);
       setPassage(undefined);
       setPending("");
@@ -319,11 +405,36 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       setMessage(saved.resolved ? "Note saved." : "Note saved with an unresolved citation.");
     });
   }
+  const tools = Object.keys(panels) as Panel[];
+  function selectSection(value: string) {
+    const stage = stages.find((name) => value === `review/${name}`);
+    if (stage) return switchPanel("review", stage);
+    const tool = tools.find((key) => key === value);
+    if (tool) return switchPanel(tool);
+    if (value === "detection" || value === "investigate") return switchPanel(value);
+    if (value === "sources" || value === "reader" || value === "timeline") {
+      if (switchPanel("notes")) setPane(value);
+    }
+  }
+  let section: string = pane;
+  if (panel) section = panel;
+  else if (detect) section = "detection";
+  else if (reviewing) section = `review/${reviewStage}`;
+  else if (investigate) section = "investigate";
+  const dirty = !!draft || !!files.length || reviewDirty || reviewWriting || panelWriting || busy;
   return (
-    <div className="space-y-4">
-      {reviewing && reviewWriting ? (
-        <p role="status" className="text-sm">
-          Wait for the Review change to finish before leaving this case or switching tools.
+    <div ref={root} className={`${styles.workspace} space-y-3`} data-case-dirty={dirty}>
+      <a
+        className="sr-only focus:not-sr-only focus:inline-block focus:rounded-md focus:border focus:p-2"
+        href="#case-content"
+      >
+        Skip to case content
+      </a>
+      {reviewWriting || panelWriting ? (
+        <p role="status" id="exercise-navigation" tabIndex={-1} className="text-sm">
+          {reviewLock === "exercise"
+            ? "Case navigation is paused in the trusted workspace. Finish the current action, then use Back to Source. Close or reconcile any active guest first."
+            : "Wait for this change to finish before leaving the case or switching tools."}
         </p>
       ) : (
         <Back />
@@ -332,9 +443,14 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="font-semibold text-2xl tracking-tight">{item.title}</h2>
           {item.objective && <p className="mt-1 whitespace-pre-wrap">{item.objective}</p>}
-          <p className="mt-2 text-muted-foreground text-xs">
-            Revision {item.revision} · Updated {date(item.updated_at)} · <span className="font-mono">{id}</span>
-          </p>
+          <details className="mt-1 text-muted-foreground text-xs">
+            <summary className="cursor-pointer">
+              Revision {item.revision} · Updated <time dateTime={item.updated_at}>{date(item.updated_at)}</time> ·{" "}
+              {id.slice(0, 8)}
+            </summary>
+            <p className="font-mono">Case {id}</p>
+            <p>Updated {exactTime(item.updated_at)}</p>
+          </details>
         </div>
         {reviewing && (
           <p className="text-muted-foreground text-xs">Offline review · {canWrite ? "Write access" : "Read only"}</p>
@@ -351,7 +467,11 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
               <RefreshCw />
             </Button>
             {auth.isReview() ? (
-              <Button disabled={busy || !state.review} onClick={() => switchPanel("review", true)}>
+              <Button
+                className={styles.wide}
+                disabled={busy || !state.review}
+                onClick={() => switchPanel("review", "Report & recovery")}
+              >
                 <FileDown /> Report & recovery
               </Button>
             ) : (
@@ -377,7 +497,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         )}
       </div>
       {!panel && !detect && !reviewing && (
-        <p className="text-muted-foreground text-xs">
+        <p className={`${styles.wide} flex-wrap gap-x-1 text-muted-foreground text-xs`}>
           Packages include sensitive originals. Limits are 64 unique files, 128 origins, 128 notes and 64 MiB of
           original data.
           {auth.isDefense() && (
@@ -402,10 +522,44 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         </Notice>
       )}
       {pending && <Notice>{pending}</Notice>}
+      {navigationError && <Notice>{navigationError}</Notice>}
       <Feedback work={work} />
+      <select
+        ref={sectionChooser}
+        className={`${styles.compact} h-10 w-full min-w-0 rounded-md border border-input bg-background px-2 font-medium text-foreground`}
+        aria-label="Case section"
+        value={section}
+        disabled={busy || panelWriting || reviewLock === "exercise"}
+        onChange={(event) => selectSection(event.target.value)}
+      >
+        <optgroup label="Evidence" disabled={reviewWriting}>
+          <option value="sources">Evidence files · {origins.length}</option>
+          <option value="reader">Search and passage</option>
+          <option value="timeline">Saved notes · {notes.length}</option>
+        </optgroup>
+        {state.review && (
+          <optgroup label="Review">
+            {stages.map((name) => (
+              <option value={`review/${name}`} key={name}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label="Case tools" disabled={reviewWriting}>
+          {!auth.isDefense() && <option value="investigate">{t("investigate")}</option>}
+          {state.defense && <option value="detection">Detection</option>}
+          {state.workbench &&
+            tools.map((key) => (
+              <option value={key} key={key}>
+                {panels[key].label}
+              </option>
+            ))}
+        </optgroup>
+      </select>
       <fieldset
-        disabled={reviewing && reviewWriting}
-        className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1"
+        disabled={reviewWriting || panelWriting}
+        className={`${styles.wide} min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1`}
         aria-label={t("workspace")}
       >
         <Button
@@ -448,7 +602,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           </Button>
         )}
         {state.workbench &&
-          (Object.keys(panels) as Panel[]).map((key) => (
+          tools.map((key) => (
             <Button
               key={key}
               variant={panel === key ? "outline" : "ghost"}
@@ -460,332 +614,414 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
             </Button>
           ))}
       </fieldset>
-      {panel &&
-        (state.workbench ? (
-          <CasePanel
-            key={`${panel}/${item.id}/${item.revision}`}
-            api={props.api}
-            item={item}
-            panel={panel}
-            openRelation={(target) => {
-              switchPanel("review");
-              setRelation(target);
-            }}
-          />
-        ) : (
-          <Notice>Workbench is unavailable. Check this installation.</Notice>
-        ))}
-      {reviewing && !state.review && <Notice>Review is unavailable. Check the local installation.</Notice>}
-      {reviewing && state.review && (
-        <Review
-          {...props}
-          relationTarget={relation}
-          initialStage={relation ? "Relationships" : reviewStart}
-          item={item}
-          origins={origins}
-          limit={limit}
-          unsaved={unsaved}
-          setReviewWriting={setReviewWriting}
-          close={() => switchPanel("notes")}
-          update={(record, origin) =>
-            setState(
-              (previous) =>
-                previous && {
-                  ...previous,
-                  item: record,
-                  origins: [origin, ...previous.origins.filter((a) => a.id !== origin.id)],
-                },
-            )
-          }
-        />
-      )}
-      {detect && !state.defense && (
-        <Notice>
-          Detection is unavailable on this profile. Open the Defense installation to review local comparisons.
-        </Notice>
-      )}
-      {detect && state.defense && (
-        <Detection
-          key={item.id}
-          work={work}
-          canWrite={canWrite}
-          item={item}
-          origins={origins}
-          limit={limit}
-          update={(record, origin) =>
-            setState(
-              (previous) =>
-                previous && {
-                  ...previous,
-                  item: record,
-                  origins: [origin, ...previous.origins.filter((a) => a.id !== origin.id)],
-                },
-            )
-          }
-        />
-      )}
-      {!panel &&
-        !detect &&
-        !reviewing &&
-        (investigate ? (
-          <Investigation
-            key={`${item.id}/${item.revision}`}
-            api={props.api}
-            deny={props.deny}
+      <div
+        id="case-content"
+        tabIndex={-1}
+        className="min-w-0 scroll-mt-20 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {panel &&
+          (state.workbench ? (
+            <CasePanel
+              key={`${panel}/${item.id}/${item.revision}`}
+              api={props.api}
+              item={item}
+              panel={panel}
+              writing={setPanelWriting}
+              openRelation={(target) => {
+                if (switchPanel("review", "Relationships")) setRelation(target);
+              }}
+            />
+          ) : (
+            <Notice>Workbench is unavailable. Check this installation.</Notice>
+          ))}
+        {reviewing && !state.review && <Notice>Review is unavailable. Check the local installation.</Notice>}
+        {reviewing && state.review && (
+          <Review
+            {...props}
+            relationTarget={relation}
+            initialOriginal={original}
+            initialStage={relation ? "Relationships" : reviewStage}
+            requestStage={requestStage}
+            onStage={setReviewStage}
+            setReviewDirty={setReviewDirty}
             item={item}
             origins={origins}
-            passage={passage}
+            limit={limit}
+            unsaved={unsaved}
+            setReviewLock={setReviewLock}
+            close={() => switchPanel("notes")}
+            update={(record, origin) =>
+              setState(
+                (previous) =>
+                  previous && {
+                    ...previous,
+                    item: record,
+                    origins: [origin, ...previous.origins.filter((a) => a.id !== origin.id)],
+                  },
+              )
+            }
           />
-        ) : (
-          <div className="grid min-w-0 gap-5 border-t pt-5 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)]">
-            <Origins
-              canWrite={canWrite}
-              review={state.review}
-              limit={limit}
+        )}
+        {detect && !state.defense && (
+          <Notice>
+            Detection is unavailable on this profile. Open the Defense installation to review local comparisons.
+          </Notice>
+        )}
+        {detect && state.defense && (
+          <Detection
+            key={item.id}
+            work={work}
+            canWrite={canWrite}
+            item={item}
+            origins={origins}
+            limit={limit}
+            update={(record, origin) =>
+              setState(
+                (previous) =>
+                  previous && {
+                    ...previous,
+                    item: record,
+                    origins: [origin, ...previous.origins.filter((a) => a.id !== origin.id)],
+                  },
+              )
+            }
+          />
+        )}
+        {!panel &&
+          !detect &&
+          !reviewing &&
+          (investigate ? (
+            <Investigation
+              key={`${item.id}/${item.revision}`}
+              api={props.api}
+              deny={props.deny}
+              item={item}
               origins={origins}
-              files={files}
-              selected={selected}
-              disabled={blocked}
-              choose={(value) => {
-                setFiles(value);
-                work.clear();
-              }}
-              toggle={(a) => {
-                setResult(undefined);
-                setUnchecked((ids) => (ids.includes(a.id) ? ids.filter((v) => v !== a.id) : [...ids, a.id]));
-              }}
-              upload={upload}
-              read={read}
+              passage={passage}
             />
-            <div className="min-w-0 space-y-5 lg:border-l lg:pl-5">
-              <section className="space-y-3">
-                <h3 className="font-semibold text-base">Find a passage</h3>
-                <form
-                  className="flex items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    search(null);
-                  }}
-                >
-                  <Input
-                    ref={searchField}
-                    type="search"
-                    className="h-9 min-w-0 flex-1"
-                    aria-label="Literal search"
-                    placeholder="Search exact text"
-                    maxLength={256}
-                    disabled={blocked || !selected.length}
-                    value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      setResult(undefined);
-                    }}
+          ) : (
+            <div className="min-w-0 space-y-3">
+              <div className={`${styles.wide} flex-wrap items-center justify-between gap-2 border-b pb-2`}>
+                <label className="flex items-center gap-3 text-muted-foreground text-xs">
+                  Source list width
+                  <input
+                    type="range"
+                    className="w-28 accent-primary"
+                    min={24}
+                    max={36}
+                    value={sourceWidth}
+                    aria-valuetext={`${sourceWidth} percent`}
+                    onChange={(event) => setSourceWidth(Number(event.target.value))}
                   />
-                  <Button type="submit" size="lg" disabled={blocked || !query.trim() || !selected.length}>
-                    <Search />
-                    Search
-                  </Button>
-                </form>
-                <p className="text-muted-foreground text-xs">
-                  {selected.length} selected · Case-sensitive · 32 files, 128 KiB each, 1 MiB combined
-                </p>
-                {result && (
-                  <div className="rounded-lg border">
-                    <p role="status" className="bg-muted/50 px-3 py-2 text-sm">
-                      {result.matches.length} of {result.total_matches} matches in selected evidence
-                      {result.has_more ? " · More available" : ""}
-                    </p>
-                    <ol className="max-h-64 divide-y overflow-y-auto">
-                      {result.matches.map((match, i) => {
-                        const a = selected.find((origin) => origin.id === match.association_id);
-                        if (!a) return null;
-                        return (
-                          <li key={match.location_id}>
-                            <button
-                              type="button"
-                              className="flex w-full flex-wrap items-center gap-2 p-3 text-left hover:bg-muted focus-visible:outline-offset-[-3px]"
-                              disabled={blocked}
-                              aria-pressed={
-                                passage?.origin.id === a.id &&
-                                passage.start === match.start &&
-                                passage.end === match.end
-                              }
-                              onClick={() => read(a, match.start, match.end, { text: query })}
-                            >
-                              <span className="min-w-0 flex-1 basis-32">
-                                <span className="font-medium">{a.original_name}</span>
-                                <span className="mt-1 block font-mono text-muted-foreground text-xs">
-                                  {a.id.slice(0, 8)} · bytes [{match.start}, {match.end})
-                                </span>
-                              </span>
-                              <span className="inline-flex items-center gap-1.5 text-sm">
-                                <BookOpen className="size-4" aria-hidden />
-                                Open match {i + 1}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                    {result.has_more && (
-                      <Button variant="ghost" disabled={blocked} onClick={() => search(result.next_cursor)}>
-                        More matches
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </section>
-              {!passage && draft && !busy && (
-                <section aria-label="Unresolved draft" className="space-y-3 rounded-xl border p-4">
-                  <h3 className="font-semibold">Draft retained for its original citation</h3>
-                  <p className="font-mono text-muted-foreground text-xs">
-                    Association {draft.origin.id} · revision {draft.origin.revision} · bytes [{draft.start}, {draft.end}
-                    )
-                  </p>
-                  <p className="whitespace-pre-wrap">{draft.text}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      disabled={blocked}
-                      onClick={() => read(draft.origin, draft.start, draft.end, { digest: draft.digest })}
-                    >
-                      Retry original citation
-                    </Button>
-                    <Button variant="outline" onClick={discard}>
-                      Discard draft
-                    </Button>
-                  </div>
-                </section>
-              )}
-              {passage && (
-                <ScrollTarget key={`${passage.origin.id}/${passage.start}/${passage.end}`}>
-                  <section aria-label="Selected passage" className="space-y-3 rounded-xl border bg-card p-4">
-                    <div className="space-y-1">
-                      <h3 className="font-semibold">{passage.origin.original_name}</h3>
-                      <p className="font-mono text-muted-foreground text-xs">
-                        Bytes [{passage.start}, {passage.end}) · end excluded · origin {passage.origin.id.slice(0, 8)}
-                      </p>
-                    </div>
-                    <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed [overflow-wrap:anywhere]">
-                      {passage.before}
-                      <mark className="bg-yellow-200 text-zinc-950">{passage.text}</mark>
-                      {passage.after}
-                    </pre>
-                    <details>
-                      <summary className="cursor-pointer text-muted-foreground text-xs">Citation details</summary>
-                      <div className="mt-2 space-y-1 font-mono text-xs">
-                        <p>
-                          Association {passage.origin.id} · revision {passage.origin.revision}
-                        </p>
-                        <p>File SHA-256 {passage.origin.sha256}</p>
-                        <p>Passage SHA-256 {passage.digest}</p>
-                      </div>
-                    </details>
-                    {!auth.isDefense() && passage.end - passage.start <= 4096 && (
-                      <Button type="button" variant="outline" disabled={busy} onClick={() => setInvestigate(true)}>
-                        {t("usePassage")}
-                      </Button>
-                    )}
+                </label>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={inspector}
+                  aria-controls="case-note-timeline"
+                  onClick={() => setInspector(!inspector)}
+                >
+                  {inspector ? "Hide notes" : "Show notes"} · {notes.length}
+                </Button>
+              </div>
+              <div
+                className={styles.grid}
+                data-inspector={inspector}
+                style={{ "--source-width": `${sourceWidth}%` } as CSSProperties}
+              >
+                <div data-pane="sources" data-inactive={pane !== "sources"}>
+                  <Origins
+                    canWrite={canWrite}
+                    review={state.review}
+                    limit={limit}
+                    origins={origins}
+                    files={files}
+                    selected={selected}
+                    activeId={passage?.origin.id}
+                    search={(origin) => {
+                      if (origin) {
+                        setUnchecked(origins.filter((other) => other.id !== origin.id).map((other) => other.id));
+                        setResult(undefined);
+                      }
+                      setPane("reader");
+                      requestAnimationFrame(() => searchField.current?.focus());
+                    }}
+                    disabled={blocked}
+                    choose={(value) => {
+                      setFiles(value);
+                      work.clear();
+                    }}
+                    toggle={(a) => {
+                      setResult(undefined);
+                      setUnchecked((ids) => (ids.includes(a.id) ? ids.filter((v) => v !== a.id) : [...ids, a.id]));
+                    }}
+                    upload={upload}
+                    read={read}
+                  />
+                </div>
+                <div data-pane="reader" data-inactive={pane !== "reader"} className="min-w-0 space-y-4">
+                  <section className="space-y-3">
+                    <h3 className="font-semibold text-base">Find a passage</h3>
                     <form
-                      className="grid gap-3"
+                      className="flex flex-wrap items-center gap-2"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        save(passage);
+                        search(null);
                       }}
                     >
-                      <label htmlFor="case-note" className="grid gap-1.5 font-medium">
-                        Note text
-                        <Textarea
-                          id="case-note"
-                          disabled={blocked || !canWrite}
-                          maxLength={4000}
-                          required
-                          value={draft?.text ?? ""}
-                          className="min-h-20 font-normal"
-                          placeholder="What does this passage show?"
-                          onChange={(e) => {
-                            const value = e.target.value;
-                            setDraft((previous) => editDraft(previous, passage, value));
-                          }}
-                        />
-                      </label>
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
-                          {draft ? "Discard draft" : "Close passage"}
-                        </Button>
-                        <Button
-                          disabled={blocked || !canWrite || !draft?.text.trim() || notes.length >= 128}
-                          type="submit"
-                        >
-                          <NotebookPen />
-                          Save note
-                        </Button>
-                      </div>
+                      <Input
+                        ref={searchField}
+                        type="search"
+                        className="h-9 min-w-0 flex-1 basis-36"
+                        aria-label="Literal search"
+                        placeholder="Search exact text"
+                        maxLength={256}
+                        disabled={blocked || !selected.length}
+                        value={query}
+                        onChange={(e) => {
+                          setQuery(e.target.value);
+                          setResult(undefined);
+                        }}
+                      />
+                      <Button type="submit" size="lg" disabled={blocked || !query.trim() || !selected.length}>
+                        <Search />
+                        Search
+                      </Button>
                     </form>
-                  </section>
-                </ScrollTarget>
-              )}
-              <section className="space-y-3 border-t pt-4">
-                <h3 className="font-semibold text-base">
-                  Saved notes <span className="font-normal text-muted-foreground">{notes.length}</span>
-                </h3>
-                {!notes.length && (
-                  <p className="text-muted-foreground">Open a match or a byte range to write your first cited note.</p>
-                )}
-                <div className="divide-y">
-                  {notes.map((n) => (
-                    <article key={n.id} className="space-y-2 py-3 first:pt-0">
-                      <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-                        <span className="rounded bg-muted px-2 py-1 font-medium text-foreground">Unverified</span>
-                        <span>
-                          {n.author} · {date(n.created_at)} · case revision {n.case_revision}
-                        </span>
-                      </div>
-                      <p className="whitespace-pre-wrap">{n.text}</p>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 flex-1 basis-40">
-                          <p className="text-sm">{origins.find((a) => a.id === n.association_id)?.original_name}</p>
-                          <p className="font-mono text-muted-foreground text-xs">
-                            {n.association_id.slice(0, 8)} · bytes [{n.start_byte}, {n.end_byte})
-                          </p>
-                        </div>
-                        {n.resolved ? (
-                          <Button
-                            variant="outline"
-                            disabled={blocked}
-                            onClick={() =>
-                              read(
-                                { id: n.association_id, revision: n.association_revision, sha256: n.sha256 },
-                                n.start_byte,
-                                n.end_byte,
-                                { digest: n.passage_sha256 },
-                              )
-                            }
-                          >
-                            <BookOpen />
-                            Reopen citation
+                    <p className="text-muted-foreground text-xs">
+                      {selected.length} selected · Case-sensitive · 32 files, 128 KiB each, 1 MiB combined
+                    </p>
+                    {result && (
+                      <div className="rounded-lg border">
+                        <p role="status" className="bg-muted/50 px-3 py-2 text-sm">
+                          {result.matches.length} of {result.total_matches} matches in selected evidence
+                          {result.has_more ? " · More available" : ""}
+                        </p>
+                        <ol className="max-h-64 divide-y overflow-y-auto">
+                          {result.matches.map((match, i) => {
+                            const a = matchedOrigin(match, selected);
+                            if (!a) return null;
+                            return (
+                              <li key={match.location_id}>
+                                <button
+                                  type="button"
+                                  className="flex w-full flex-wrap items-center gap-2 p-3 text-start hover:bg-muted focus-visible:outline-offset-[-3px] aria-pressed:bg-accent"
+                                  disabled={blocked}
+                                  aria-pressed={
+                                    passage?.origin.id === a.id &&
+                                    passage.start === match.start &&
+                                    passage.end === match.end
+                                  }
+                                  onClick={() => read(a, match.start, match.end, { text: query })}
+                                >
+                                  <span className="min-w-0 flex-1 basis-32">
+                                    <span className="font-medium">{a.original_name}</span>
+                                    <span className="mt-1 block font-mono text-muted-foreground text-xs">
+                                      {originLabel(a.id, origins)} · v{a.revision} · bytes [{match.start}, {match.end})
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1.5 text-sm">
+                                    <BookOpen className="size-4" aria-hidden />
+                                    Open match {i + 1}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                        {result.has_more && (
+                          <Button variant="ghost" disabled={blocked} onClick={() => search(result.next_cursor)}>
+                            More matches
                           </Button>
-                        ) : (
-                          <span className="font-medium text-amber-700 dark:text-amber-300">Unresolved citation</span>
                         )}
                       </div>
-                      <details className="text-muted-foreground text-xs">
-                        <summary className="cursor-pointer">Note details</summary>
-                        <div className="mt-2 space-y-1 font-mono">
-                          <p>Note {n.id}</p>
-                          <p>
-                            Association {n.association_id} · revision {n.association_revision}
+                    )}
+                  </section>
+                  {!passage && draft && !busy && (
+                    <section aria-label="Unresolved draft" className="space-y-3 rounded-xl border p-4">
+                      <h3 className="font-semibold">Draft retained for its original citation</h3>
+                      <p className="font-mono text-muted-foreground text-xs">
+                        Association {draft.origin.id} · revision {draft.origin.revision} · bytes [{draft.start},{" "}
+                        {draft.end})
+                      </p>
+                      <p className="whitespace-pre-wrap">{draft.text}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          disabled={blocked}
+                          onClick={() => read(draft.origin, draft.start, draft.end, { digest: draft.digest })}
+                        >
+                          Retry original citation
+                        </Button>
+                        <Button variant="outline" onClick={discard}>
+                          Discard draft
+                        </Button>
+                      </div>
+                    </section>
+                  )}
+                  {passage && (
+                    <ScrollTarget key={`${passage.origin.id}/${passage.start}/${passage.end}`}>
+                      <section aria-label="Selected passage" className="space-y-3 rounded-xl border bg-card p-4">
+                        <div className="space-y-1">
+                          <h3 className="font-semibold">{passage.origin.original_name}</h3>
+                          <p className="font-mono text-muted-foreground text-xs">
+                            Bytes [{passage.start}, {passage.end}) · end excluded · origin{" "}
+                            {originLabel(passage.origin.id, origins)} · v{passage.origin.revision}
                           </p>
-                          <p>File SHA-256 {n.sha256}</p>
-                          <p>Passage SHA-256 {n.passage_sha256}</p>
+                          <p className="text-muted-foreground text-xs">
+                            Immutable original · {canWrite ? "Notes allowed" : "Read only"} · Imported{" "}
+                            <time dateTime={passage.origin.imported_at}>{date(passage.origin.imported_at)}</time>
+                          </p>
                         </div>
-                      </details>
-                    </article>
-                  ))}
+                        <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed [overflow-wrap:anywhere]">
+                          {passage.before}
+                          <mark className="bg-yellow-200 text-zinc-950">{passage.text}</mark>
+                          {passage.after}
+                        </pre>
+                        <details>
+                          <summary className="cursor-pointer text-muted-foreground text-xs">Citation details</summary>
+                          <div className="mt-2 space-y-1 font-mono text-xs">
+                            <p>
+                              Association {passage.origin.id} · revision {passage.origin.revision}
+                            </p>
+                            <p>File SHA-256 {passage.origin.sha256}</p>
+                            <p>Passage SHA-256 {passage.digest}</p>
+                            <p>Imported {exactTime(passage.origin.imported_at)}</p>
+                            <p>Source {passage.origin.source_id}</p>
+                            <p>Artifact {passage.origin.artifact_id}</p>
+                          </div>
+                        </details>
+                        {state.review && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => {
+                              if (!switchPanel("review", "Source")) return;
+                              const { id, revision, sha256 } = passage.origin;
+                              setOriginal({ id, revision, sha256, start: passage.start, end: passage.end });
+                            }}
+                          >
+                            Find source revisions for this original
+                          </Button>
+                        )}
+                        {!auth.isDefense() && passage.end - passage.start <= 4096 && (
+                          <Button type="button" variant="outline" disabled={busy} onClick={() => setInvestigate(true)}>
+                            {t("usePassage")}
+                          </Button>
+                        )}
+                        <form
+                          className="grid gap-3"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            save(passage);
+                          }}
+                        >
+                          <label htmlFor="case-note" className="grid gap-1.5 font-medium">
+                            Note text
+                            <Textarea
+                              id="case-note"
+                              disabled={blocked || !canWrite}
+                              maxLength={4000}
+                              required
+                              value={draft?.text ?? ""}
+                              className="min-h-20 font-normal"
+                              placeholder="What does this passage show?"
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                setDraft((previous) => editDraft(previous, passage, value));
+                              }}
+                            />
+                          </label>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
+                              {draft ? "Discard draft" : "Close passage"}
+                            </Button>
+                            <Button
+                              disabled={blocked || !canWrite || !draft?.text.trim() || notes.length >= 128}
+                              type="submit"
+                            >
+                              <NotebookPen />
+                              Save note
+                            </Button>
+                          </div>
+                        </form>
+                      </section>
+                    </ScrollTarget>
+                  )}
                 </div>
-              </section>
+                <section
+                  id="case-note-timeline"
+                  data-pane="timeline"
+                  data-inactive={pane !== "timeline"}
+                  className="space-y-3"
+                >
+                  <h3 className="font-semibold text-base">
+                    Saved notes <span className="font-normal text-muted-foreground">{notes.length}</span>
+                  </h3>
+                  {!notes.length && (
+                    <p className="text-muted-foreground">
+                      Open a match or a byte range to write your first cited note.
+                    </p>
+                  )}
+                  <div className="divide-y">
+                    {notes.map((n) => (
+                      <article key={n.id} className="space-y-2 py-3 first:pt-0">
+                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                          <span className="rounded bg-muted px-2 py-1 font-medium text-foreground">Unverified</span>
+                          <span>
+                            {n.author} · {date(n.created_at)} · case revision {n.case_revision}
+                          </span>
+                        </div>
+                        <p className="whitespace-pre-wrap">{n.text}</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1 basis-40">
+                            <p className="text-sm">{origins.find((a) => a.id === n.association_id)?.original_name}</p>
+                            <p className="font-mono text-muted-foreground text-xs">
+                              {originLabel(n.association_id, origins)} · v{n.association_revision} · bytes [
+                              {n.start_byte}, {n.end_byte})
+                            </p>
+                          </div>
+                          {n.resolved ? (
+                            <Button
+                              variant="outline"
+                              aria-label={`Reopen citation · ${origins.find((a) => a.id === n.association_id)?.original_name ?? "Original"} · ${originLabel(n.association_id, origins)} · revision ${n.association_revision} · bytes [${n.start_byte}, ${n.end_byte}) · ${date(n.created_at)} · note ${n.id.slice(0, 8)}`}
+                              disabled={blocked}
+                              onClick={() =>
+                                read(
+                                  { id: n.association_id, revision: n.association_revision, sha256: n.sha256 },
+                                  n.start_byte,
+                                  n.end_byte,
+                                  { digest: n.passage_sha256 },
+                                )
+                              }
+                            >
+                              <BookOpen />
+                              Reopen citation
+                            </Button>
+                          ) : (
+                            <span className="font-medium text-amber-700 dark:text-amber-300">Unresolved citation</span>
+                          )}
+                        </div>
+                        <details className="text-muted-foreground text-xs">
+                          <summary className="cursor-pointer">Note details</summary>
+                          <div className="mt-2 space-y-1 font-mono">
+                            <p>Note {n.id}</p>
+                            <p>Saved {exactTime(n.created_at)}</p>
+                            <p>
+                              Association {n.association_id} · revision {n.association_revision}
+                            </p>
+                            <p>File SHA-256 {n.sha256}</p>
+                            <p>Passage SHA-256 {n.passage_sha256}</p>
+                          </div>
+                        </details>
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+      </div>
     </div>
   );
 }

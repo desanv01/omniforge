@@ -41,6 +41,7 @@ export function MainContent({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState("");
 
   useEffect(() => {
+    if (auth.isWorkbench()) return;
     api
       .health()
       .then((h) => setVersion((h.version ?? "").replace(/^v(?=\d)/, "")))
@@ -53,6 +54,9 @@ export function MainContent({ children }: { children: ReactNode }) {
 
   return (
     <>
+      <a href="#workspace-content" className="sr-only focus:not-sr-only focus:z-50 focus:bg-background focus:p-3">
+        Skip to workspace
+      </a>
       <header
         className={cn(
           "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
@@ -73,7 +77,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             )}
           </div>
           <div className="flex items-center gap-2">
-            {version && (
+            {!auth.isWorkbench() && version && (
               <span className="hidden font-medium text-muted-foreground text-xs tabular-nums sm:inline">
                 {t("version", { version })}
               </span>
@@ -85,7 +89,11 @@ export function MainContent({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
-      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-4 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0">
+      <div
+        id="workspace-content"
+        tabIndex={-1}
+        className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-3 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0"
+      >
         {children}
       </div>
     </>

@@ -94,7 +94,7 @@ async function checkCitation(page:Page) {
   await expect(origins(page)).toHaveCount(3);
   await expect(origins(page).filter({hasText:"review.txt"})).toHaveCount(2);
   await expect(page.getByText(note,{exact:true})).toBeVisible();
-  await button(page,"Reopen citation").click();
+  await page.getByRole("button",{name:/^Reopen citation · review\.txt · .+ · revision \d+ · bytes \[/}).click();
   const selected=page.getByRole("region",{name:"Selected passage"});
   await expect(selected.locator("mark")).toHaveText(phrase);
   await expect(selected).toContainText("Bytes "+interval);

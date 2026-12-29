@@ -149,10 +149,11 @@ export function Panel<T>({
   return (
     <section
       aria-label={`Case ${title.toLowerCase()}`}
+      data-case-dirty={draft || !!busy}
       className="min-w-0 space-y-4 border-t pt-5 text-sm [overflow-wrap:anywhere]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-semibold text-xl">{title}</h3>
+        <h3 className="font-semibold text-xl">{title === "Findings" ? "Case findings" : title}</h3>
         <Button variant="outline" disabled={draft || !!busy || signal.aborted} onClick={refresh}>
           <RefreshCw aria-hidden /> Refresh {title.toLowerCase()}
         </Button>

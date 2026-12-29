@@ -1,0 +1,71 @@
+.workspace {
+  container: case-shell / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.grid button,
+.wide button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.workspace :is(button, select, summary, input, textarea, a):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.grid > * {
+  min-width: 0;
+}
+
+.wide {
+  display: none;
+}
+
+@container case-shell (width < 48rem) {
+  .workspace [aria-label="Review tools"],
+  .grid > [data-inactive="true"] {
+    display: none;
+  }
+
+  .workspace h2 {
+    font-size: 1.125rem;
+    line-height: 1.35;
+  }
+}
+
+@container case-shell (width >= 48rem) {
+  .compact {
+    display: none;
+  }
+
+  .wide {
+    display: flex;
+  }
+
+  .grid {
+    grid-template-columns: var(--source-width) minmax(0, 1fr) minmax(12rem, 24%);
+  }
+
+  .grid[data-inspector="false"] {
+    grid-template-columns: var(--source-width) minmax(0, 1fr);
+  }
+
+  .grid[data-inspector="false"] > [data-pane="timeline"] {
+    display: none;
+  }
+
+  .grid > [data-pane="timeline"] {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: 1rem;
+  }
+}

@@ -3,22 +3,24 @@ import { isAbsolute, join } from "node:path";
 
 import { expect, type Page, test } from "../../../apps/web/node_modules/@playwright/test";
 
-const tools = ["Linked evidence", "Browser", "Source", "Findings", "Relationships", "Activity", "Report & recovery"] as const;
+const tools = ["Linked evidence", "Browser", "Source", "Source findings", "Relationships", "Activity", "Report & recovery"] as const;
 type Tool = (typeof tools)[number];
 const tablist = (page: Page) => page.getByRole("tablist", { name: "Review tools", exact: true });
+const chooser = (page: Page) => page.getByRole("combobox", { name: "Case section", exact: true });
 const tab = (page: Page, name: Tool) => tablist(page).getByRole("tab", { name, exact: true });
 const panel = (page: Page) => page.locator("#review-panel");
 const button = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true }).first();
 const repetitions = 30;
 
 async function ready(page: Page, name: Tool) {
-  await expect(tab(page, name)).toHaveAttribute("aria-selected", "true");
+  if (await chooser(page).isVisible()) await expect(chooser(page)).toHaveValue("review/" + name);
+  else await expect(tab(page, name)).toHaveAttribute("aria-selected", "true");
   await expect(panel(page)).toHaveAccessibleName(name);
   const action = {
     "Linked evidence": "Open link",
     Browser: "Open recording",
     Source: "Open member",
-    Findings: "Open finding",
+    "Source findings": "Open finding",
     Relationships: "Show relationships",
     "Report & recovery": "Preview redacted report",
   };
@@ -166,28 +168,49 @@ export async function layout(page: Page) {
     for (const [width, contrast] of [[320, false], [768, false], [1024, false], [1440, false], [320, true]] as const) {
       await page.setViewportSize({ width, height: 920 });
       await page.emulateMedia({ forcedColors: contrast ? "active" : "none", reducedMotion: contrast ? "reduce" : "no-preference" });
-      await initial.focus();
-      await page.keyboard.press("Home");
-      await ready(page, order[0]);
-      await page.keyboard.press("ArrowLeft");
-      await ready(page, order[order.length - 1]);
+      const compact = await chooser(page).isVisible();
+      if (width === 320) expect(compact).toBe(true);
+      if (compact) {
+        await expect(tablist(page)).toBeHidden();
+        await chooser(page).focus();
+        await chooser(page).selectOption("review/" + order[0]);
+        await ready(page, order[0]);
+      } else {
+        await initial.focus();
+        await page.keyboard.press("Home");
+        await ready(page, order[0]);
+        await page.keyboard.press("ArrowLeft");
+        await ready(page, order[order.length - 1]);
+      }
       for (const name of order) {
-        await page.keyboard.press("ArrowRight");
+        if (compact) {
+          if (name !== order[0]) await page.keyboard.press("ArrowDown");
+        } else await page.keyboard.press("ArrowRight");
         await ready(page, name);
-        await expect(tab(page, name)).toBeFocused();
-        await expect(tablist(page).locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
-        await page.keyboard.press("Tab");
-        expect(await panel(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
-        await page.keyboard.press("Shift+Tab");
-        await expect(tab(page, name)).toBeFocused();
+        if (compact) {
+          await expect(chooser(page)).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(page.getByRole("button", { name: "Close Review", exact: true })).toBeFocused();
+          await page.keyboard.press("Shift+Tab");
+          await expect(chooser(page)).toBeFocused();
+        } else {
+          await expect(tab(page, name)).toBeFocused();
+          await expect(tablist(page).locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+          await page.keyboard.press("Tab");
+          expect(await panel(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+          await page.keyboard.press("Shift+Tab");
+          await expect(tab(page, name)).toBeFocused();
+        }
         const measured = await geometry(page);
         checks.push({ tab: name, ...measured });
         expect(measured).toMatchObject({ width, height: 920, forced: contrast, reduced: contrast });
         expect.soft(measured.overflow, `${name} page overflow at ${width}`).toBeLessThanOrEqual(1);
         expect.soft(measured.issues, `${name} controls at ${width}`).toEqual([]);
       }
-      await page.keyboard.press("End");
-      await expect(tab(page, order[order.length - 1])).toBeFocused();
+      if (!compact) {
+        await page.keyboard.press("End");
+        await expect(tab(page, order[order.length - 1])).toBeFocused();
+      }
     }
     await page.emulateMedia({ forcedColors: "none", reducedMotion: "no-preference" });
     await page.setViewportSize({ width: 1440, height: 920 });

@@ -8,6 +8,7 @@ import { auth } from "@/lib/auth";
 
 import { type Artifact, searchMax } from "./client";
 import { date, size } from "./common";
+import { exactTime, filterOrigins, originLabel } from "./evidence";
 
 export function searchable(a: Artifact) {
   return (
@@ -26,6 +27,8 @@ type EvidenceProps = {
   files: File[];
   disabled: boolean;
   selected: Artifact[];
+  activeId?: string;
+  search: (origin?: Artifact) => void;
   toggle: (value: Artifact) => void;
   choose: (value: File[]) => void;
   upload: () => void;
@@ -40,14 +43,27 @@ export function Origins({
   files,
   disabled,
   selected,
+  activeId,
+  search,
   toggle,
   choose,
   upload,
   read,
 }: EvidenceProps) {
+  const [filter, setFilter] = useState("");
+  const visible = filterOrigins(origins, filter);
   const over = files.some((file) => file.size > limit);
+  let accepted = ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json";
+  let types = "UTF-8 text or JSONL";
+  if (auth.isWorkbench()) {
+    accepted = ".txt,.md,.markdown,.csv,.pdf,.pcap,.log,.jsonl,.ndjson,.json,.html,.htm,.py";
+    types = "Text, Markdown, CSV, PDF, PCAP, JSON, HTML or Python. Use Research for documents";
+  } else if (review) {
+    accepted = ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json";
+    types = "UTF-8 text, JSONL, JSON source bundles, HTML or Python";
+  }
   return (
-    <section aria-label="Evidence" className="min-w-0 space-y-4">
+    <section aria-label="Evidence" className="min-w-0 space-y-3">
       <div className="flex items-baseline justify-between">
         <h3 className="font-semibold text-base">Evidence</h3>
         <p className="text-muted-foreground text-xs">{origins.length} origins</p>
@@ -61,13 +77,7 @@ export function Origins({
               type="file"
               multiple
               disabled={disabled}
-              accept={
-                auth.isWorkbench()
-                  ? ".txt,.md,.markdown,.csv,.pdf,.pcap,.log,.jsonl,.ndjson,.json,.html,.htm,.py"
-                  : review
-                    ? ".txt,.log,.jsonl,.ndjson,.json,.html,.htm,.py,text/plain,application/json"
-                    : ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json"
-              }
+              accept={accepted}
               className="h-10 bg-background font-normal"
               onChange={(event) => {
                 choose(Array.from(event.target.files ?? []));
@@ -76,12 +86,7 @@ export function Origins({
             />
           </label>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {auth.isWorkbench()
-              ? "UTF-8 text, Markdown, CSV, PDF, PCAP metadata, JSON, HTML or Python. Use Research for document search"
-              : review
-                ? "UTF-8 text, JSONL, JSON source bundles, HTML or Python"
-                : "UTF-8 text or JSONL"}{" "}
-            · {size(limit)} per file. Capture time remains unknown. Each upload creates a distinct origin.
+            {types} · {size(limit)} per file. Each upload has its own origin. Capture time is unknown.
           </p>
           {!!files.length && (
             <>
@@ -109,14 +114,29 @@ export function Origins({
       )}
       {origins.length > 0 && (
         <div className="space-y-2">
-          <p className="text-muted-foreground text-xs">
-            Select files to search. Expand a file for its identity and byte range.
+          <Input
+            type="search"
+            aria-label="Filter evidence files"
+            placeholder="Name, origin or version"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            maxLength={256}
+          />
+          <p role="status" className="text-muted-foreground text-xs">
+            {visible.length} shown · {selected.length} selected across all files
           </p>
+          <Button variant="outline" size="sm" disabled={disabled || !selected.length} onClick={() => search()}>
+            Search selected files
+          </Button>
           <div className="max-h-[55vh] divide-y overflow-y-auto rounded-lg border">
-            {origins.map((a) => (
+            {!visible.length && <p className="p-3">No matching files. Change the filter to see other origins.</p>}
+            {visible.map((a) => (
               <Origin
                 key={a.id}
                 item={a}
+                label={originLabel(a.id, origins)}
+                active={a.id === activeId}
+                search={search}
                 busy={disabled}
                 checked={selected.some((s) => s.id === a.id)}
                 toggle={() => toggle(a)}
@@ -132,12 +152,18 @@ export function Origins({
 
 function Origin({
   item: a,
+  label,
+  active,
+  search,
   busy,
   checked,
   toggle,
   read,
 }: {
   item: Artifact;
+  label: string;
+  active: boolean;
+  search: EvidenceProps["search"];
   busy: boolean;
   checked: boolean;
   toggle: () => void;
@@ -147,32 +173,49 @@ function Origin({
   const [end, setEnd] = useState(String(Math.min(a.bytes, 1024)));
   const committed = a.publication_status === "committed";
   return (
-    <div className="relative p-3">
+    <div
+      aria-current={active ? "true" : undefined}
+      className="relative p-3 aria-current:border-primary aria-current:border-s-2 aria-current:bg-accent"
+    >
       <input
         type="checkbox"
-        aria-label={`Search ${a.original_name} origin ${a.id.slice(0, 8)}`}
+        aria-label={`Search ${a.original_name} origin ${label} version ${a.revision}`}
         disabled={busy || !searchable(a)}
         checked={checked}
         onChange={toggle}
-        className="absolute top-4 left-3 size-4"
+        className="absolute start-2 top-3 size-5 accent-primary"
       />
       <details className="group">
-        <summary className="ml-6 flex cursor-pointer list-none items-start gap-2 rounded">
+        <summary className="ms-6 flex cursor-pointer list-none items-start gap-2 rounded">
           <div className="min-w-0 flex-1">
             <span className="font-medium">{a.original_name}</span>
             <span className="mt-1 block text-muted-foreground text-xs">
-              {size(a.bytes)} · <span className="font-mono">{a.id.slice(0, 8)}</span> · {a.publication_status}
+              {size(a.bytes)} · <span className="font-mono">{label}</span> · v{a.revision} · {a.publication_status}
             </span>
           </div>
           <ChevronDown className="mt-1 size-4 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden />
         </summary>
+        {searchable(a) && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            disabled={busy}
+            aria-label={`Search only ${a.original_name} origin ${label}`}
+            onClick={() => search(a)}
+          >
+            Search only this file
+          </Button>
+        )}
         <dl className="mt-3 grid gap-2 text-xs">
           {[
             ["Association", a.id],
             ["Source", a.source_id],
+            ["Artifact", a.artifact_id],
             ["SHA-256", a.sha256],
             ["Revision", a.revision],
             ["Imported", date(a.imported_at)],
+            ["Exact import time", exactTime(a.imported_at)],
             ["Captured", a.captured_at_original ?? "Unknown"],
           ].map(([name, value]) => (
             <div key={name}>
@@ -190,7 +233,7 @@ function Origin({
             }}
           >
             <p className="flex items-center gap-1 text-xs">
-              <FileText className="size-3" aria-hidden />
+              <FileText className="size-3 shrink-0" aria-hidden />
               {a.bytes} bytes · end excluded
             </p>
             <div className="grid grid-cols-2 gap-2">
@@ -230,7 +273,7 @@ function Origin({
       {!searchable(a) && (
         <p className="mt-2 text-muted-foreground text-xs">
           {committed
-            ? "Literal search requires 1 byte to 128 KiB."
+            ? "Use Research for PDF or PCAP. Literal text search covers 1 byte to 128 KiB."
             : "Unavailable for citation. Refresh to check publication."}
         </p>
       )}

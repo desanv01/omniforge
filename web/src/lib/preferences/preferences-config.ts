@@ -11,10 +11,20 @@
  * Others are flexible and can use any persistence.
  */
 
-import type { FontKey } from "@/lib/fonts/registry";
-
-import type { ContentLayout, NavbarStyle, SidebarCollapsible, SidebarVariant } from "./layout";
-import type { ThemeMode, ThemePreset } from "./theme";
+import { FONT_VALUES, type FontKey } from "./fonts";
+import {
+  CONTENT_LAYOUT_VALUES,
+  DENSITY_VALUES,
+  NAVBAR_STYLE_VALUES,
+  SIDEBAR_COLLAPSIBLE_VALUES,
+  SIDEBAR_VARIANT_VALUES,
+  type ContentLayout,
+  type Density,
+  type NavbarStyle,
+  type SidebarCollapsible,
+  type SidebarVariant,
+} from "./layout";
+import { THEME_MODE_VALUES, THEME_PRESET_VALUES, type ThemeMode, type ThemePreset } from "./theme";
 
 export type PreferencePersistence = "none" | "client-cookie" | "server-cookie" | "localStorage";
 
@@ -25,6 +35,7 @@ export type PreferenceValueMap = {
   theme_mode: ThemeMode;
   theme_preset: ThemePreset;
   font: FontKey;
+  density: Density;
   content_layout: ContentLayout;
   navbar_style: NavbarStyle;
   sidebar_variant: SidebarVariant;
@@ -32,6 +43,17 @@ export type PreferenceValueMap = {
 };
 
 export type PreferenceKey = keyof PreferenceValueMap;
+
+export const PREFERENCE_VALUES = {
+  theme_mode: THEME_MODE_VALUES,
+  theme_preset: THEME_PRESET_VALUES,
+  font: FONT_VALUES,
+  density: DENSITY_VALUES,
+  content_layout: CONTENT_LAYOUT_VALUES,
+  navbar_style: NAVBAR_STYLE_VALUES,
+  sidebar_variant: SIDEBAR_VARIANT_VALUES,
+  sidebar_collapsible: SIDEBAR_COLLAPSIBLE_VALUES,
+} satisfies { [K in PreferenceKey]: readonly PreferenceValueMap[K][] };
 
 /**
  * Layout-critical keys → these affect SSR UI (sidebar shape)
@@ -69,6 +91,7 @@ export const PREFERENCE_DEFAULTS: PreferenceValueMap = {
   theme_mode: "light",
   theme_preset: "default",
   font: "geist",
+  density: "comfortable",
   content_layout: "full-width",
   navbar_style: "sticky",
   sidebar_variant: "floating",
@@ -83,6 +106,7 @@ export const PREFERENCE_PERSISTENCE: PreferencePersistenceConfig = {
   theme_mode: "client-cookie",
   theme_preset: "client-cookie",
   font: "client-cookie",
+  density: "client-cookie",
   content_layout: "client-cookie",
   navbar_style: "client-cookie",
   sidebar_variant: "client-cookie", // layout-critical → cannot be "localStorage"

@@ -43,7 +43,7 @@ test("local detection, verified originals, review and cold reopen", async ({ pag
     if (!/^[a-f0-9-]{36}$/.test(reopen)) throw new Error("Fixture id required");
     await page.goto("/cases/?source=core&id=" + reopen + "&view=detection");
     await page.getByRole("button", { name: /^History 1$/ }).click();
-    await button(page, "Reopen Service start review").click();
+    await page.getByRole("button", { name: /^Reopen Service start review · revision / }).click();
     await expect(page.getByRole("listitem").getByText(reason, { exact: true })).toBeVisible();
   } else {
     await button(page, "New case").click();

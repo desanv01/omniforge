@@ -18,6 +18,7 @@ import { CaseError, type Client, caseIdentifier, client, getSession, type Sessio
 import { Notice, path, type WorkspaceProps } from "./common";
 import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
+import { QuickSwitch } from "./quick-switch";
 import { Workspace } from "./workspace";
 
 type View = { historical: boolean; home: boolean; id: string | null };
@@ -31,6 +32,63 @@ export function SessionView({
   const [checking, setChecking] = useState(true);
   const [version, setVersion] = useState(0);
   const [accessVersion, setAccessVersion] = useState(0);
+  const [destination, setDestination] = useState("");
+  const [blockedExit, setBlockedExit] = useState(false);
+  const protectedRoute = useRef("");
+  useLayoutEffect(() => {
+    protectedRoute.current = window.location.href;
+  });
+  useLayoutEffect(() => {
+    if (home || historical || !auth.isWorkbench()) return;
+    const dirty = () => content.current?.querySelector('[data-case-dirty="true"]');
+    const onClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0
+      )
+        return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (
+        !link ||
+        link.target === "_blank" ||
+        link.hasAttribute("download") ||
+        link.getAttribute("href")?.startsWith("#") ||
+        !dirty()
+      )
+        return;
+      if (link.hasAttribute("data-case-section") || link.closest("[data-workspace-switch]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new Event("omniforge:close-navigation"));
+      setBlockedExit(true);
+    };
+    const onExit = (event: BeforeUnloadEvent) => {
+      if (dirty()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    const onTraverse = (event: PopStateEvent) => {
+      if (!dirty() || !protectedRoute.current || protectedRoute.current === location.href) return;
+      // Next replaces the session subtree on client-side Back. Keep it mounted
+      // and return to the exact case URL without storing the draft in history.
+      event.stopImmediatePropagation();
+      window.history.pushState(null, "", protectedRoute.current);
+      setBlockedExit(true);
+    };
+    window.addEventListener("popstate", onTraverse, true);
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("beforeunload", onExit);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("beforeunload", onExit);
+      window.removeEventListener("popstate", onTraverse, true);
+    };
+  }, [home, historical]);
   const content = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const standalone = !children;
@@ -48,6 +106,7 @@ export function SessionView({
       stop("Your session has ended. Sign in again.");
     };
     let current: Session | undefined;
+    let expectedCopy: string | undefined;
     const defenseWorkspace = auth.isDefense() && !historical && standalone;
     const defenseCase = defenseWorkspace && id;
     const access = caseAccess<Session & { can_write: boolean }>({
@@ -65,9 +124,23 @@ export function SessionView({
         let can_write = true;
         if (defenseWorkspace && auth.isWorkbench() && !home) {
           const probe = client(signal, session);
-          const status = await probe.workbenchStatus();
-          if (!casesReady(status) || (await probe.capabilities()).features.workbench?.status !== "available")
+          const [status, caps, release] = await Promise.all([
+            probe.workbenchStatus(),
+            probe.capabilities(),
+            probe.releaseStatus(),
+          ]);
+          signal.throwIfAborted();
+          if (
+            !casesReady(status) ||
+            caps.features.workbench?.status !== "available" ||
+            caps.features.cases?.status !== "available"
+          )
             throw new CaseError("Case work is paused. Open Home to check System health.");
+          const copy = `${release.workspace} · ${release.edition}`;
+          if (expectedCopy && expectedCopy !== copy)
+            throw new CaseError("The workspace changed. Return Home and check the active copy before continuing.", 403);
+          expectedCopy = copy;
+          setDestination(copy);
         }
         if (defenseCase) {
           const probe = client(signal, session);
@@ -169,6 +242,21 @@ export function SessionView({
     <>
       {checking && <p role="status">Checking case access…</p>}
       <div ref={content} hidden={checking}>
+        {!home && destination && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border-s-4 border-primary bg-muted px-3 py-2 text-sm">
+            <span className="font-medium">Active workspace</span>
+            <span className="min-w-0 flex-1 tabular-nums">{destination}</span>
+            <QuickSwitch key={accessVersion} api={api} id={id ?? null} deny={deny} />
+          </div>
+        )}
+        {blockedExit && (
+          <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border p-3">
+            Finish pending work or save or discard your edits before leaving this case.
+            <button className="underline" type="button" onClick={() => setBlockedExit(false)}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {view(api)}
       </div>
     </>

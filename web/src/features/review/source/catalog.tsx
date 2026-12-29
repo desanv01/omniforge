@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type Artifact, CaseError, verify } from "@/features/cases/client";
 import { date, Notice, size } from "@/features/cases/common";
+import { containsOriginal, type OriginalPin, originLabel } from "@/features/cases/evidence";
 
 import type { Stage } from "../stage-client";
 import {
@@ -262,6 +263,8 @@ function Intake({
 }
 
 export function Source({
+  original,
+  clearOriginal,
   openExercise,
   intake,
   setIntake,
@@ -275,18 +278,21 @@ export function Source({
   IntakeMemory & {
     stage: Stage;
     target?: ScanTarget;
+    original?: OriginalPin;
+    clearOriginal: () => void;
     openScan: (target: ScanTarget) => void;
     origins: Artifact[];
     openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
   }) {
-  const snapshots = records(stage.data.items, "snapshot", snapshot);
+  const allSnapshots = records(stage.data.items, "snapshot", snapshot);
+  const snapshots = original ? allSnapshots.filter((row) => containsOriginal(row.data, original)) : allSnapshots;
   const [selected, setSelected] = useState<string | undefined>(scratch?.snapshot_id ?? target?.snapshotId);
   const [filter, setFilter] = useState("");
   const [opened, setOpened] = useState<{ member: Member; initial?: Passage }>();
   const returnTo = useRef<string | undefined>(undefined);
   const current = snapshots.find((entry) => entry.id === selected) ?? snapshots[0];
   const checks = records(stage.data.items, "scan", scan);
-  const outcome = target ? resolveScan(target, snapshots, checks) : undefined;
+  const outcome = target ? resolveScan(target, allSnapshots, checks) : undefined;
   const selectedTarget = target && current && target.snapshotId === current.id ? target : undefined;
   const review = selectedTarget ? outcome?.result : checks.find((item) => item.data.snapshot_id === current?.id);
   useLayoutEffect(() => {
@@ -349,7 +355,21 @@ export function Source({
   );
   return (
     <div className="min-w-0 space-y-4">
-      {!current && <p>No source snapshots in this case.</p>}
+      {original && (
+        <div className="space-y-2">
+          <p role="status">
+            {snapshots.length} matching snapshots for origin {originLabel(original.id, origins)} · v{original.revision}{" "}
+            · original bytes [{original.start}, {original.end})
+          </p>
+          <p className="text-muted-foreground text-xs">
+            The range belongs to the original. Detached edits and rollback copies keep separate revisions.
+          </p>
+          <Button variant="outline" disabled={!!stage.busy} onClick={clearOriginal}>
+            Show all source revisions
+          </Button>
+        </div>
+      )}
+      {!original && !current && <p>No source snapshots in this case.</p>}
       {outcome && !stage.busy && <p role="status">{outcome.message}</p>}
       {scratch && (
         <Notice>Unsaved changes remain in memory. Reopen the edited member to resume, save or discard them.</Notice>
@@ -375,7 +395,7 @@ export function Source({
             </select>
           </label>
           <Summary data={current.data} />
-          {historical(current, snapshots) && (
+          {historical(current, allSnapshots) && (
             <p>A newer snapshot exists for this repository. These members and any observations are historical.</p>
           )}
           <Input
@@ -415,7 +435,7 @@ export function Source({
           {review ? (
             <div className="space-y-2">
               <CoverageSummary value={review.data.coverage} />
-              <p>{review.data.findings.length} observations · Open Findings for evidence and decisions.</p>
+              <p>{review.data.findings.length} observations · Open Source findings for evidence and decisions.</p>
               <Button
                 variant="outline"
                 disabled={!!stage.busy}
@@ -452,7 +472,7 @@ export function Source({
           )}
         </>
       )}
-      {stage.canWrite && (
+      {stage.canWrite && !original && (
         <Intake stage={stage} origins={origins} commit={select} intake={intake} setIntake={setIntake} />
       )}
     </div>

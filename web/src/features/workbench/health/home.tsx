@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 
 import { ArrowRight, CheckCircle2, ChevronDown, CircleAlert, CircleMinus, Folder, RefreshCw } from "lucide-react";
 
@@ -127,11 +128,21 @@ function Cleanup({ api, item }: Pick<WorkspaceProps, "api"> & { item: { id: stri
 }
 
 export function Home({ api, deny }: WorkspaceProps) {
+  const view = useSearchParams().get("view");
   const [release, setRelease] = useState<ReleaseStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (view === "release") setOpen(true);
+    const id = view === "settings" ? "access-settings" : view === "activity" ? "activity" : null;
+    const frame = requestAnimationFrame(() => {
+      if (view === "release") panel.current?.focus();
+      if (id) document.getElementById(id)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
   useEffect(() => {
     if (!loading) return;
     let active = true;
@@ -197,9 +208,19 @@ export function Home({ api, deny }: WorkspaceProps) {
       active = false;
     };
   }, [api, deny, checking]);
-  const ready = status && casesReady(status) && !error;
+  const ready = status && casesReady(status) && !error && recent !== undefined;
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
+    <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+      <div className="min-w-0 lg:col-span-2">
+        <ReleaseSummary {...releaseProps} onOpen={reveal} />
+        <div ref={panel} tabIndex={-1} className="min-w-0 scroll-mt-16 rounded-lg focus-visible:ring-2">
+          {open && (
+            <div className="pt-4">
+              <ReleasePanel {...releaseProps} />
+            </div>
+          )}
+        </div>
+      </div>
       <section className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:p-5" aria-labelledby="health">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="health" className="font-semibold text-xl tracking-tight">
@@ -230,66 +251,60 @@ export function Home({ api, deny }: WorkspaceProps) {
           </div>
         )}
       </section>
-      <div className="min-w-0 space-y-5 xl:pt-5">
-        <section className="space-y-3" aria-labelledby="recent">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="recent" className="font-semibold text-xl tracking-tight">
-              Recent cases
-            </h2>
-            {ready && (
-              <Button asChild>
-                <Link href={path()} prefetch={false}>
-                  Open Cases <ArrowRight aria-hidden />
-                </Link>
-              </Button>
-            )}
-          </div>
-          <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
-          {ready && !recent && !error && <p role="status">Checking case access…</p>}
-          {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
-          {!ready && !checking && (
-            <p>
-              Case work is paused until the local checks pass.{" "}
-              <Link href={path(true)} className="underline">
-                View historical cases
+      <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="recent">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="recent" className="font-semibold text-xl tracking-tight">
+            Recent cases
+          </h2>
+          {ready && (
+            <Button asChild>
+              <Link href={path()} prefetch={false}>
+                Open Cases <ArrowRight aria-hidden />
               </Link>
-            </p>
-          )}
-          {recent?.items.length === 0 && <p>Open Cases to create your first case or restore a package.</p>}
-          {recent?.partial && <p>Showing recent updates from the first library page. Open Cases to see all pages.</p>}
-          <ul className="divide-y">
-            {recent?.items.map((record) => (
-              <li key={record.id}>
-                <Link
-                  href={path(false, record.id)}
-                  prefetch={false}
-                  className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-offset-2"
-                >
-                  <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 font-medium">
-                    {record.title}
-                    <span className="mt-1 block font-normal text-muted-foreground text-xs">
-                      Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <ReleaseSummary {...releaseProps} onOpen={reveal} />
-        <Operations api={api} />
-        <Interrupted api={api} />
-        <AccessSettings session={api.sessionId} signal={api.signal} />
-        <div ref={panel} tabIndex={-1} className="min-w-0 rounded-lg focus-visible:ring-2">
-          {open ? (
-            <ReleasePanel {...releaseProps} />
-          ) : (
-            <Button variant="outline" onClick={reveal}>
-              Show release and recovery settings
             </Button>
           )}
         </div>
+        <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
+        {checking && status && !recent && !error && <p role="status">Checking case access…</p>}
+        {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
+        {!ready && !checking && (
+          <p>
+            Case work is paused until the local checks pass.{" "}
+            <Link href={path(true)} className="underline">
+              View historical cases
+            </Link>
+          </p>
+        )}
+        {recent?.items.length === 0 && <p>Open Cases to create your first case or restore a package.</p>}
+        {recent?.partial && <p>Showing recent updates from the first library page. Open Cases to see all pages.</p>}
+        <ul className="divide-y">
+          {recent?.items.map((record) => (
+            <li key={record.id}>
+              <Link
+                href={path(false, record.id)}
+                prefetch={false}
+                className="flex items-start gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-offset-2"
+              >
+                <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 font-medium">
+                  {record.title}
+                  <span className="mt-1 block font-normal text-muted-foreground text-xs">
+                    Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
+                  </span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <div id="activity" tabIndex={-1} className="min-w-0 scroll-mt-16 space-y-5">
+        <h2 className="font-semibold text-xl tracking-tight">Activity</h2>
+        <Operations api={api} />
+        <Interrupted api={api} />
+      </div>
+      <div id="access-settings" tabIndex={-1} className="min-w-0 scroll-mt-16 space-y-5">
+        <h2 className="font-semibold text-xl tracking-tight">Settings</h2>
+        <AccessSettings session={api.sessionId} signal={api.signal} />
       </div>
     </div>
   );
