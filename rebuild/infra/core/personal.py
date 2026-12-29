@@ -1,6 +1,6 @@
 """Personal Windows profile. Start only the two explicitly provisioned databases."""
 import argparse
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from ipaddress import ip_address
@@ -23,6 +23,50 @@ from services.api.settings import Settings
 
 HOST = "127.0.0.1"
 need = profile.need
+# Loaded-host audit: first initialization alone reached 98.2 s and first
+# entry exceeded 40 s. These are bounded allowances, not speed targets.
+STORE_SECONDS, FIRST_STORE_SECONDS = 90, 150
+ENTRY_SECONDS, FIRST_ENTRY_SECONDS = 40, 90
+FIRST_MIGRATION_SECONDS = 90
+
+
+def _code(error):
+    return error.code if type(error) is profile.ProfileError else "unconfirmed"
+
+
+def _report(message, *, failed=False):
+    try:
+        print(message, file=sys.stderr if failed else sys.stdout, flush=True)
+    except (OSError, ValueError):
+        # A closed console must never skip settlement of an owned process.
+        pass
+
+
+@contextmanager
+def _managed(label, close, *, enabled):
+    """Always settle. Keep the first fault even if a later cleanup also fails."""
+    primary = None
+    try:
+        yield
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        started = time.monotonic()
+        if enabled:
+            _report(f"{label} stopping")
+        try:
+            close()
+        except BaseException as error:
+            detail = f"{label} shutdown needs inspection ({_code(error)}). Keep the profile stopped."
+            if enabled:
+                _report(detail, failed=True)
+            if primary is None:
+                raise
+            primary.add_note(detail)
+        else:
+            if enabled:
+                _report(f"{label} shutdown verified in {time.monotonic()-started:.3f} s")
 
 
 def prepare(root, ports, *, investigations=False, defense=False, review=False, workbench=False, restore_pending=False):
@@ -57,40 +101,102 @@ def _settings(root, ports):
     return Settings(data["database_url"], Path(data["artifact_root"]))
 
 
+def _stopped_store(root, expected, ports, handle, report_stop):
+    receipt = profile.checked(root, ports, lock_handle=handle)
+    need(receipt["installation_id"] == expected)
+    state = profile.owned(root, receipt, ports, require_tcp_health=report_stop)
+    need(not state["Running"] and state["Status"] in ("created", "exited"), "already_running")
+    if report_stop:
+        from infra.core.workbench_update import check_stop
+        need(receipt["image_id"] == profile.IMAGE, "wrong_profile")
+        check_stop(state, allow_new=True)
+    return receipt, state
+
+
+def _final_health(state):
+    # The pinned image's setup server listens only on a Unix socket. Require
+    # the current launch's successful TCP health probe, never an old result
+    # or a "ready" line from the temporary server.
+    from infra.core.workbench_update import _utc
+    health = state.get("Health", {})
+    if health.get("Status") != "healthy" or not health.get("Log"):
+        return False
+    last = health["Log"][-1]
+    return (last["ExitCode"] == 0 and state["Pid"] > 0
+            and _utc(state["StartedAt"]) <= _utc(last["Start"]) <= _utc(last["End"]))
+
+
 @contextmanager
-def _database(root, expected, ports, *, report_stop=False):
-    # Hold the existing profile lock continuously across observation, start,
-    # use and verified stop. Never adopt an independently started service.
-    profile.checked(root, ports)
-    with ports.lock(root) as handle:
-        receipt = profile.checked(root, ports, lock_handle=handle)
-        need(receipt["installation_id"] == expected)
-        state = profile.owned(root, receipt, ports)
-        need(not state["Running"] and state["Status"] in ("created", "exited"), "already_running")
-        if report_stop:
-            from infra.core.workbench_update import check_stop
-            check_stop(state, allow_new=True)
+def _database(root, expected, ports, *, report_stop=False, locked=None, stops=None):
+    # Hold the store lock from observation to verified shutdown. A Workbench
+    # launch already holds Core's lock from the initial pair preflight.
+    if locked is None:
+        profile.checked(root, ports)
+    with (ports.lock(root) if locked is None else nullcontext(locked)) as handle:
+        receipt, state = _stopped_store(root, expected, ports, handle, report_stop)
+        first = report_stop and state["Status"] == "created"
+        if stops is not None and not first:
+            from infra.core.workbench_update import _utc
+            stops.append(_utc(state["FinishedAt"]))
         container = receipt["container_id"]
-        try:
-            deadline = ports.clock() + 90
-            ports.docker_call(["container", "start", container])
-            while True:
-                state = profile.owned(root, receipt, ports)
-                need(ports.clock() < deadline and state["Running"], "start_unconfirmed")
-                if state.get("Health", {}).get("Status") == "healthy":
-                    break
-                ports.pause()
-            yield _settings(root, ports)
-        finally:
+        label = "History" if root.name == "history" else "Core"
+        prior_start = state.get("StartedAt")
+        generation = None
+
+        def check_generation(observed):
+            # An immutable container ID does not prove that a *process* is
+            # still ours after an out-of-band stop and restart.
+            if report_stop:
+                need(generation is not None, "stop_unconfirmed")
+                need(observed.get("StartedAt") == generation, "store_start_changed")
+
+        def stop():
             state = profile.owned(root, receipt, ports)
+            # Cleanup can inspect an uncertain start but cannot claim it.
+            check_generation(state)
             if state["Running"]:
                 ports.docker_call(["container", "stop", "--time", "20", container])
                 state = profile.owned(root, receipt, ports)
             need(not state["Running"] and state["Status"] == "exited" and state["Pid"] == 0
                  and state["ExitCode"] == 0 and not state["OOMKilled"], "stop_unconfirmed")
             if report_stop:
+                from infra.core.workbench_update import check_stop
                 check_stop(state)
-                print(f"{root.name.title()} shutdown verified", flush=True)
+                check_generation(state)
+
+        with _managed(label, stop, enabled=report_stop):
+            started = ports.clock()
+            budget = FIRST_STORE_SECONDS if first else STORE_SECONDS
+            deadline = started + budget
+            timeout = "store_ready_timeout" if report_stop else "start_unconfirmed"
+            if report_stop:
+                mode = "initialization" if first else "returning start"
+                _report(f"{label} {mode} requested ({budget} s limit)")
+            ports.docker_call(["container", "start", container])
+            if report_stop:
+                _report(f"{label} start returned in {ports.clock()-started:.3f} s")
+            while True:
+                # One inspection after a successful start establishes which
+                # process to settle even if the command itself returned late.
+                if not report_stop or generation is not None:
+                    need(ports.clock() < deadline, timeout)
+                state = profile.owned(root, receipt, ports, require_tcp_health=report_stop)
+                need(state["Running"], "store_early_exit" if report_stop else "start_unconfirmed")
+                if report_stop and generation is None:
+                    from infra.core.workbench_update import _utc
+                    stamp = state.get("StartedAt")
+                    need(stamp and _utc(stamp) and stamp != prior_start, "store_start_changed")
+                    generation = stamp
+                else:
+                    check_generation(state)
+                healthy = _final_health(state) if report_stop else state.get("Health", {}).get("Status") == "healthy"
+                need(ports.clock() < deadline, timeout)
+                if healthy:
+                    break
+                ports.pause()
+            if report_stop:
+                _report(f"{label} final health verified in {ports.clock()-started:.3f} s")
+            yield _settings(root, ports)
 
 
 def _certificate(root, ports):
@@ -113,7 +219,8 @@ def _certificate(root, ports):
     return certificate.fingerprint(hashes.SHA256()).hex()
 
 
-def _principal(settings, engine, principal, token, target=migrate.GROUP1):
+def _principal(settings, engine, principal, token, target=migrate.GROUP1, *, clock=time.monotonic):
+    current = False
     if target in (migrate.GROUP3, migrate.GROUP4, migrate.GROUP5):
         # A defense profile starts empty. A changed launcher or profile label
         # cannot authorize an in-place upgrade of an older personal database.
@@ -123,9 +230,24 @@ def _principal(settings, engine, principal, token, target=migrate.GROUP1):
             tables = set(inspect(conn).get_table_names())
             if tables:
                 need("alembic_version" in tables and db.migration_at(conn) == target, "wrong_profile")
-    migrate.upgrade(target, settings=settings, engine=engine)
+                current = target == migrate.GROUP5
+    if not current:
+        if target == migrate.GROUP5:
+            started = clock()
+            _report("First Core migration starting")
+        migrate.upgrade(target, settings=settings, engine=engine)
+        if target == migrate.GROUP5:
+            # Allow the bounded SQL operations to settle in their own
+            # transaction. Never abandon or retry a migration in a thread.
+            elapsed = clock() - started
+            _report(f"First Core migration completed in {elapsed:.3f} s")
+            need(elapsed < FIRST_MIGRATION_SECONDS, "migration_over_budget")
     with engine.begin() as conn:
         db.admit_runtime_connection(settings, engine, conn)
+        if target == migrate.GROUP5:
+            # A returning Workbench has no migration to run. Recheck on the
+            # admitted write connection before touching the owner binding.
+            need(db.migration_at(conn) == target, "wrong_profile")
         digest = sha256(token.encode("ascii")).hexdigest()
         # The setup process created this profile and reserved its ID. Only an
         # empty installation may be initialized, never map by label or first row.
@@ -148,14 +270,24 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
     from services.api.app import create_app
     token = profile.read(root / "core", "auth-token", ports).decode("ascii")
     engine = db.engine_for(settings)
-    try:
+
+    def dispose():
+        need(engine.pool.checkedout() == 0, "outstanding_checkouts")
+        engine.dispose()
+
+    with _managed("Core connections", dispose, enabled=workbench):
         need(not defense or (owner_port is not None and ai_factory is None), "wrong_profile")
         need(not workbench or review and history_settings is not None, "wrong_profile")
         need(not review or defense, "wrong_profile")
         target = migrate.GROUP2 if owner_port is not None else migrate.GROUP1
         if defense:
             target = migrate.GROUP5 if workbench else (migrate.GROUP4 if review else migrate.GROUP3)
-        _principal(settings, engine, principal, token, target)
+        if workbench:
+            started = ports.clock()
+            _report("Core schema and owner check starting")
+        _principal(settings, engine, principal, token, target, clock=ports.clock)
+        if workbench:
+            _report(f"Core schema and owner verified in {ports.clock()-started:.3f} s")
         from services.api.evidence import reconcile
         reconcile(engine, settings.artifact_root, limit=20)
         runtime = defense_owner = None
@@ -208,30 +340,32 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
             finished = threading.Event()
 
             def serve():
-                server.run(sockets=[listener])
+                if workbench:
+                    from infra.core import transport_diagnostics
+                    transport_diagnostics.serve(server, listener, _report)
+                else:
+                    server.run(sockets=[listener])
                 finished.set()
 
             worker = threading.Thread(target=serve, name="personal-core")
+
+            def stop_server():
+                server.should_exit = True
+                worker.join(20)
+                need(not worker.is_alive() and finished.is_set(), "core_stop_unconfirmed")
+
             worker.start()
-            try:
+            with _managed("Core service", stop_server, enabled=workbench):
                 deadline = time.monotonic() + 20
                 while not server.started:
                     need(worker.is_alive() and time.monotonic() < deadline, "core_start_failed")
                     time.sleep(0.05)
+                need(worker.is_alive() and time.monotonic() < deadline, "core_start_failed")
                 profile.write(session, "pair.json", profile.encoded({
                     **({"edition": "workbench"} if workbench else {}),
                     "base_url": f"https://{HOST}:{port}", "principal_id": str(principal),
                     "token": token, "tls_sha256": cert_hash}), ports, fresh=True)
                 yield server
-            finally:
-                server.should_exit = True
-                worker.join(20)
-                need(not worker.is_alive() and finished.is_set(), "core_stop_unconfirmed")
-    finally:
-        if engine.pool.checkedout() == 0:
-            engine.dispose()
-        else:
-            raise profile.ProfileError("outstanding_checkouts")
 
 
 def _child_environment(root, session, ports, history):
@@ -246,20 +380,22 @@ def _child_environment(root, session, ports, history):
     return env
 
 
-def _wait_for_entry(process, ready, reader, *, clock=time.monotonic):
-    deadline = clock() + 40
+def _wait_for_entry(process, ready, reader, *, clock=time.monotonic, deadline=None):
+    if deadline is None:
+        deadline = clock() + ENTRY_SECONDS
     while True:
         matched = ready.wait(0.1)
         need(process.poll() is None, "entry_early_exit")
+        # The reader can finish between wait() and is_alive().
+        need(matched or reader.is_alive() or ready.is_set(), "entry_marker_missing")
+        need(clock() < deadline, "entry_timeout")
         if matched:
             return
-        # The reader can finish between wait() and is_alive().
-        need(reader.is_alive() or ready.is_set(), "entry_marker_missing")
-        need(clock() < deadline, "entry_timeout")
 
 
 @contextmanager
-def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, workbench=False, history_only=False, local_oidc=False):
+def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, workbench=False,
+           history_only=False, local_oidc=False, first_use=False):
     binary = root / "omniforge.exe"
     profile.node(binary)
     ports.private(binary)
@@ -283,9 +419,6 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
     elif review:
         # Older binaries must reject this invocation before store initialization.
         args.append("-review-edition")
-    process = subprocess.Popen(args, cwd=root, stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-        creationflags=subprocess.CREATE_NO_WINDOW)
     ready = threading.Event()
 
     def consume():
@@ -293,28 +426,21 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
             marker = "OMNIFORGE-WORKBENCH-READY" if workbench else (
                 "OMNIFORGE-REVIEW-READY" if review else "OMNIFORGE-READY")
             expected = f"{marker} {HOST}:{port}".encode("ascii")
+            complete = True
             while chunk := process.stdout.readline(512):
-                if chunk.rstrip(b"\r\n") == expected:
+                if complete and chunk in (expected + b"\n", expected + b"\r\n"):
                     ready.set()
+                complete = chunk.endswith(b"\n")
 
     reader = threading.Thread(target=consume, name="entry-readiness")
-    startup_failure = None
-    try:
-        reader.start()
-        try:
-            _wait_for_entry(process, ready, reader)
-        except profile.ProfileError as error:
-            startup_failure = error.code
-            print(f"Entry failed ({startup_failure}). Confirming shutdown.", file=sys.stderr, flush=True)
-            raise
-        yield process
-    finally:
+
+    def stop_entry():
         try:
             process.stdin.close()
         finally:
             try:
                 exit_code = process.wait(timeout=15)
-                need(exit_code == 0 or startup_failure == "entry_early_exit", "entry_abnormal_exit")
+                need(exit_code == 0, "entry_abnormal_exit")
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
@@ -326,6 +452,18 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
                 else:
                     process.stdout.close()
 
+    budget = FIRST_ENTRY_SECONDS if workbench and first_use else ENTRY_SECONDS
+    started = ports.clock()
+    process = subprocess.Popen(args, cwd=root, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    with _managed("Browser entry", stop_entry, enabled=workbench):
+        if workbench:
+            _report(f"Browser process spawned in {ports.clock()-started:.3f} s ({budget} s limit)")
+        reader.start()
+        _wait_for_entry(process, ready, reader, clock=ports.clock, deadline=started + budget)
+        yield process
+
 
 @contextmanager
 def _phase(label, operation, *, enabled):
@@ -334,16 +472,18 @@ def _phase(label, operation, *, enabled):
             yield resource
         return
     start = time.monotonic()
-    print(f"{label} starting", flush=True)
+    _report(f"{label} starting")
     opened = False
     try:
         with operation as resource:
             opened = True
-            print(f"{label} ready in {time.monotonic()-start:.3f} s", flush=True)
+            _report(f"{label} ready in {time.monotonic()-start:.3f} s")
             yield resource
-    finally:
+    except BaseException as error:
         if not opened:
-            print(f"{label} failed after {time.monotonic()-start:.3f} s", file=sys.stderr, flush=True)
+            _report(f"{label} failed after {time.monotonic()-start:.3f} s ({_code(error)}). "
+                    "Check the shutdown results before retrying.", failed=True)
+        raise
 
 
 @contextmanager
@@ -379,31 +519,50 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         defense = defense or review
         need(not defense or port not in (8787, 8797), "reserved_port")
         need(ai_factory is None or investigations, "wrong_profile")
-        previous_stop = None
+        core_lock = stops = None
         if workbench:
-            from infra.core import workbench_update
-            stops = workbench_update._stopped(root, ids, ports, allow_new=True)
-            if len(stops) == 2:
-                previous_stop = max(workbench_update._utc(row["end"]) for row in stops.values())
+            # Require both stores to be clean before starting either. Check
+            # History just once, immediately before its start. Hold Core's
+            # lock throughout, rechecking ownership after the History wait.
+            stops = []
+            core = root / "core"
+            profile.checked(core, ports)
+            core_lock = stack.enter_context(ports.lock(core))
+            need(core_lock is not None)
+            try:
+                _stopped_store(core, ids["core"], ports, core_lock, True)
+            except Exception as error:
+                _report(f"Core preflight needs inspection ({_code(error)}). Neither store started.", failed=True)
+                raise
         def open_phase(label, resource):
             return stack.enter_context(_phase(label, resource, enabled=workbench))
 
-        history = open_phase("History", _database(root / "history", ids["history"], ports, report_stop=workbench))
+        history = open_phase("History", _database(root / "history", ids["history"], ports,
+                                                  report_stop=workbench, stops=stops))
         session = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
         ports.protect(session)
         server = None
+        previous_stop = None
         if not history_only:
-            settings = open_phase("Core", _database(root / "core", ids["core"], ports, report_stop=workbench))
+            settings = open_phase("Core", _database(root / "core", ids["core"], ports, report_stop=workbench,
+                                                    locked=core_lock, stops=stops))
+            if workbench and len(stops) == 2:
+                previous_stop = max(stops)
             server = open_phase("Pairing", _serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
                 owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense, review=review,
                 workbench=workbench, history_settings=history, local_oidc=local_oidc, previous_stop=previous_stop))
         go = open_phase("Browser entry", _entry(root, session, ports, history, port, investigations=investigations,
                                         defense=defense, review=review, workbench=workbench, history_only=history_only,
-                                        local_oidc=local_oidc))
+                                        local_oidc=local_oidc, first_use=workbench and previous_stop is None))
         if workbench:
             from infra.ide import workbench as editor
             stack.callback(editor.shutdown)
+            need(go.poll() is None, "entry_early_exit")
+            need(server.started and not server.should_exit and not server.force_exit
+                 and len(server.servers) == 1 and server.servers[0].is_serving(), "core_start_failed")
         yield go, server
+    if workbench:
+        _report("Workbench entry, Core and History stopped cleanly.")
 
 
 def rotate_workbench(root, ports):
@@ -476,8 +635,12 @@ def main(*, ports=None):
                 pass
         return 0
     except Exception as failure:
-        code = failure.code if type(failure) is profile.ProfileError else "startup_or_shutdown_unconfirmed"
-        print(f"Personal profile unavailable ({code}). Check the profile status before retrying.", file=sys.stderr)
+        code = _code(failure)
+        if code == "operation_busy":
+            action = "Use the existing window or wait for the current operation to finish."
+        else:
+            action = "Review the shutdown results. If any stop is unconfirmed, keep the profile stopped for inspection."
+        _report(f"Personal profile unavailable ({code}). {action}", failed=True)
         return 1
 
 

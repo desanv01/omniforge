@@ -378,11 +378,19 @@ def _secret_sources(secret):
     return tuple(sources)
 
 
-def owned(root, receipt, ports):
+def _health_command(receipt):
+    return 'pg_isready -h 127.0.0.1 -p 5432 -U ' + receipt['role'] + ' -d ' + receipt['database']
+
+
+def owned(root, receipt, ports, *, require_tcp_health=False):
     volume = one(ports, ['volume', 'inspect', receipt['volume']])
     need(volume_pin(volume, receipt) == receipt['volume_pin'])
     container = one(ports, ['container', 'inspect', receipt['container_id']])
-    return _container_state(root, receipt, container)
+    state = _container_state(root, receipt, container)
+    if require_tcp_health:
+        need(container['Config'].get('Healthcheck', {}).get('Test') == ['CMD-SHELL', _health_command(receipt)],
+             'health_probe_unconfirmed')
+    return state
 
 
 def _container_state(root, receipt, container):
@@ -549,7 +557,7 @@ def prepare(root, ports):
             '--mount', f"type=bind,src={root / 'postgres-password'},dst=/run/secrets/postgres-password,readonly",
             '--env', 'POSTGRES_PASSWORD_FILE=/run/secrets/postgres-password',
             '--env', 'POSTGRES_USER=' + receipt['role'], '--env', 'POSTGRES_DB=' + receipt['database'],
-            '--health-cmd', 'pg_isready -h 127.0.0.1 -p 5432 -U ' + receipt['role'] + ' -d ' + receipt['database'],
+            '--health-cmd', _health_command(receipt),
             '--health-interval', '2s', '--health-timeout', '2s', '--health-retries', '30', IMAGE])
         identifier_text = raw_id.decode('ascii')
         need(re.fullmatch(r'[0-9a-f]{64}', identifier_text), 'partial_state')
