@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 
 import { expect, type Page, test } from "../../../apps/web/node_modules/@playwright/test";
 
-const tools = ["Linked evidence", "Browser", "Source", "Source findings", "Relationships", "Activity", "Report & recovery"] as const;
+const tools = ["Linked evidence", "Browser", "Source", "Source findings", "Relationships", "Activity", "Review report and package"] as const;
 type Tool = (typeof tools)[number];
 const tablist = (page: Page) => page.getByRole("tablist", { name: "Review tools", exact: true });
 const chooser = (page: Page) => page.getByRole("combobox", { name: "Case section", exact: true });
@@ -22,7 +22,7 @@ async function ready(page: Page, name: Tool) {
     Source: "Open member",
     "Source findings": "Open finding",
     Relationships: "Show relationships",
-    "Report & recovery": "Preview redacted report",
+    "Review report and package": "Preview redacted report",
   };
   if (name === "Activity") {
     await expect(panel(page).getByRole("region", { name: "Review activity" }).getByRole("listitem").first()).toBeVisible();

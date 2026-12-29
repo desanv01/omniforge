@@ -1,14 +1,17 @@
 """Synthetic journal tests. No database, browser, provider or source runtime."""
+from contextlib import nullcontext
+from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from services.api.errors import Problem
-from services.api.review import browser_import, example, journal, relations as rel
-from services.api.review.store import unavailable
+from services.api.review import browser_import, contracts, example, journal, relations as rel
+from services.api.review.store import Links, unavailable
 
 
 class Memory:
@@ -87,6 +90,49 @@ class RelationTests(TestCase):
         self.assertEqual(payload["edges"][0], dict(self.declaration, id=edge, revision=1))
         self.assertEqual(rel.visible_records(self.j, self.j.records()), [self.j.rows[self.browser]])
         rel.validate_records(self.j)
+
+    def read_state(self, payload, **changes):
+        links = Links(Mock(), Path("."), self.j.links.case_id, self.j.links.owner_id,
+                      self.j.links.revision, self.j.links.access_revision)
+        links.conn.execute.return_value.scalar_one_or_none.return_value = self.j.version
+        tx = Mock(return_value=nullcontext(links))
+        request = contracts.Work(action="state", payload=payload, expected_revision=links.revision,
+                                 version=0, access_revision=links.access_revision).model_copy(update=changes)
+        with patch.object(journal.Journal, "records", return_value=deepcopy(self.j.records())) as read, \
+                patch.object(journal.Journal, "visible_capacity", return_value=(100, 3)), \
+                patch.object(journal.Journal, "activity", return_value=([], None)), \
+                patch.object(example, "available", return_value=False):
+            response = journal.execute(tx, request, str(uuid4()), "training", None)
+        tx.assert_called_once_with(write=False, observed=[self.j.version])
+        read.assert_called_once()
+        self.assertEqual((response.version, response.case_revision, response.access_revision),
+                         (self.j.version, links.revision, links.access_revision))
+        return response.result
+
+    def test_relationship_state_has_one_authorized_snapshot_and_no_generic_graph(self):
+        edge = self.edge()
+        generic = self.read_state({})
+        self.assertNotIn("relation_options", generic)
+        self.assertNotIn(self.a, json.dumps(generic))
+        for hidden in (set(), {self.browser}, {self.b}, {self.c}, {edge}):
+            self.j.hidden = hidden
+            expected = rel.dispatch(self.j, "relation_options", {})
+            state = self.read_state({"view": "relationships"})
+            self.assertEqual(state.pop("relation_options"), expected)
+            self.assertEqual(state, self.read_state({}))
+            for key in hidden:
+                self.assertNotIn(key, json.dumps(expected))
+
+    def test_relationship_state_refuses_confused_or_stale_scope(self):
+        view = {"view": "relationships"}
+        for changes in (dict(access_revision=uuid4()), dict(expected_revision=2), dict(version=self.j.version + 1)):
+            with self.assertRaises(Problem) as error:
+                self.read_state(view, **changes)
+            self.assertEqual(error.exception.status, 409)
+        for payload in (dict(view, scan_snapshot_id=self.browser), {"view": True}, {"view": "other"}):
+            with self.assertRaises(Problem) as error:
+                self.read_state(payload)
+            self.assertEqual(error.exception.status, 422)
 
     def test_hidden_location_cannot_contribute_any_endpoint_id_count_or_digest(self):
         edge = self.edge()

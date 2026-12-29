@@ -5,7 +5,7 @@ import test from "node:test";
 const write = { session_id: "A", owner_scope: "case-owner", can_write: true };
 const read = { ...write, can_write: false };
 
-function fixture() {
+function fixture(interrupted) {
   const requests = [];
   const views = [];
   const events = [];
@@ -19,6 +19,7 @@ function fixture() {
     show: () => events.push("shown"),
     admit: (value, signal, sequence) => views.push({ value, signal, sequence }),
     deny: () => events.push("denied"),
+    interrupted,
   });
   async function check(value) {
     const pending = guard.refresh();
@@ -27,6 +28,45 @@ function fixture() {
   }
   return { guard, requests, views, events, check };
 }
+
+test("timeouts and dropped rechecks keep the same editor hidden and writes suspended until retry", async () => {
+  for (const failure of [
+    new DOMException("deadline", "TimeoutError"),
+    new TypeError("dropped"),
+    { status: 408 },
+    { status: 503 },
+  ]) {
+    const { guard, requests, views, events, check } = fixture(() => events.push("interrupted"));
+    await check(write);
+    const original = views[0].signal;
+    const pending = guard.refresh();
+    const action = guard.permit(original);
+    requests.at(-1).reject(failure);
+    await pending;
+    assert.equal(await action, false);
+    assert.equal(await guard.permit(original), false);
+    assert.equal(original.aborted, false);
+    assert.deepEqual(events.slice(-2), ["hidden", "interrupted"]);
+    await check(write);
+    assert.equal(views.length, 1);
+    assert.equal(await guard.permit(original), true);
+    assert.equal(events.at(-1), "shown");
+    guard.close();
+  }
+});
+
+test("access denial after an interruption retires the previous grant", async () => {
+  const { guard, requests, views, events, check } = fixture(() => events.push("interrupted"));
+  await check(write);
+  for (const status of [408, 403]) {
+    const pending = guard.refresh();
+    requests.at(-1).reject({ status });
+    await pending;
+  }
+  assert.equal(events.at(-1), "denied");
+  assert.equal(views[0].signal.aborted, true);
+  assert.equal(guard.refresh(), undefined);
+});
 
 test("focus after a file dialog hides content and holds upload until the same grant returns", async () => {
   const { guard, requests, views, events, check } = fixture();

@@ -55,15 +55,30 @@ function DefenseNavigation() {
       title: "Cases",
       icon: FolderKanban,
       href: path(false),
-      active: !historical && !detection && !home && !["review", "report"].includes(view ?? ""),
+      active:
+        !historical &&
+        !detection &&
+        !home &&
+        !["review", "report"].includes(view ?? "") &&
+        !(offline && selected && !view),
     },
     ...(offline
-      ? [{ title: "Evidence", icon: Library, href: path(false, selected) + "&view=review", active: view === "review" }]
+      ? [
+          ...(selected
+            ? [{ title: "Evidence and notes", icon: Library, href: path(false, selected), active: !view }]
+            : []),
+          { title: "Review", icon: Library, href: path(false, selected) + "&view=review", active: view === "review" },
+        ]
       : []),
     { title: "Detection", icon: ShieldCheck, href: path(false, selected) + "&view=detection", active: detection },
     ...(offline
       ? [
-          { title: "Reports", icon: FileText, href: path(false, selected) + "&view=report", active: view === "report" },
+          {
+            title: "Review report and package",
+            icon: FileText,
+            href: path(false, selected) + "&view=report",
+            active: view === "report",
+          },
           { title: "Activity", icon: Activity, href: "/cases/?view=activity", active: home && view === "activity" },
           { title: "Settings", icon: Settings, href: "/cases/?view=settings", active: home && view === "settings" },
           {
@@ -86,11 +101,24 @@ function DefenseNavigation() {
       <SidebarMenu>
         {links.map(({ title, icon: Icon, href, active }) => (
           <SidebarMenuItem key={title}>
-            <SidebarMenuButton asChild isActive={active} tooltip={title}>
+            <SidebarMenuButton
+              asChild
+              className="h-auto min-h-9 py-2 [&>span:last-child]:whitespace-normal [&>span:last-child]:text-clip"
+              isActive={active}
+              tooltip={title}
+            >
               <Link
                 href={href}
                 data-case-section={
-                  offline && selected && ["Evidence", "Detection", "Reports", "Release and recovery"].includes(title)
+                  offline &&
+                  selected &&
+                  [
+                    "Evidence and notes",
+                    "Review",
+                    "Detection",
+                    "Review report and package",
+                    "Release and recovery",
+                  ].includes(title)
                     ? true
                     : undefined
                 }
@@ -116,7 +144,7 @@ function DefenseNavigation() {
                       title === "Release and recovery"
                         ? new Event("omniforge:recovery-status")
                         : new CustomEvent("omniforge:case-section", {
-                            detail: new URL(href, location.href).searchParams.get("view"),
+                            detail: new URL(href, location.href).searchParams.get("view") ?? "notes",
                           }),
                     );
                   if (!isMobile) {

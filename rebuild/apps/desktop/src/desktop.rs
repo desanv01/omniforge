@@ -2,7 +2,7 @@ use std::{env, error::Error, fs, os::windows::fs::MetadataExt, path::Path, sync:
 
 use tauri::{
     webview::{NewWindowResponse, PlatformWebview},
-    Manager, Url, WebviewUrl, WebviewWindowBuilder,
+    Url, WebviewUrl, WebviewWindowBuilder,
 };
 use webview2_com::{
     take_pwstr, DownloadStartingEventHandler, LaunchingExternalUriSchemeEventHandler,
@@ -140,10 +140,20 @@ fn secure(platform: PlatformWebview, directory: &Path, port: u16) -> Result<()> 
     Ok(())
 }
 
+fn viewer_directory(root: &Path) -> Result<std::path::PathBuf> {
+    if !root.is_absolute() || root.parent().is_none() || !root.is_dir() {
+        return Err("invalid viewer profile".into());
+    }
+    private_directory(root)?;
+    Ok(root.join("Workbench-WebView2"))
+}
+
 fn open(app: &tauri::App, port: u16, instance: Instance) -> Result<()> {
-    let root = app.path().app_local_data_dir()?;
-    private_directory(&root)?;
-    let directory = root.join("WebView2");
+    // The launcher pins this executable inside the protected profile. The OS
+    // app-local directory is shared by every installation of this viewer.
+    let executable = env::current_exe()?;
+    let root = executable.parent().ok_or("missing viewer profile")?;
+    let directory = viewer_directory(root)?;
     private_directory(&directory)?;
     let window = WebviewWindowBuilder::new(
         app,
@@ -218,6 +228,18 @@ pub fn run() -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_stays_with_the_supervised_profile() {
+        let exe = env::current_exe().unwrap();
+        let profile = exe.parent().unwrap();
+        assert_eq!(
+            viewer_directory(profile).unwrap(),
+            profile.join("Workbench-WebView2")
+        );
+        assert!(viewer_directory(Path::new(".")).is_err());
+        assert!(viewer_directory(&exe).is_err());
+    }
 
     #[test]
     fn navigation_and_resource_origin_are_bound_to_the_launcher() {

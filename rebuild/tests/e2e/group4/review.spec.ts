@@ -333,7 +333,7 @@ test("linked passages survive a lost list response and a cold restart", async ({
   await button(page, "Diagram").click();
   await expect(button(page, "Diagram")).toHaveAttribute("aria-pressed", "true");
   if (measure) await test.step("measure all Review tabs and warm opens", () => layout(page));
-  await tab("Report & recovery").click();
+  await tab("Review report and package").click();
   await test.step("download and verify redacted Markdown and JSON", () => reports(page));
   await test.step("check private recovery and explicit consent", () => recovery(page, root, reopen));
   expect(errors).toEqual([]);

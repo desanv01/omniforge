@@ -80,6 +80,7 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   }
   const result = panel.getByRole("region", { name: "Research results" });
   const passage = panel.getByRole("region", { name: "Verified research passage" });
+  const editor = passage.getByRole("textbox", { name: "Research note", exact: true });
   const verify = async () => {
     await expect(passage).toContainText(ids[1]);
     await expect(passage).toContainText(range);
@@ -106,16 +107,50 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await expect(result.getByRole("list", { name: "Origins and matching passages" })).toBeVisible();
   await button(page, "Verify result 4").press("Enter");
   await verify();
-  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await editor.fill(note);
+  let reject!: () => void;
+  const delayed = new Promise<void>(resolve => { reject = resolve; });
+  await page.route("**/workbench/work", async route => {
+    expect(route.request().postDataJSON().action).toBe("research_note");
+    await delayed;
+    return route.fulfill({status: 422, json: {code: "rejected"}});
+  }, { times: 1 });
+  const sent = page.waitForRequest(request => request.url().endsWith("/workbench/work") &&
+    request.postDataJSON().action === "research_note");
+  const rejected = page.waitForResponse(response => response.url().endsWith("/workbench/work") && response.status() === 422);
+  await button(page, "Save research note").press("Enter");
+  await sent;
+  // Headless tabs do not reliably background each other. Force the same
+  // visibility signal while the response is held, then restore the browser property.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  reject();
+  await rejected;
+  await expect(page.locator("#research-new")).toHaveCount(1);
+  await expect(page.locator("#research-new")).toBeHidden();
+  const rechecked = page.waitForResponse(response => response.url().endsWith("/workbench/work") &&
+    response.request().postDataJSON().action === "state" && response.ok());
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await rechecked;
+  await expect(panel.getByRole("alert")).toContainText("The selection or request was refused.");
+  await expect(editor).toBeEnabled();
+  await expect(editor).toHaveValue(note);
   await button(page, "Save research note").press("Enter");
   await expect(panel.getByText(/Research interrupted/)).toBeVisible();
+  await expect(editor).toHaveValue(note);
+  await expect(button(page, "Save research note")).toBeDisabled();
   expect(lost).toBe(1);
   await button(page, "Refresh research").click();
   await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
   await select();
   await find("Exact text", query);
   await button(page, "Verify result 4").click();
-  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await editor.fill(note);
   await button(page, "Save research note").press("Enter");
   await expect(panel.getByText("Research note saved.")).toBeVisible();
   await expect(passage).toHaveCount(0);
@@ -144,7 +179,7 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await select();
   await find("Exact text", query);
   await button(page, "Verify result 4").click();
-  await passage.getByLabel("Research note", { exact: true }).fill(note);
+  await editor.fill(note);
   await button(page, "Save research note").click();
   await button(page, "Expire now").click();
   await panel.getByLabel("Reason", { exact: true }).fill("Close the demonstration.");
@@ -155,7 +190,7 @@ test("case research verifies duplicate origins and retires corrected notes", asy
     await select();
     await find("Exact text", query);
     await button(page, "Verify result " + (index + 1)).click();
-    await passage.getByLabel("Research note", { exact: true }).fill(draft);
+    await editor.fill(draft);
     await expect(button(page, "Refresh research")).toBeDisabled();
     await button(page, "Save research note").click();
     await expect(panel.getByRole("article").filter({ hasText: draft })).toBeVisible();
@@ -177,6 +212,13 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await button(page, "Cancel").click();
   await second.getByRole("button", { name: "Correct" }).click();
   await second.getByLabel("Corrected note").fill("Private unsaved edit");
+  const checked = page.waitForResponse(response => response.url().endsWith("/workbench/work") &&
+    response.request().postDataJSON().action === "state" && response.ok());
+  await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await checked;
+  await expect(second.getByLabel("Corrected note")).toBeVisible();
+  await expect(second.getByLabel("Corrected note")).toHaveValue("Private unsaved edit");
+  await page.route("**/workbench/work", route => route.fulfill({ status: 403, json: { code: "denied" } }), { times: 1 });
   await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
   await expect(panel.getByText(/Research cleared/)).toBeVisible();
   await expect(result).toHaveCount(0);

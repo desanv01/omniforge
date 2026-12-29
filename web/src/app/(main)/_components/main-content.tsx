@@ -48,6 +48,8 @@ export function MainContent({ children }: { children: ReactNode }) {
       .catch(() => setVersion(""));
   }, []);
 
+  const workbench = auth.isWorkbench();
+  const account = workbench ? { ...currentUser, name: "Owner", role: "Offline", avatar: "" } : currentUser;
   if (isFullBleed(pathname)) {
     return <>{children}</>;
   }
@@ -60,23 +62,34 @@ export function MainContent({ children }: { children: ReactNode }) {
       <header
         className={cn(
           "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+          workbench && "@container/bar h-auto min-h-12 group-has-data-[collapsible=icon]/sidebar-wrapper:h-auto",
           "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:bg-background/50 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
         )}
       >
-        <div className="flex w-full items-center justify-between px-4 lg:px-6">
+        <div
+          className={cn(
+            "flex w-full items-center justify-between px-4 lg:px-6",
+            workbench && "flex-wrap gap-1 @max-[20rem]/bar:px-1 py-1",
+          )}
+        >
           <div className="flex items-center gap-1 lg:gap-2">
-            <SidebarTrigger className="-ml-1" />
+            <SidebarTrigger className={workbench ? "-ml-1 @max-[20rem]/bar:ml-0" : "-ml-1"} />
             <Separator
               orientation="vertical"
-              className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+              className={cn(
+                "mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center",
+                workbench && "@max-[20rem]/bar:hidden",
+              )}
             />
             {auth.isDefense() ? (
-              <span className="font-medium text-sm">{auth.isWorkbench() ? "Workbench" : "Offline review"}</span>
+              <span className={cn("font-medium text-sm", workbench && "@max-[20rem]/bar:sr-only")}>
+                {workbench ? "Workbench" : "Offline review"}
+              </span>
             ) : (
               <SearchDialog />
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className={cn("flex items-center gap-2", workbench && "flex-wrap @max-[20rem]/bar:gap-1")}>
             {!auth.isWorkbench() && version && (
               <span className="hidden font-medium text-muted-foreground text-xs tabular-nums sm:inline">
                 {t("version", { version })}
@@ -85,7 +98,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             {!auth.isDefense() && <UpdateBadge />}
             <LayoutControls />
             <ThemeSwitcher />
-            <AccountSwitcher users={[currentUser]} />
+            <AccountSwitcher users={[account]} />
           </div>
         </div>
       </header>

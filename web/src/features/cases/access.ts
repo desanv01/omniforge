@@ -6,6 +6,7 @@ export function caseAccess<T extends { session_id: string; owner_scope: string; 
   admit: (value: T, signal: AbortSignal, sequence: number) => void;
   show: () => void;
   deny: (error?: unknown) => void;
+  interrupted?: () => void;
 }) {
   let version = 0;
   let sequence = 0;
@@ -56,6 +57,14 @@ export function caseAccess<T extends { session_id: string; owner_scope: string; 
       })
       .catch((error: unknown) => {
         if (ticket !== version) return;
+        if (previous && ports.interrupted && interruptedRead(error)) {
+          // The old editor may stay mounted but neither reads nor writes can
+          // imply readmission. A fresh observation must restore the grant.
+          pending = undefined;
+          probe?.abort();
+          ports.interrupted();
+          return;
+        }
         close();
         ports.deny(error);
       });
@@ -78,4 +87,10 @@ export function historicalDestination(search: string) {
 // Keep the cursor stack and form state independently of this display permit.
 export function currentLibraryPage<T>(page: { accessVersion: number; data: T } | undefined, accessVersion: number) {
   return page?.accessVersion === accessVersion ? page.data : undefined;
+}
+export function interruptedRead(error: unknown) {
+  if (error instanceof TypeError || error instanceof SyntaxError) return true;
+  if (error instanceof DOMException) return error.name === "TimeoutError" || error.name === "AbortError";
+  const status = error && typeof error === "object" && "status" in error ? error.status : null;
+  return typeof status === "number" && (status === 408 || status === 429 || status >= 500);
 }

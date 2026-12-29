@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { describeFont, type FontKey, fontOptions } from "@/lib/preferences/fonts";
+import { availableFonts, describeFont, type FontKey, fontAvailability, fontOptions } from "@/lib/preferences/fonts";
 import {
   CONTENT_LAYOUT_OPTIONS,
   NAVBAR_STYLE_OPTIONS,
@@ -96,6 +96,8 @@ export function LayoutControls() {
   const prefs = usePreferencesStore((state) => state);
   const id = useId();
   const [unsaved, setUnsaved] = useState<PreferenceKey[]>([]);
+  const [available, setAvailable] = useState<FontKey[]>();
+  const [filter, setFilter] = useState(false);
   const [restored, setRestored] = useState(false);
   const actions: { [K in PreferenceKey]: (value: PreferenceValueMap[K]) => void } = {
     theme_mode: prefs.setThemeMode,
@@ -208,18 +210,37 @@ export function LayoutControls() {
               aria-describedby={`${id}-font-status`}
               className="min-h-9 pointer-coarse:min-h-11 w-full"
             >
-              <SelectValue />
+              <SelectValue>{fontOptions.find((item) => item.key === prefs.font)?.label}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {fontOptions.map((font) => (
-                  <SelectItem key={font.key} value={font.key}>
-                    {font.label}
-                  </SelectItem>
-                ))}
+                {fontOptions
+                  .filter((font) => !filter || available?.includes(font.key))
+                  .map((font) => (
+                    <SelectItem key={font.key} value={font.key} textValue={font.label} className="whitespace-normal">
+                      {font.label}
+                      <span className="block text-muted-foreground text-xs">
+                        {available?.includes(font.key) && fontAvailability(font.key) !== "Bundled"
+                          ? "On this device"
+                          : fontAvailability(font.key)}
+                      </span>
+                    </SelectItem>
+                  ))}
               </SelectGroup>
             </SelectContent>
           </Select>
+          <label className="flex min-h-9 items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={filter}
+              onChange={(event) => {
+                setFilter(event.currentTarget.checked);
+                if (event.currentTarget.checked && !available) void availableFonts().then(setAvailable);
+              }}
+            />
+            {filter && !available ? "Checking local fonts…" : "Show fonts available here only"}
+          </label>
+          <p className="rounded border px-2 py-1 font-sans">OmniForge · Aa 0123</p>
           <FontStatus id={`${id}-font-status`} font={prefs.font} />
         </div>
         <Choices

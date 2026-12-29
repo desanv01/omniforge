@@ -1,5 +1,5 @@
-// This is the complete list of user-selectable families. Probe only the chosen
-// face, without enumerating installed fonts or requesting a network font.
+// This is the complete list of user-selectable families. Check only the chosen face
+// unless the user explicitly filters this list. Never enumerate or fetch fonts.
 const names = {
   geist: "Geist",
   inter: "Inter",
@@ -49,6 +49,28 @@ export const fontStyles = fontOptions
     return `${alias}html[data-font="${key}"] body{--font-sans:${family}var(${variable},system-ui)}`;
   })
   .join("\n");
+
+export function fontAvailability(key: FontKey) {
+  const { local, bundled } = fontSource(key);
+  return local ? `Device · fallback ${names[bundled]}` : "Bundled";
+}
+
+// Only probe this fixed set of aliases on an explicit request, without persisting the result.
+export async function availableFonts() {
+  const available = await Promise.all(
+    FONT_VALUES.map(async (key) => {
+      const { local } = fontSource(key);
+      if (!local) return key;
+      try {
+        const faces = await document.fonts.load(`16px "${local}"`, "OmniForge");
+        return faces.some((face) => face.status === "loaded") ? key : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return available.filter((key) => key !== null);
+}
 
 export async function describeFont(key: FontKey) {
   const { local, variable, bundled } = fontSource(key);

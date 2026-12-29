@@ -391,7 +391,7 @@ function CaseReview({
   useLayoutEffect(() => {
     onStage(stage);
     const url = new URL(window.location.href);
-    const view = stage === "Report & recovery" ? "report" : "review";
+    const view = stage === "Review report and package" ? "report" : "review";
     if (url.searchParams.get("view") !== view) {
       url.searchParams.set("view", view);
       window.history.replaceState(null, "", url);
@@ -555,7 +555,8 @@ function CaseReview({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="min-w-0 flex-1 basis-64 text-muted-foreground text-xs">
-                    Use Report & recovery to save these links with their original evidence in a private case package.
+                    Use Review report and package to save these links with their original evidence in a private case
+                    package.
                   </p>
                   <Button
                     disabled={!!busy || !left?.selection || !right?.selection || !reason.trim() || entries.length >= 32}

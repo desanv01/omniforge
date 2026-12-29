@@ -4,12 +4,14 @@ from io import BytesIO
 import json
 import os
 import sys
+from time import perf_counter_ns
 
 VERSION = "7.4.2"
 MAX_BYTES = 8 << 20
 MAX_PAGES = 100
 MEMORY = 256 << 20
 SECONDS = 4
+NS = 1_000_000_000
 
 
 def _windows():
@@ -57,15 +59,30 @@ def _bounded():
     return True
 
 
-def _parse(on_count=None):
+def _start(stage, deadline):
+    """Spend only what remains of the parent's deadline at every transition."""
+    if deadline is None:
+        return True
+    now = perf_counter_ns()
+    if now >= deadline:
+        return False
+    sys.stdout.buffer.write(f"{stage}={now}\n".encode("ascii"))
+    sys.stdout.buffer.flush()
+    return True
+
+
+def _parse(on_count=None, deadline=None):
     try:
         if not _bounded():
             return "extractor_unavailable", []
-        # Windows communicate() writes stdin synchronously before checking
-        # its timeout. Drain the bounded pipe before the costly parser import.
+        # Strict PdfReader requires a startxref token even for xref streams.
+        # Reject its absence inside containment before paying for the reader.
+        # Do not infer validity, offsets or EOF layout from a present token.
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES or not data.startswith(b"%PDF-"):
+        if len(data) > MAX_BYTES or not data.startswith(b"%PDF-") or b"startxref" not in data:
             return "unreadable", []
+        if not _start("import", deadline):
+            return "time_limit", []
         import pypdf
         if pypdf.__version__ != VERSION:
             return "extractor_unavailable", []
@@ -73,6 +90,8 @@ def _parse(on_count=None):
         return "memory_limit", []
     except Exception:
         return "extractor_unavailable", []
+    if not _start("count", deadline):
+        return "time_limit", []
     try:
         reader = pypdf.PdfReader(BytesIO(data), strict=True)
         if reader.is_encrypted:
@@ -83,6 +102,8 @@ def _parse(on_count=None):
             on_count(count)
         if count > MAX_PAGES:
             return "page_limit", []
+        if not _start("extract", deadline):
+            return "time_limit", []
         pages, total = [], 0
         for page in reader.pages:
             try:
@@ -113,41 +134,89 @@ def _report_count(count):
     sys.stdout.buffer.flush()
 
 
-def _decode(output, termination):
+def _decode(output, termination, times):
     count = None
-    if output.startswith(b"pages="):
-        end = output.find(b"\n", 6, 26)
-        if end > 6 and output[6:end].isdigit():
-            count = int(output[6:end])
+    offset = 0
+    for key in ("import", "count", "pages", "extract", "serialize"):
+        prefix = key.encode("ascii") + b"="
+        if not output.startswith(prefix, offset):
+            continue
+        start = offset + len(prefix)
+        end = output.find(b"\n", start, start + 20)
+        if end == -1 or not output[start:end].isdigit():
+            break
+        value = int(output[start:end])
+        offset = end + 1
+        if key == "pages":
+            count = value
             if count > MAX_PAGES:
                 return "page_limit", [], count
-            output = output[end + 1:]
+        else:
+            times[key] = value
     # Never accept page text from a worker that failed to exit cleanly.
     if termination:
         return termination, [], count
     try:
-        code, pages = json.loads(output)
+        code, pages = json.loads(output[offset:])
         if (code == "ready" and type(pages) is list and 0 < len(pages) == count
                 and all(p is None or type(p) is str for p in pages)
                 and sum(len((p or "").encode()) for p in pages) <= MAX_BYTES):
             return code, pages, count
         if code in ("extractor_unavailable", "encrypted", "unreadable", "text_limit",
-                    "memory_limit", "recursion_limit", "reader_interrupted"):
+                    "memory_limit", "recursion_limit", "reader_interrupted", "time_limit"):
             return code, [], count
     except (ValueError, TypeError, RecursionError):
         pass
     return "extractor_unavailable", [], count
 
 
-def extract(raw, timeout):
-    """A worker refusing its limits leaves every other selected document usable."""
-    import logging
+def _run(raw, deadline, times):
     from pathlib import Path
     import signal
     import subprocess
-    from time import monotonic
+    from threading import Timer
 
-    started = monotonic()
+    # An absent PATH makes shutil.which search OS defaults for image
+    # decoders during parser import. This worker needs no external tools.
+    env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR"}}
+    env["PATH"] = ""
+    command = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(deadline)]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as worker:
+        created = perf_counter_ns()
+        remaining = deadline - created
+        if remaining <= 0:
+            worker.kill()
+            return b"", "time_limit"
+        times["startup"] = created
+        # Windows communicate(timeout=...) can block in a synchronous stdin
+        # write. The watchdog covers the write, parsing and shutdown together.
+        watchdog = Timer(remaining / NS, worker.kill)
+        try:
+            watchdog.start()
+            try:
+                output, _ = worker.communicate(input=raw)
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+        except BaseException:
+            worker.kill()
+            raise
+        if perf_counter_ns() >= deadline:
+            return output, "time_limit"
+        if worker.returncode:
+            if hasattr(signal, "SIGXCPU") and worker.returncode == -signal.SIGXCPU:
+                return output, "cpu_limit"
+            return output, "reader_interrupted"
+        return output, None
+
+
+def extract(raw, timeout):
+    """A worker refusing its limits leaves every other selected document usable."""
+    import logging
+
+    started = perf_counter_ns()
+    times = {"spawn": started}
     budget = min(SECONDS + 1, timeout)
     output, termination = b"", None
     if not 0 < timeout:
@@ -155,34 +224,32 @@ def extract(raw, timeout):
     elif len(raw) > MAX_BYTES:
         termination = "input_limit"
     else:
+        deadline = started + int(budget * NS)
         try:
-            # An absent PATH makes shutil.which search OS defaults for image
-            # decoders during parser import. This worker needs no external tools.
-            env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR"}}
-            env["PATH"] = ""
-            result = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve())],
-                input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=budget,
-                env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            output = result.stdout
-            if result.returncode:
-                termination = ("cpu_limit" if hasattr(signal, "SIGXCPU")
-                               and result.returncode == -signal.SIGXCPU else "reader_interrupted")
-        except subprocess.TimeoutExpired as exc:
-            output, termination = exc.stdout or b"", "time_limit"
-        except (OSError, ValueError, TypeError, RecursionError):
-            termination = "extractor_unavailable"
+            output, termination = _run(raw, deadline, times)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            termination = "time_limit" if perf_counter_ns() >= deadline else "extractor_unavailable"
     if len(output) > 6 * MAX_BYTES + 4096:
         termination = "output_limit"
-    status, pages, count = _decode(output, termination)
+    status, pages, count = _decode(output, termination, times)
+    finished = perf_counter_ns()
+    stage = next(reversed(times))
+    ends = [*times.values(), finished]
+    durations = " ".join(f"{key}_ms={(end - start) / 1e6:.3f}"
+                         for key, start, end in zip(times, ends, ends[1:]))
     logging.getLogger(__name__).info(
-        "pdf pages=%s budget_s=%.3f elapsed_s=%.3f termination=%s status=%s",
-        count, max(0, budget), monotonic() - started, termination or "completed", status)
+        "pdf pages=%s budget_s=%.3f elapsed_s=%.3f termination=%s status=%s stage=%s %s",
+        count, max(0, budget), (finished - started) / NS, termination or "completed", status, stage, durations)
     return status, pages
 
 
 if __name__ == "__main__":
+    deadline = int(sys.argv[1])
     try:
-        payload = json.dumps(_parse(_report_count), ensure_ascii=False).encode()
+        result = _parse(_report_count, deadline)
+        if not _start("serialize", deadline):
+            result = ("time_limit", [])
+        payload = json.dumps(result, ensure_ascii=False).encode()
     except MemoryError:
         payload = b'["memory_limit",[]]'
     sys.stdout.buffer.write(payload)

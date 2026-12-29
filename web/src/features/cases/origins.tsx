@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ChevronDown, FileText, Upload } from "lucide-react";
 
@@ -52,6 +52,7 @@ export function Origins({
 }: EvidenceProps) {
   const [filter, setFilter] = useState("");
   const visible = filterOrigins(origins, filter);
+  const picker = useRef<HTMLInputElement>(null);
   const over = files.some((file) => file.size > limit);
   let accepted = ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json";
   let types = "UTF-8 text or JSONL";
@@ -70,21 +71,29 @@ export function Origins({
       </div>
       {canWrite && (
         <div className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
-          <label htmlFor="evidence-files" className="grid gap-2 font-medium">
-            Choose evidence files
-            <Input
-              id="evidence-files"
-              type="file"
-              multiple
-              disabled={disabled}
-              accept={accepted}
-              className="h-10 bg-background font-normal"
-              onChange={(event) => {
-                choose(Array.from(event.target.files ?? []));
-                event.target.value = "";
-              }}
-            />
-          </label>
+          <Button type="button" variant="outline" disabled={disabled} onClick={() => picker.current?.click()}>
+            {files.length ? "Add files" : "Choose evidence files"}
+          </Button>
+          <input
+            ref={picker}
+            aria-label="Choose evidence files"
+            hidden
+            id="evidence-files"
+            type="file"
+            multiple
+            disabled={disabled}
+            accept={accepted}
+            onChange={(event) => {
+              const additions = Array.from(event.target.files ?? []);
+              if (additions.length) choose([...files, ...additions]);
+              event.target.value = "";
+            }}
+          />
+          <p role="status" className="text-sm">
+            {files.length
+              ? `${files.length} selected · ${size(files.reduce((sum, file) => sum + file.size, 0))} · Not uploaded`
+              : "No files selected"}
+          </p>
           <p className="text-muted-foreground text-xs leading-relaxed">
             {types} · {size(limit)} per file. Each upload has its own origin. Capture time is unknown.
           </p>
@@ -93,8 +102,18 @@ export function Origins({
               <ul className="max-h-44 space-y-1 overflow-auto text-xs">
                 {files.map((file, index) => (
                   <li className="flex gap-2" key={[file.name, file.size, file.lastModified, index].join("-")}>
-                    <span className="min-w-0 flex-1">{file.name}</span>
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.name}</span>
                     <span className={file.size > limit ? "text-destructive" : ""}>{size(file.size)}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      aria-label={`Remove ${file.name} from selection`}
+                      onClick={() => choose(files.filter((_, i) => i !== index))}
+                    >
+                      Remove
+                    </Button>
                   </li>
                 ))}
               </ul>

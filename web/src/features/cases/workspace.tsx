@@ -37,9 +37,11 @@ import {
   type Client,
   type Note,
   type Passage,
+  PendingNote,
   type Results,
 } from "./client";
 import { Back, date, Feedback, Notice, ScrollTarget, useWork, type WorkspaceProps } from "./common";
+import { useDraftActions } from "./draft-guard";
 import { type EvidencePane, exactTime, matchedOrigin, type OriginalPin, originLabel } from "./evidence";
 import { Origins, searchable } from "./origins";
 
@@ -55,6 +57,19 @@ type Snapshot = {
 };
 
 type OriginRef = Pick<Artifact, "id" | "sha256" | "revision">;
+function OpeningCase() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const interval = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return seconds > 0 ? (
+    <p className="tabular-nums">
+      {seconds}s elapsed. You can return to All workspace cases and reopen this case to retry.
+    </p>
+  ) : null;
+}
 type Draft = Readonly<{
   origin: Readonly<OriginRef>;
   start: number;
@@ -90,8 +105,7 @@ async function snapshot(api: Client, id: string): Promise<Snapshot> {
   if (caps.features.cases?.status !== "available")
     throw new CaseError("The case database is unavailable. Check the local profile or open Historical.");
   const item = await api.getCase(id);
-  const evidence = await api.evidence(id);
-  const notes = await api.notes(id);
+  const [evidence, notes] = await Promise.all([api.evidence(id), api.notes(id)]);
   const limit = caps.features.artifacts?.status === "available" ? (caps.upload_limit ?? 0) : 0;
   return {
     item,
@@ -114,6 +128,9 @@ const panels = {
   evaluation: { label: "Evaluation", component: Evaluation },
 };
 type Panel = keyof typeof panels;
+export function isCasePanel(value: string): value is Panel {
+  return Object.hasOwn(panels, value);
+}
 
 type Relation = { selection: string; root: string };
 
@@ -160,13 +177,13 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const params = useSearchParams();
   const [investigate, setInvestigate] = useState(false);
   const requested = params.get("view") ?? "";
-  const panel = auth.isWorkbench() && Object.hasOwn(panels, requested) ? (requested as Panel) : undefined;
+  const panel = auth.isWorkbench() && isCasePanel(requested) ? requested : undefined;
   const detect = params.get("view") === "detection";
   const reviewing = (requested === "review" || requested === "report") && auth.isReview();
   const [relation, setRelation] = useState<Relation>();
   const [original, setOriginal] = useState<OriginalPin>();
   const [reviewStage, setReviewStage] = useState<StageName>(
-    requested === "report" ? "Report & recovery" : "Linked evidence",
+    requested === "report" ? "Review report and package" : "Linked evidence",
   );
   const requestStage = useRef<((name: StageName) => void) | null>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -184,6 +201,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   function switchPanel(
     next: "notes" | "investigate" | "detection" | "review" | Panel,
     stage: StageName = "Linked evidence",
+    discardResearch = false,
   ) {
     if (!state || props.api.signal.aborted || document.hidden || root.current?.closest("[hidden]")) return;
     if (reviewLock === "exercise") {
@@ -198,7 +216,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       (Object.hasOwn(panels, next) && !state.workbench)
     )
       return setNavigationError("This section is unavailable in the current case.");
-    if (panel && panel !== next && root.current?.querySelector('[data-case-dirty="true"]'))
+    if (panel && panel !== next && !discardResearch && root.current?.querySelector('[data-case-dirty="true"]'))
       return setNavigationError("Finish or discard the current edit before switching sections.");
     if (detect && next !== "detection" && root.current?.querySelector('[data-case-dirty="true"]'))
       return setNavigationError("Wait for Detection to finish or discard its edits before changing sections.");
@@ -220,7 +238,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       reviewing !== (next === "review")
     ) {
       const url = new URL(window.location.href);
-      if (next === "review" && stage === "Report & recovery") url.searchParams.set("view", "report");
+      if (next === "review" && stage === "Review report and package") url.searchParams.set("view", "report");
       else if (next === "detection" || next === "review" || Object.hasOwn(panels, next))
         url.searchParams.set("view", next);
       else url.searchParams.delete("view");
@@ -243,6 +261,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const [unchecked, setUnchecked] = useState<string[]>([]);
   const [passage, setPassage] = useState<Passage>();
   const [draft, setDraft] = useState<Draft>();
+  const [receipt, setReceipt] = useState<"check" | "retry">();
   const [pending, setPending] = useState("");
   const trigger = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
@@ -251,7 +270,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const quickSwitch = useEffectEvent((event: Event) => {
     if (!(event instanceof CustomEvent)) return;
     const name = event.detail;
-    if (name === "report") switchPanel("review", "Report & recovery");
+    if (name === "report") switchPanel("review", "Review report and package");
     else if (name === "notes" || name === "review" || name === "detection" || name === "findings") switchPanel(name);
   });
   useEffect(() => {
@@ -291,11 +310,37 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   );
   useEffect(load, [load]);
 
+  const busy = !!work.busy;
+  const canWrite = props.api.canWrite;
+  const dirty = !!draft || !!files.length || reviewDirty || reviewWriting || panelWriting || (!!state && busy);
+  const discardable = !!state && !busy && !reviewWriting && !panelWriting && (!!draft || !!files.length || reviewDirty);
+  useDraftActions({
+    signal: props.api.signal,
+    dirty,
+    discardable,
+    save:
+      discardable &&
+      !receipt &&
+      state?.limit &&
+      canWrite &&
+      passage &&
+      draft?.text.trim() &&
+      !files.length &&
+      !reviewDirty &&
+      !reviewing &&
+      !panel &&
+      !detect &&
+      state.notes.length < 128
+        ? (confirmed) => save(passage, confirmed)
+        : undefined,
+  });
+
   if (!state)
     return (
       <div className="space-y-4">
         <Back />
         <Feedback work={work} />
+        {busy && <OpeningCase />}
         {work.error && (
           <Button variant="outline" onClick={load}>
             Retry
@@ -305,12 +350,10 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     );
   const { item, origins, notes, limit } = state;
   const selected = origins.filter((a) => searchable(a) && !unchecked.includes(a.id));
-  const busy = !!work.busy;
   const blocked = busy || !limit;
-  const canWrite = props.api.canWrite;
   const reviewPackage = auth.isWorkbench()
-    ? "Use Report & recovery to preview a redacted summary or a private v4 or v5 package with saved case history."
-    : "Use Report & recovery to preview a redacted summary or a private v4 package with Defense and Review history.";
+    ? "Use Review report and package to preview a redacted summary or a private v4 or v5 package with saved case history."
+    : "Use Review report and package to preview a redacted summary or a private v4 package with Defense and Review history.";
   const incomplete =
     state.partial || origins.some((a) => a.publication_status !== "committed") || notes.some((n) => !n.resolved);
   function upload() {
@@ -368,19 +411,28 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       setPane("reader");
       setPending("");
       setPassage(undefined);
-      const checked = await api.passage(id, ref, start, end, draft ? { ...expected, digest: draft.digest } : expected);
+      const match = origins.find((a) => a.id === ref.id && a.revision === ref.revision && a.sha256 === ref.sha256);
+      const checked = await api.passage(
+        id,
+        ref,
+        start,
+        end,
+        draft ? { ...expected, digest: draft.digest } : expected,
+        match,
+      );
       if (!api.signal.aborted) setPassage(checked);
     });
   }
   function discard() {
     restoreFocus.current = true;
     setPane(returnPane.current);
+    setReceipt(undefined);
     setDraft(undefined);
     setPassage(undefined);
     setPending("");
     work.clear();
   }
-  function save(current: Passage) {
+  function save(current: Passage, confirmed?: () => void, checkOnly = false) {
     if (!canWrite) return;
     if (
       !draft?.text.trim() ||
@@ -390,8 +442,18 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       setPending("Reopen the original draft citation before saving.");
       return;
     }
-    run("Saving cited note…", async (api) => {
-      const saved = await api.save(item, current, draft.text);
+    run(receipt ? "Checking saved notes…" : "Saving cited note…", async (api) => {
+      let saved: Note;
+      try {
+        saved = await api.save(item, current, draft.text, checkOnly ? "check" : receipt);
+      } catch (error) {
+        if (!api.signal.aborted) {
+          if (error instanceof PendingNote) setReceipt(error.retry ? "retry" : "check");
+          else if (error instanceof CaseError && [409, 413, 422].includes(error.status)) setReceipt(undefined);
+        }
+        throw error;
+      }
+      setReceipt(undefined);
       if (api.signal.aborted) return;
       restoreFocus.current = true;
       setPane(returnPane.current);
@@ -403,6 +465,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       if (api.signal.aborted) return;
       setState(fresh);
       setMessage(saved.resolved ? "Note saved." : "Note saved with an unresolved citation.");
+      if (saved.resolved && !document.hidden && !root.current?.closest("[hidden]")) confirmed?.();
     });
   }
   const tools = Object.keys(panels) as Panel[];
@@ -421,7 +484,6 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   else if (detect) section = "detection";
   else if (reviewing) section = `review/${reviewStage}`;
   else if (investigate) section = "investigate";
-  const dirty = !!draft || !!files.length || reviewDirty || reviewWriting || panelWriting || busy;
   return (
     <div ref={root} className={`${styles.workspace} space-y-3`} data-case-dirty={dirty}>
       <a
@@ -470,9 +532,9 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
               <Button
                 className={styles.wide}
                 disabled={busy || !state.review}
-                onClick={() => switchPanel("review", "Report & recovery")}
+                onClick={() => switchPanel("review", "Review report and package")}
               >
-                <FileDown /> Report & recovery
+                <FileDown /> Review report and package
               </Button>
             ) : (
               <>
@@ -568,7 +630,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
           disabled={busy}
           onClick={() => switchPanel("notes")}
         >
-          {t("notes")}
+          {auth.isWorkbench() ? "Evidence and notes" : t("notes")}
         </Button>
         {!auth.isDefense() && (
           <Button
@@ -628,7 +690,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
               panel={panel}
               writing={setPanelWriting}
               openRelation={(target) => {
-                if (switchPanel("review", "Relationships")) setRelation(target);
+                if (switchPanel("review", "Relationships", panel === "research")) setRelation(target);
               }}
             />
           ) : (
@@ -920,6 +982,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                             Note text
                             <Textarea
                               id="case-note"
+                              readOnly={!!receipt}
                               disabled={blocked || !canWrite}
                               maxLength={4000}
                               required
@@ -936,12 +999,28 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                             <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
                               {draft ? "Discard draft" : "Close passage"}
                             </Button>
+                            {receipt === "retry" && (
+                              <Button
+                                variant="outline"
+                                type="button"
+                                disabled={blocked}
+                                onClick={() => save(passage, undefined, true)}
+                              >
+                                Check again
+                              </Button>
+                            )}
                             <Button
-                              disabled={blocked || !canWrite || !draft?.text.trim() || notes.length >= 128}
+                              disabled={
+                                blocked || !canWrite || !draft?.text.trim() || (!receipt && notes.length >= 128)
+                              }
                               type="submit"
                             >
                               <NotebookPen />
-                              Save note
+                              {receipt === "check"
+                                ? "Check saved note"
+                                : receipt === "retry"
+                                  ? "Retry same note"
+                                  : "Save note"}
                             </Button>
                           </div>
                         </form>
