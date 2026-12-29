@@ -6,6 +6,7 @@ import { CaseError, type CaseRecord, type Client, caseIdentifier, verify } from 
 import type { WorkspaceProps } from "@/features/cases/common";
 
 import { matchesScope, type Write } from "./navigation";
+import { type Options, options } from "./relations/graph";
 import {
   type RecordOf,
   records,
@@ -46,6 +47,7 @@ const state = activityPage.extend({
     ])
     .optional(),
 });
+const relationshipState = state.extend({ relation_options: options });
 const receipt = z.object({ id: caseIdentifier });
 const reply = z.object({
   version: count,
@@ -54,7 +56,7 @@ const reply = z.object({
   result: fields,
 });
 export type StageRecord = z.infer<typeof record>;
-export type StageState = z.infer<typeof state> & { version: number };
+export type StageState = z.infer<typeof state> & { version: number; relation_options?: Options };
 type Scope = WorkspaceProps & {
   item: CaseRecord;
   stage: string;
@@ -88,10 +90,12 @@ export function useStage({ api, deny, item, stage, accessRevision, setWrite, set
     async (signal: AbortSignal, pending?: PendingScan) => {
       async function read(target?: PendingScan) {
         const send = scopedRequest(api, item, accessRevision, target?.version ?? 0, signal);
-        const payload = target ? { scan_snapshot_id: target.snapshotId } : {};
+        const relationships = stage === "Relationships";
+        const scanPayload = target ? { scan_snapshot_id: target.snapshotId } : {};
+        const payload = relationships ? { view: "relationships" } : scanPayload;
         const { version, result } = await send("state", payload, target?.operation);
         signal.throwIfAborted();
-        const view = state.safeParse(result);
+        const view = (relationships ? relationshipState : state).safeParse(result);
         verify(view.success);
         return { ...view.data, version };
       }

@@ -21,7 +21,10 @@ const selection = z
       new Set(value.edge_ids).size === value.edge_ids.length &&
       value.head_ids.every((entry) => value.edge_ids.includes(entry)),
   );
-export const options = z.object({ nodes: z.array(basic), selections: z.array(selection) });
+export const options = z.object({ nodes: z.array(basic), selections: z.array(selection) }).refine((value) => {
+  const visible = new Set(value.nodes.map((node) => node.id));
+  return value.selections.every((row) => row.node_ids.every((key) => visible.has(key)));
+});
 export type Options = z.infer<typeof options>;
 export type Option = Options["nodes"][number];
 export const query = z.object({

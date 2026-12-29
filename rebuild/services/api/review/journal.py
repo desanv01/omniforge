@@ -17,6 +17,7 @@ CAP = 16 << 20
 COUNT = 512
 READ = {"report", "relation_options", "relation_view", "relation_verify", "edit_open", "edit_preview", "edit_rollback_preview", "source_preview", "source_read", "source_locate", "state", "activity", "redacted"}
 LIMIT = 9007199254740991
+RELATIONSHIP_VIEW = {"view": "relationships"}
 
 
 def invalid():
@@ -176,6 +177,18 @@ class Journal:
         return row
 
 
+class _RelationshipSnapshot(Journal):
+    """Share one verified, location-locked listing for this read transaction only."""
+    _rows = None
+
+    def records(self, *, record_id=None, kind=None):
+        if record_id is not None or kind is not None:
+            return super().records(record_id=record_id, kind=kind)
+        if self._rows is None:
+            self._rows = super().records()
+        return self._rows
+
+
 def example_preview():
     from . import example
     return {"kind": "example", "name": "Training handbook", "method": "GET", "url": example.URL,
@@ -330,12 +343,21 @@ def _scan_status(j, request, items, key, binding):
 def read_action(j, request, available, key, binding):
     payload = request.payload
     if request.action == "state":
-        if payload:
+        status = {}
+        if payload == RELATIONSHIP_VIEW:
+            # The first state read discovers the journal version. Admission
+            # pins the case and grant, and the transaction checks all three
+            # again before releasing either projection.
+            if request.version:
+                j.current(request)
+            from . import relations
+            status["relation_options"] = relations.dispatch(j, "relation_options", {})
+        elif payload:
             fields(payload, "scan_snapshot_id")
         items = visible(j)
-        status = dict(scan_status=_scan_status(j, request, items, key, binding)) if payload else {}
-        for index, item in enumerate(items, 1):
-            item["seq"] = index
+        if "scan_snapshot_id" in payload:
+            status["scan_status"] = _scan_status(j, request, items, key, binding)
+        items = [dict(item, seq=index) for index, item in enumerate(items, 1)]
         remaining, count = j.visible_capacity(items)
         return dict(items=items, **status, **page(j), remaining_bytes=max(0, remaining),
                     remaining_records=max(0, count), example_available=available)
@@ -451,7 +473,7 @@ def execute(transaction, request, key, binding, cleanup):
         links.require_access(request.access_revision)
         if links.revision != request.expected_revision and action in READ:
             stale()
-        j = Journal(links)
+        j = _RelationshipSnapshot(links) if action == "state" and request.payload == RELATIONSHIP_VIEW else Journal(links)
         if action in READ:
             observed.append(j.version)
             return j.respond(read_action(j, request, available, key, binding))

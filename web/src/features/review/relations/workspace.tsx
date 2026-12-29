@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { ArrowLeft, ArrowRight, GitFork, Table2 } from "lucide-react";
 
@@ -415,18 +415,10 @@ export function Relationships({
   links: EvidenceLink[];
   relationTarget?: RelationTarget;
 }) {
-  const [catalog, setCatalog] = useState<{ version: number; data: Options }>();
+  const [catalog, setCatalog] = useState<{ snapshot: Stage["data"]; data: Options }>();
   const [chosen, setChosen] = useState<string>();
-  const visible = catalog?.version === stage.data.version ? catalog.data : undefined;
-  useEffect(() => {
-    if (visible || stage.busy) return;
-    stage.inspect("Checking selected relationships…", async (request, signal) => {
-      const data = await request("relation_options", {}, options);
-      signal.throwIfAborted();
-      verify(data.selections.every((row) => row.node_ids.every((id) => data.nodes.some((node) => node.id === id))));
-      setCatalog({ version: stage.data.version, data });
-    });
-  }, [stage, visible]);
+  // A fresh state can have different location grants at the same version.
+  const visible = catalog?.snapshot === stage.data ? catalog.data : stage.data.relation_options;
   if (!visible) return null;
   // A Research destination is a hint only. Never substitute the latest selection for a missing passage.
   const target = chosen ? undefined : relationTarget;
@@ -464,7 +456,7 @@ export function Relationships({
                   const data = await request("relation_options", {}, options);
                   signal.throwIfAborted();
                   verify(data.selections.some((item) => item.id === id));
-                  setCatalog({ version: stage.data.version, data });
+                  setCatalog({ snapshot: stage.data, data });
                   setChosen(id);
                 });
               }}

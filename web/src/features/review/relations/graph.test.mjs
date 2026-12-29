@@ -1,4 +1,4 @@
-import { safeNumbers, validateGraph } from "./graph.ts";
+import { options, safeNumbers, validateGraph } from "./graph.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -37,6 +37,17 @@ function result(overrides = {}) {
   });
   return { payload, reportSha256: digest(payload), report_sha256: digest("authorized context") };
 }
+test("initial and refreshed selections require a visible endpoint for every node", () => {
+  const selection = { id: scope.selection_id, label: "Training", node_ids: [scope.root], edge_ids: [], head_ids: [] };
+  const catalog = { nodes: [node], selections: [selection] };
+  assert.equal(options.safeParse(catalog).success, true);
+  assert.equal(options.safeParse({ ...catalog, nodes: [] }).success, false);
+  assert.equal(
+    options.safeParse({ ...catalog, selections: [{ ...selection, head_ids: [crypto.randomUUID()] }] }).success,
+    false,
+  );
+  assert.equal(options.safeParse(undefined).success, false);
+});
 test("scoped projections validate both pins and the exact supplied bytes", async () => {
   const value = result();
   const checked = await validateGraph(value, value, scope, [node]);
