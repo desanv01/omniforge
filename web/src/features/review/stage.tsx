@@ -17,9 +17,11 @@ import { date, Notice, size, type WorkspaceProps } from "@/features/cases/common
 
 import type { EvidenceLink } from "./api";
 import { Browser } from "./browser";
+import type { Write } from "./navigation";
 import { Relationships, type RelationTarget } from "./relations/workspace";
 import { Reports } from "./reports";
-import { Source } from "./source/catalog";
+import { type IntakeMemory, Source } from "./source/catalog";
+import type { ScanTarget } from "./source/contracts";
 import type { DraftMemory } from "./source/editor";
 import { Findings, type ReviewDraft } from "./source/findings";
 import { activityPage, type Stage, useStage } from "./stage-client";
@@ -35,7 +37,18 @@ const stages = [
 ] as const;
 const icons = [Link2, AppWindow, FileCode2, ListChecks, Network, ActivityIcon, FileArchive];
 export type StageName = (typeof stages)[number];
-export function StageTabs({ active, change }: { active: StageName; change: (name: StageName) => void }) {
+export function focusTab(name: StageName) {
+  document.getElementById(`review-tab-${stages.indexOf(name)}`)?.focus();
+}
+export function StageTabs({
+  active,
+  change,
+  locked,
+}: {
+  active: StageName;
+  change: (name: StageName) => void;
+  locked: boolean;
+}) {
   return (
     <div role="tablist" aria-label="Review tools" className="flex flex-wrap gap-1 border-b pb-2">
       {stages.map((name, index) => {
@@ -46,6 +59,8 @@ export function StageTabs({ active, change }: { active: StageName; change: (name
             id={`review-tab-${index}`}
             aria-controls="review-panel"
             aria-selected={active === name}
+            disabled={locked && active !== name}
+            aria-describedby={locked ? "review-navigation" : undefined}
             tabIndex={active === name ? 0 : -1}
             key={name}
             variant={active === name ? "secondary" : "ghost"}
@@ -60,6 +75,7 @@ export function StageTabs({ active, change }: { active: StageName; change: (name
               const target = options[event.key];
               if (target === undefined) return;
               event.preventDefault();
+              if (locked) return;
               change(stages[target]);
               document.getElementById(`review-tab-${target}`)?.focus();
             }}
@@ -131,6 +147,7 @@ function Activity({ stage }: { stage: Stage }) {
 }
 
 type StageProps = WorkspaceProps &
+  IntakeMemory &
   DraftMemory & {
     item: CaseRecord;
     origins: Artifact[];
@@ -139,6 +156,10 @@ type StageProps = WorkspaceProps &
     draft?: ReviewDraft;
     changeDraft: (value?: ReviewDraft) => void;
     accessRevision: string;
+    setWrite: (write: Write) => void;
+    scanTarget?: ScanTarget;
+    setScanTarget: (target?: ScanTarget) => void;
+    openScan: (target: ScanTarget) => void;
     stage: Exclude<StageName, "Linked evidence">;
     openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
     recording?: File;
@@ -183,6 +204,10 @@ export function ReviewStage(props: StageProps) {
       )}
       {data && stage === "Source" && (
         <Source
+          intake={props.intake}
+          setIntake={props.setIntake}
+          target={props.scanTarget}
+          openScan={props.openScan}
           openExercise={props.openExercise}
           stage={{ ...work, data }}
           origins={props.origins}
@@ -191,7 +216,13 @@ export function ReviewStage(props: StageProps) {
         />
       )}
       {data && stage === "Findings" && (
-        <Findings stage={{ ...work, data }} draft={props.draft} change={props.changeDraft} />
+        <Findings
+          stage={{ ...work, data }}
+          draft={props.draft}
+          change={props.changeDraft}
+          target={props.scanTarget}
+          clearTarget={() => props.setScanTarget()}
+        />
       )}
       {data && stage === "Relationships" && (
         <Relationships

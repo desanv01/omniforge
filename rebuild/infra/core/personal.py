@@ -89,6 +89,7 @@ def _database(root, expected, ports, *, report_stop=False):
             need(not state["Running"] and state["Status"] == "exited" and state["Pid"] == 0
                  and state["ExitCode"] == 0 and not state["OOMKilled"], "stop_unconfirmed")
             if report_stop:
+                check_stop(state)
                 print(f"{root.name.title()} shutdown verified", flush=True)
 
 

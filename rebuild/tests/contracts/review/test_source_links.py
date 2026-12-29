@@ -1,5 +1,6 @@
 """Case-origin recovery and passive review with synthetic files and an offline journal."""
 from base64 import b64encode
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -8,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from infra.source import verify_bundle
@@ -16,8 +17,8 @@ from packages.contracts.evidence.models import Provenance
 from packages.contracts.source import snapshot as source
 from services.api.contracts import ArtifactAssociation
 from services.api.errors import Problem
-from services.api.review import source_links as api
-from services.api.review.store import unavailable
+from services.api.review import contracts, journal, source_links as api
+from services.api.review.store import Links, unavailable
 
 CASE = UUID(int=1)
 PHRASE = "Café · Review ready"
@@ -47,6 +48,78 @@ class Journal:
         identity = str(record_id or uuid4())
         self.rows.append(dict(id=identity, kind=kind, seq=len(self.rows) + 1, data=data, archived=False))
         return identity
+
+
+class ScanReceiptTests(TestCase):
+    def setUp(self):
+        self.key, self.binding = str(uuid4()), "fixture-session"
+        self.snapshot, self.other, self.scan = (str(uuid4()) for _ in range(3))
+        self.links = Links(Mock(), Path("."), CASE, uuid4(), 5, uuid4())
+        self.request = contracts.Work(action="state", expected_revision=5, version=7,
+            access_revision=self.links.access_revision, payload={"scan_snapshot_id": self.snapshot})
+        original = self.request.model_copy(update=dict(action="source_scan", payload={"snapshot_id": self.snapshot}))
+        self.receipt = dict(action="source_scan", status="committed", base_version=8,
+            request_hash=journal.db.digest(original.model_dump(mode="json")), binding=self.binding,
+            grant_id=self.links.access_revision, result={"id": self.scan})
+        self.items = [dict(kind="snapshot", id=self.snapshot), dict(kind="snapshot", id=self.other),
+                      dict(kind="scan", id=self.scan, data=dict(snapshot_id=self.snapshot, findings=[]))]
+        result = self.links.conn.execute.return_value
+        result.scalar_one_or_none.return_value = 10  # Later changes must not hide a committed scan.
+        self.lookup = result.mappings.return_value.one_or_none
+        self.lookup.return_value = self.receipt
+
+    def read(self, binding=None, **changes):
+        transaction = Mock(return_value=nullcontext(self.links))
+        with patch.object(journal, "visible", return_value=deepcopy(self.items)), \
+                patch.object(journal.Journal, "visible_capacity", return_value=(100, 3)), \
+                patch.object(journal.Journal, "activity", return_value=([], None)), \
+                patch("services.api.review.example.available", return_value=False):
+            reply = journal.execute(transaction, self.request.model_copy(update=changes), self.key,
+                                    binding or self.binding, None)
+        transaction.assert_called_once_with(write=False, observed=[10])
+        for call in self.links.conn.execute.call_args_list:
+            self.assertTrue(str(call.args[0]).startswith("SELECT "))
+        return reply.result
+
+    def test_lost_response_reconciles_exact_operation_after_later_changes(self):
+        state = self.read()
+        self.assertEqual(state["scan_status"], {"status": "committed", "id": self.scan})
+        query, params = self.links.conn.execute.call_args.args
+        self.assertIn("case_id=:case AND owner_id=:owner AND key_hash=:key", str(query))
+        self.assertEqual(params, dict(case=CASE, owner=self.links.owner_id, key=sha256(self.key.encode()).hexdigest()))
+        for private in (self.key, params["key"], self.binding, self.receipt["request_hash"]):
+            self.assertNotIn(private, json.dumps(state))
+        self.lookup.return_value = None
+        self.assertEqual(self.read()["scan_status"], {"status": "unknown", "id": None})
+        self.lookup.reset_mock()
+        self.assertNotIn("scan_status", self.read(payload={}))
+        self.lookup.assert_not_called()
+
+    def test_changed_scope_or_withdrawn_scan_cannot_release_receipt(self):
+        for change in (dict(binding="different"), dict(expected_revision=6), dict(version=8),
+                       dict(access_revision=uuid4()), dict(payload={"scan_snapshot_id": self.other})):
+            with self.subTest(change=change), self.assertRaises(Problem) as caught:
+                self.read(**change)
+            self.assertEqual(caught.exception.status, 409)
+        for delta in (dict(grant_id=uuid4()), dict(status="failed"), dict(action="source_review"),
+                      dict(base_version=10), dict(result={"id": self.other})):
+            self.lookup.return_value = {**self.receipt, **delta}
+            with self.subTest(delta=delta), self.assertRaises(Problem):
+                self.read()
+        self.lookup.return_value = self.receipt
+        self.items.pop()
+        with self.assertRaises(Problem) as caught:
+            self.read()
+        self.assertEqual(caught.exception.status, 404)
+        self.items.clear()
+        self.lookup.reset_mock()
+        with self.assertRaises(Problem) as caught:
+            self.read()
+        self.assertEqual(caught.exception.status, 404)
+        self.lookup.assert_not_called()
+        with self.assertRaises(Problem) as caught:
+            self.read(payload={"scan_snapshot_id": self.snapshot, "extra": True})
+        self.assertEqual(caught.exception.status, 422)
 
 
 def bundle(content=SAMPLE, path="src/sample.py"):

@@ -54,6 +54,7 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
         if (signal.aborted || signingOut) return;
         if (!current || (generation && generation !== current.session_id)) return leave();
         generation = current.session_id;
+        auth.bindOwnerView(generation, signal);
         window.clearTimeout(timer);
         timer = window.setTimeout(leave, Date.parse(current.expires_at) - Date.now());
         setState("ready");

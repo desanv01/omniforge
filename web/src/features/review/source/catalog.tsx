@@ -14,6 +14,8 @@ import {
   type Member,
   type Passage,
   records,
+  resolveScan,
+  type ScanTarget,
   type Selection,
   type Snapshot,
   scan,
@@ -64,11 +66,21 @@ function exclusion(origin: Artifact, mode: Selection["mode"]) {
   return "";
 }
 
-function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[]; commit: (id: string) => void }) {
-  const [mode, setMode] = useState<Selection["mode"]>("files");
-  const [repository, setRepository] = useState("");
-  const [revision, setRevision] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+export type IntakeDraft = { mode: Selection["mode"]; repository: string; revision: string; picked: string[] };
+export type IntakeMemory = { intake?: IntakeDraft; setIntake: (value?: IntakeDraft) => void };
+
+function Intake({
+  stage,
+  origins,
+  commit,
+  intake,
+  setIntake,
+}: IntakeMemory & { stage: Stage; origins: Artifact[]; commit: (id: string) => void }) {
+  const { mode = "files", repository = "", revision = "", picked = [] } = intake ?? {};
+  function edit(change: Partial<IntakeDraft>) {
+    const next = { mode, repository, revision, picked, ...change };
+    setIntake(next.repository || next.revision || next.picked.length || next.mode !== "files" ? next : undefined);
+  }
   const [preview, setPreview] = useState<Snapshot>();
   const [error, setError] = useState("");
   const selected = origins.filter((origin) => picked.includes(origin.id));
@@ -128,7 +140,7 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
       { ...value.selection, manifest_sha256: value.manifest_sha256 },
       "Committing immutable snapshot…",
       (id) => {
-        setPicked([]);
+        setIntake(undefined);
         setPreview(undefined);
         commit(id);
       },
@@ -171,7 +183,7 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
                 value={repository}
                 maxLength={100}
                 disabled={!!stage.busy}
-                onChange={(event) => setRepository(event.target.value)}
+                onChange={(event) => edit({ repository: event.target.value })}
                 placeholder="Training handbook"
               />
             </label>
@@ -182,7 +194,7 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
                 value={revision}
                 maxLength={64}
                 disabled={!!stage.busy}
-                onChange={(event) => setRevision(event.target.value)}
+                onChange={(event) => edit({ revision: event.target.value })}
                 placeholder="Optional full commit ID"
               />
             </label>
@@ -197,8 +209,7 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
                   type="radio"
                   checked={mode === kind}
                   onChange={() => {
-                    setPicked([]);
-                    setMode(kind);
+                    edit({ picked: [], mode: kind });
                     setError("");
                   }}
                 />
@@ -224,8 +235,8 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
                     name="snapshot-files"
                     disabled={!!stage.busy || !!issue || (!checked && picked.length >= 32)}
                     onChange={() => {
-                      if (mode === "bundle") setPicked([origin.id]);
-                      else setPicked(checked ? picked.filter((id) => id !== origin.id) : [...picked, origin.id]);
+                      if (mode === "bundle") edit({ picked: [origin.id] });
+                      else edit({ picked: checked ? picked.filter((id) => id !== origin.id) : [...picked, origin.id] });
                     }}
                   />
                   <span>
@@ -252,22 +263,32 @@ function Intake({ stage, origins, commit }: { stage: Stage; origins: Artifact[];
 
 export function Source({
   openExercise,
+  intake,
+  setIntake,
+  target,
+  openScan,
   stage,
   origins,
   scratch,
   changeScratch,
-}: DraftMemory & {
-  stage: Stage;
-  origins: Artifact[];
-  openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
-}) {
+}: DraftMemory &
+  IntakeMemory & {
+    stage: Stage;
+    target?: ScanTarget;
+    openScan: (target: ScanTarget) => void;
+    origins: Artifact[];
+    openExercise?: (source: { snapshot_id: string; member_id: string }) => void;
+  }) {
   const snapshots = records(stage.data.items, "snapshot", snapshot);
-  const [selected, setSelected] = useState<string | undefined>(scratch?.snapshot_id);
+  const [selected, setSelected] = useState<string | undefined>(scratch?.snapshot_id ?? target?.snapshotId);
   const [filter, setFilter] = useState("");
   const [opened, setOpened] = useState<{ member: Member; initial?: Passage }>();
   const returnTo = useRef<string | undefined>(undefined);
   const current = snapshots.find((entry) => entry.id === selected) ?? snapshots[0];
-  const review = records(stage.data.items, "scan", scan).find((item) => item.data.snapshot_id === current?.id);
+  const checks = records(stage.data.items, "scan", scan);
+  const outcome = target ? resolveScan(target, snapshots, checks) : undefined;
+  const selectedTarget = target && current && target.snapshotId === current.id ? target : undefined;
+  const review = selectedTarget ? outcome?.result : checks.find((item) => item.data.snapshot_id === current?.id);
   useLayoutEffect(() => {
     if (opened || !returnTo.current || stage.busy) return;
     document.getElementById(`member-${returnTo.current}`)?.focus();
@@ -329,6 +350,7 @@ export function Source({
   return (
     <div className="min-w-0 space-y-4">
       {!current && <p>No source snapshots in this case.</p>}
+      {outcome && !stage.busy && <p role="status">{outcome.message}</p>}
       {scratch && (
         <Notice>Unsaved changes remain in memory. Reopen the edited member to resume, save or discard them.</Notice>
       )}
@@ -394,9 +416,26 @@ export function Source({
             <div className="space-y-2">
               <CoverageSummary value={review.data.coverage} />
               <p>{review.data.findings.length} observations · Open Findings for evidence and decisions.</p>
+              <Button
+                variant="outline"
+                disabled={!!stage.busy}
+                onClick={() =>
+                  openScan(
+                    selectedTarget ?? {
+                      state: "saved",
+                      id: review.id,
+                      snapshotId: current.id,
+                      digest: current.data.snapshot_sha256,
+                    },
+                  )
+                }
+              >
+                Open scan findings
+              </Button>
             </div>
           ) : (
-            stage.canWrite && (
+            stage.canWrite &&
+            (!selectedTarget || ["stale", "failed", "capacity"].includes(selectedTarget.state)) && (
               <div className="space-y-2">
                 <p>
                   Check Python syntax and wildcard imports without running the files. Files over 64 KiB are outside scan
@@ -404,7 +443,7 @@ export function Source({
                 </p>
                 <Button
                   disabled={!!stage.busy || !stage.data.remaining_records}
-                  onClick={() => stage.commit("source_scan", { snapshot_id: current.id }, "Checking Python syntax…")}
+                  onClick={() => stage.scanPython(current)}
                 >
                   Scan Python
                 </Button>
@@ -413,7 +452,9 @@ export function Source({
           )}
         </>
       )}
-      {stage.canWrite && <Intake stage={stage} origins={origins} commit={select} />}
+      {stage.canWrite && (
+        <Intake stage={stage} origins={origins} commit={select} intake={intake} setIntake={setIntake} />
+      )}
     </div>
   );
 }

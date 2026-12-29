@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { StageRecord } from "../stage-client";
+import type { PendingScan } from "./scan-session";
 
 const count = z.int().nonnegative();
 const uuid = z.string().uuid();
@@ -87,6 +88,83 @@ export const scan = z.object({
   findings: z.array(finding),
 });
 export type Scan = z.infer<typeof scan>;
+export type ScanTarget = {
+  snapshotId: string;
+  digest: string;
+} & (
+  | { state: "saved"; id: string; operation?: string }
+  | { state: "pending" | "unconfirmed" | "canceled" | "failed" | "capacity" | "stale"; operation: string }
+);
+
+export async function submitScan(
+  source: RecordOf<Snapshot>,
+  signal: AbortSignal,
+  submit: (snapshotId: string, operation: string) => Promise<string>,
+  refresh: (target: PendingScan) => Promise<PendingScan | undefined>,
+  publish: (target: ScanTarget) => void,
+  version = 0,
+  reserve?: (operation: string) => Promise<void>,
+) {
+  signal.throwIfAborted();
+  const target = {
+    operation: crypto.randomUUID(),
+    snapshotId: source.id,
+    digest: source.data.snapshot_sha256,
+    version,
+  };
+  if (reserve) await reserve(target.operation);
+  signal.throwIfAborted();
+  publish({ ...target, state: "pending" });
+  let final: PendingScan;
+  try {
+    const id = await submit(target.snapshotId, target.operation);
+    final = { ...target, state: "saved", id };
+  } catch (error) {
+    signal.throwIfAborted();
+    const status = error instanceof Error && "status" in error ? error.status : undefined;
+    if (status === 401 || status === 403 || status === 404) throw error;
+    if (status === 409) final = { ...target, state: "stale" };
+    else if (status === 413) final = { ...target, state: "capacity" };
+    else if (status === 422) final = { ...target, state: "failed" };
+    else if (error instanceof Error && error.name === "AbortError") final = { ...target, state: "canceled" };
+    else final = { ...target, state: "unconfirmed" };
+  }
+  signal.throwIfAborted();
+  // Keep the receipt even if the state read failed. A later refresh only reads.
+  try {
+    final = (await refresh(final)) ?? final;
+  } finally {
+    if (!signal.aborted) publish(final);
+  }
+}
+
+// The journal permits one scan per snapshot. A matching record without a receipt
+// can be inspected, but does not prove that this particular submission succeeded.
+export function resolveScan(target: ScanTarget, snapshots: RecordOf<Snapshot>[], scans: RecordOf<Scan>[]) {
+  const source = snapshots.find((row) => row.id === target.snapshotId);
+  if (!source || source.data.snapshot_sha256 !== target.digest)
+    return { message: "The selected revision changed or is unavailable. Reopen Source and check the revision." };
+  const prefix = `Python scan · source #${source.seq} · `;
+  if (target.state === "pending") return { message: `${prefix}Waiting for the scan receipt…` };
+  const candidates = scans.filter((row) => row.data.snapshot_id === source.id);
+  const result = candidates.length === 1 ? candidates[0] : undefined;
+  if (target.state === "saved" && result?.id !== target.id)
+    return { message: `${prefix}The saved result is missing. Refresh Review to check again.` };
+  const outcome = {
+    saved: "Completed.",
+    unconfirmed: "Receipt unconfirmed.",
+    canceled: "Request canceled. The scan may still have finished.",
+    stale: "Review changed. This request was refused.",
+    capacity: "The storage or transfer limit prevented the scan.",
+    failed: "The scan failed.",
+  }[target.state];
+  if (!result) return { message: `${prefix}${outcome} No result verified. Refresh Review to check again.` };
+  const count = result.data.findings.length;
+  const summary = result.data.coverage.reviewed
+    ? `${count} ${count === 1 ? "observation" : "observations"} in the saved result.`
+    : "No members reviewed. No assessment available.";
+  return { result, message: `${prefix}${outcome} ${summary}` };
+}
 export const verdicts = ["confirmed", "disputed", "unresolved", "retest"] as const;
 export const severities = ["low", "medium", "high"] as const;
 export const decision = z.object({

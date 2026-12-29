@@ -19,7 +19,9 @@ import {
   pinOf,
   type RecordOf,
   records,
+  resolveScan,
   type Scan,
+  type ScanTarget,
   type Snapshot,
   scan,
   severities,
@@ -272,28 +274,54 @@ function ReviewForm({
   );
 }
 
-export function Findings(props: Props) {
-  const { stage, draft, change } = props;
+export function Findings(props: Props & { target?: ScanTarget; clearTarget: () => void }) {
+  const { stage, draft, change, target, clearTarget } = props;
   const snapshots = records(stage.data.items, "snapshot", snapshot);
   const reviews = records(stage.data.items, "scan", scan);
   const history = records(stage.data.items, "decision", decision);
-  const [chosen, setChosen] = useState(draft?.scan_id);
-  const [opened, setOpened] = useState<{ finding: Finding; value: Passage }>();
+  const outcome = target ? resolveScan(target, snapshots, reviews) : undefined;
+  const [chosen, setChosen] = useState<string>();
+  const [opened, setOpened] = useState<{ scanId: string; finding: Finding; value: Passage }>();
   const returnTo = useRef<string | undefined>(undefined);
-  const current = reviews.find((row) => row.id === chosen) ?? reviews[0];
+  const pinned = opened?.scanId ?? draft?.scan_id ?? chosen;
+  const requested = outcome ? outcome.result : reviews[0];
+  const current = pinned ? reviews.find((row) => row.id === pinned) : requested;
   const source = snapshots.find((row) => row.id === current?.data.snapshot_id);
   useLayoutEffect(() => {
     if (opened || !returnTo.current || stage.busy) return;
     document.getElementById(`finding-${returnTo.current}`)?.focus();
     returnTo.current = undefined;
   }, [opened, stage.busy]);
+  if (draft && outcome && outcome.result?.id !== draft.scan_id)
+    return (
+      <Notice>
+        {outcome.message} Your draft is for a different check.
+        <Button variant="outline" onClick={clearTarget}>
+          Return to draft
+        </Button>
+        <Button variant="outline" onClick={() => change()}>
+          Discard review draft
+        </Button>
+      </Notice>
+    );
+  if (!current && (outcome || pinned))
+    return (
+      <Notice>
+        {pinned ? "The selected check is unavailable. Refresh Review before continuing." : outcome?.message}
+        {!pinned && !!reviews.length && (
+          <Button variant="outline" onClick={clearTarget}>
+            Browse other checks
+          </Button>
+        )}
+      </Notice>
+    );
   if (!current) return <p>No passive checks recorded. Select a revision in Source and choose Scan Python.</p>;
   if (!source) return <Notice>The source revision is unavailable. Refresh Review before continuing.</Notice>;
   const entries = history.filter(
     (row) => row.data.scan_id === current.id && row.data.finding_id === opened?.finding.id,
   );
   function open(finding: Finding) {
-    if (!source) return;
+    if (!source || !current) return;
     const member = source.data.members.find((item) => item.id === finding.member_id);
     if (!member) return;
     stage.inspect("Checking supporting passage…", async (request, signal) => {
@@ -303,7 +331,7 @@ export function Findings(props: Props) {
       });
       signal.throwIfAborted();
       verify(value.passage_sha256 === finding.passage_sha256);
-      setOpened({ finding, value });
+      setOpened({ scanId: current.id, finding, value });
     });
   }
   function close() {
@@ -375,6 +403,7 @@ export function Findings(props: Props) {
     );
   return (
     <div className="min-w-0 space-y-4">
+      {outcome && <p role="status">{outcome.message}</p>}
       <label className="grid min-w-0 gap-1">
         Passive check
         <select
@@ -383,7 +412,10 @@ export function Findings(props: Props) {
           value={current.id}
           onChange={(event) => {
             const id = event.target.value;
-            stage.recheck(() => setChosen(id));
+            stage.recheck(() => {
+              setChosen(id);
+              clearTarget();
+            });
           }}
         >
           {reviews.map((row) => (

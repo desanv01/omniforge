@@ -356,8 +356,9 @@ func (s *Server) integratedHandler(legacy, web http.Handler) http.Handler {
 		// session without retiring the newer owner's session on mismatch.
 		isCore := p == "/api/v1" || strings.HasPrefix(p, "/api/v1/")
 		isHistorical := p == "/api/defensive/cases" || strings.HasPrefix(p, "/api/defensive/cases/")
+		isOwnerChange := s.owner.workbench && (p == "/api/auth/logout" || p == "/api/auth/change-password")
 		generation := r.Header.Values("X-OmniForge-Session")
-		if (isCore || defense && !strings.HasPrefix(p, "/api/auth/") || isHistorical && len(generation) != 0) &&
+		if (isCore || isOwnerChange || defense && !strings.HasPrefix(p, "/api/auth/") || isHistorical && len(generation) != 0) &&
 			(len(generation) != 1 || generation[0] != session.id) {
 			coreError(w, 401, "session_changed", "unauthenticated", "Refresh the application session")
 			return
