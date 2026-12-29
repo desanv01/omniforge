@@ -46,8 +46,12 @@ test("history navigation retains citation, focus and pending files, then saves o
   await button(page, "Stay").click();
   await expect(editor).toBeFocused();
   await editor.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(1, 7));
-  for (const step of ["back", "repeat", "escape"]) {
-    await back(page);
+  for (const step of ["native", "back", "repeat", "escape"]) {
+    if (step === "native") {
+      const move = page.goBack({waitUntil: "commit",timeout: 2500}).catch(()=>null);
+      await expect(prompt(page)).toBeVisible();
+      await move;
+    } else await back(page);
     await expect(prompt(page)).toBeVisible();
     if (step === "repeat") await back(page);
     if (step === "escape") await page.keyboard.press("Escape");
@@ -125,7 +129,9 @@ test("history navigation retains citation, focus and pending files, then saves o
   await button(page, "Stay").click();
   await expect(page.locator("#case-title")).toHaveValue(marker);
   await button(page, "Cancel").click();
-  await page.evaluate(() => history.forward());
+  await expect(create).toBeVisible();
+  // Use the actual browser Forward control after a canceled script traversal.
+  await page.goForward({ waitUntil: "commit", timeout: 10000 });
   await expect(page).toHaveURL(url);
   await expect(page.getByText(saved, { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /^Reopen citation/ }).click();

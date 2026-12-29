@@ -250,7 +250,18 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
     run(
       "Saving and checking the case…",
       async (check) => {
-        const saved = receipt.parse(await request(kind, payload, true));
+        let reply: unknown;
+        try {
+          reply = await request(kind, payload, true);
+        } catch (failure) {
+          // A rejected submission has no receipt to reconcile. Keep the
+          // rejection visible and allow corrections after any pending access
+          // check. A failed read *after* submission still requires verification.
+          const status = statusCode(failure);
+          if (status === 422 || status === 413) return () => setError(problem(failure));
+          throw failure;
+        }
+        const saved = receipt.parse(reply);
         check();
         const next = project(await request("state", {}, false), revision, saved.id, kind);
         if (next.generation < scope.generation) throw new Error();
