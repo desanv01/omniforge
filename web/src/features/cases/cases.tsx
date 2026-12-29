@@ -16,12 +16,33 @@ import { cn } from "@/lib/utils";
 import { caseAccess } from "./access";
 import { CaseError, type Client, caseIdentifier, client, getSession, type Session } from "./client";
 import { Notice, path, type WorkspaceProps } from "./common";
+import { DraftGuard } from "./draft-guard";
 import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
 import { QuickSwitch } from "./quick-switch";
-import { Workspace } from "./workspace";
+import { isCasePanel, Workspace } from "./workspace";
 
 type View = { historical: boolean; home: boolean; id: string | null };
+function CheckingAccess({ canReturn }: { canReturn: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  useLayoutEffect(() => {
+    const start = performance.now();
+    const interval = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="status">Checking case access…</p>
+      {seconds > 0 && <span className="tabular-nums">{seconds}s</span>}
+      {seconds >= 5 && canReturn && <span>You can return to Cases and reopen this case to retry.</span>}
+      {canReturn && (
+        <Link href={path()} className="underline">
+          Return to Cases
+        </Link>
+      )}
+    </div>
+  );
+}
 export function SessionView({
   historical = false,
   home = false,
@@ -30,65 +51,10 @@ export function SessionView({
 }: Partial<View> & { children?: (props: WorkspaceProps) => ReactNode }) {
   const [api, setApi] = useState<Client>();
   const [checking, setChecking] = useState(true);
+  const [retryCheck, setRetryCheck] = useState<(() => void) | undefined>();
   const [version, setVersion] = useState(0);
   const [accessVersion, setAccessVersion] = useState(0);
   const [destination, setDestination] = useState("");
-  const [blockedExit, setBlockedExit] = useState(false);
-  const protectedRoute = useRef("");
-  useLayoutEffect(() => {
-    protectedRoute.current = window.location.href;
-  });
-  useLayoutEffect(() => {
-    if (home || historical || !auth.isWorkbench()) return;
-    const dirty = () => content.current?.querySelector('[data-case-dirty="true"]');
-    const onClick = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey ||
-        event.button !== 0
-      )
-        return;
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (
-        !link ||
-        link.target === "_blank" ||
-        link.hasAttribute("download") ||
-        link.getAttribute("href")?.startsWith("#") ||
-        !dirty()
-      )
-        return;
-      if (link.hasAttribute("data-case-section") || link.closest("[data-workspace-switch]")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      window.dispatchEvent(new Event("omniforge:close-navigation"));
-      setBlockedExit(true);
-    };
-    const onExit = (event: BeforeUnloadEvent) => {
-      if (dirty()) {
-        event.preventDefault();
-        event.returnValue = true;
-      }
-    };
-    const onTraverse = (event: PopStateEvent) => {
-      if (!dirty() || !protectedRoute.current || protectedRoute.current === location.href) return;
-      // Next replaces the session subtree on client-side Back. Keep it mounted
-      // and return to the exact case URL without storing the draft in history.
-      event.stopImmediatePropagation();
-      window.history.pushState(null, "", protectedRoute.current);
-      setBlockedExit(true);
-    };
-    window.addEventListener("popstate", onTraverse, true);
-    document.addEventListener("click", onClick, true);
-    window.addEventListener("beforeunload", onExit);
-    return () => {
-      document.removeEventListener("click", onClick, true);
-      window.removeEventListener("beforeunload", onExit);
-      window.removeEventListener("popstate", onTraverse, true);
-    };
-  }, [home, historical]);
   const content = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const standalone = !children;
@@ -106,11 +72,13 @@ export function SessionView({
       stop("Your session has ended. Sign in again.");
     };
     let current: Session | undefined;
+    let admitted = false;
     let expectedCopy: string | undefined;
     const defenseWorkspace = auth.isDefense() && !historical && standalone;
     const defenseCase = defenseWorkspace && id;
     const access = caseAccess<Session & { can_write: boolean }>({
-      async observe(signal) {
+      async observe(request) {
+        const signal = AbortSignal.any([request, AbortSignal.timeout(30000)]);
         const session = await getSession(signal);
         signal.throwIfAborted();
         if (current && (session.session_id !== current.session_id || session.owner_scope !== current.owner_scope)) {
@@ -144,8 +112,19 @@ export function SessionView({
         }
         if (defenseCase) {
           const probe = client(signal, session);
-          await probe.getCase(defenseCase);
-          can_write = (await detection(probe, defenseCase).overview()).can_write;
+          try {
+            await probe.getCase(defenseCase);
+            can_write = (await detection(probe, defenseCase).overview()).can_write;
+          } catch (failure) {
+            if (failure instanceof CaseError && [403, 404].includes(failure.status))
+              throw new CaseError(
+                admitted
+                  ? "You no longer have permission to open this case. Return to Cases or try again."
+                  : "This case is unavailable. Return to Cases or try again.",
+                failure.status,
+              );
+            throw failure;
+          }
         }
         signal.throwIfAborted();
         const until = Date.parse(String(session.expires_at)) - Date.now();
@@ -156,12 +135,19 @@ export function SessionView({
       },
       hide() {
         if (content.current) content.current.hidden = true;
+        setRetryCheck(undefined);
         setChecking(true);
       },
+      interrupted: defenseWorkspace ? () => setRetryCheck(() => recheck) : undefined,
       admit(session, signal, sequence) {
-        setApi(
-          client(signal, session, defenseCase ? { writable: session.can_write, permit: access.permit } : undefined),
-        );
+        admitted = true;
+        const permit = async (writer: AbortSignal) => {
+          const allowed = await access.permit(writer);
+          if (!allowed && !writer.aborted && session.can_write)
+            throw new CaseError("Check access again before submitting your change.", 408);
+          return allowed;
+        };
+        setApi(client(signal, session, defenseCase ? { writable: session.can_write, permit } : undefined));
         setVersion(sequence);
       },
       show() {
@@ -170,7 +156,10 @@ export function SessionView({
       },
       deny(err) {
         if (err instanceof CaseError && err.status === 401) window.dispatchEvent(new Event("omniforge:auth-lost"));
-        stop(err instanceof CaseError ? err.message : "The local session could not be verified.");
+        if (err instanceof CaseError) return stop(err.message);
+        if (err instanceof DOMException && err.name === "TimeoutError")
+          return stop("The access check timed out. Try again or return to Cases.");
+        stop("The local session could not be verified.");
       },
     });
     const recheck = () => {
@@ -221,10 +210,20 @@ export function SessionView({
         }}
       >
         {error}
+        {id && !historical && (
+          <>
+            {" "}
+            <Link href={path()} className="underline">
+              Return to Cases
+            </Link>
+          </>
+        )}
       </Notice>
     );
   if (!api)
-    return (
+    return id && !historical && standalone ? (
+      <CheckingAccess canReturn />
+    ) : (
       <p role="status" className="text-muted-foreground text-sm">
         Checking access…
       </p>
@@ -240,27 +239,42 @@ export function SessionView({
   }
   return (
     <>
-      {checking && <p role="status">Checking case access…</p>}
+      {checking &&
+        (retryCheck ? (
+          <Notice retry={retryCheck}>
+            The access check was interrupted. Your work is hidden until access is verified.
+          </Notice>
+        ) : (
+          <CheckingAccess canReturn={!!id} />
+        ))}
       <div ref={content} hidden={checking}>
-        {!home && destination && (
-          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border-s-4 border-primary bg-muted px-3 py-2 text-sm">
-            <span className="font-medium">Active workspace</span>
-            <span className="min-w-0 flex-1 tabular-nums">{destination}</span>
-            <QuickSwitch key={accessVersion} api={api} id={id ?? null} deny={deny} />
+        {home && (
+          <div className="mb-2 flex justify-end">
+            <QuickSwitch key={accessVersion} api={api} id={null} deny={deny} />
           </div>
         )}
-        {blockedExit && (
-          <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border p-3">
-            Finish pending work or save or discard your edits before leaving this case.
-            <button className="underline" type="button" onClick={() => setBlockedExit(false)}>
-              Dismiss
-            </button>
+        {!home && destination && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border-primary border-s-4 bg-muted px-3 py-2 text-sm">
+            <span className="font-medium">Active workspace</span>
+            <span className="order-last min-w-0 basis-full select-text tabular-nums lg:order-none lg:flex-1 lg:basis-80">
+              {destination}
+            </span>
+            <QuickSwitch key={accessVersion} api={api} id={id ?? null} deny={deny} />
           </div>
         )}
         {view(api)}
       </div>
     </>
   );
+}
+
+function validWorkbenchView(source: string | null, id: string | null, views: string[]) {
+  if (!views.length) return true;
+  if (views.length > 1 || source === "historical") return false;
+  const [view] = views;
+  if (view === "detection") return true;
+  if (source === null) return ["activity", "settings", "release"].includes(view);
+  return view === "review" || view === "report" || (!!id && isCasePanel(view));
 }
 
 export function Cases() {
@@ -274,6 +288,7 @@ export function Cases() {
     (historical || source === "core" || (source === null && id === null)) &&
     params.getAll("source").length <= 1 &&
     params.getAll("id").length <= 1 &&
+    (!auth.isWorkbench() || validWorkbenchView(source, id, params.getAll("view"))) &&
     (id === null || (historical ? /^[1-9]\d{0,18}$/.test(id) : caseIdentifier.safeParse(id).success));
   return (
     <div className="mx-auto max-w-6xl space-y-5 text-sm [overflow-wrap:anywhere]">
@@ -314,11 +329,13 @@ export function Cases() {
           })}
         </nav>
       </div>
-      {valid ? (
-        <SessionView key={`${source}/${id}/${home}`} historical={historical} home={home} id={id} />
-      ) : (
-        <Notice>Invalid case link. Choose a source above to open its library.</Notice>
-      )}
+      <DraftGuard enabled={auth.isWorkbench()} route={params.toString()}>
+        {valid ? (
+          <SessionView key={`${source}/${id}/${home}`} historical={historical} home={home} id={id} />
+        ) : (
+          <Notice>Invalid case link. Choose a source above to open its library.</Notice>
+        )}
+      </DraftGuard>
     </div>
   );
 }

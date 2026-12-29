@@ -228,14 +228,14 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             {detection
               ? "Detection"
               : section === "review"
-                ? "Choose a case for evidence"
+                ? "Choose a case for Review"
                 : section === "report"
-                  ? "Choose a case for reports"
+                  ? "Choose a case for Review report and package"
                   : "Case library"}
           </h2>
           <p className="mt-1 text-muted-foreground">
             {detection
-              ? "Choose a case to reopen saved comparisons or compare two rules offline."
+              ? "Choose a case for Case report, saved comparisons or offline rule comparison."
               : "Keep originals and cited notes together. No AI connection required."}
           </p>
         </div>

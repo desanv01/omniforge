@@ -34,7 +34,7 @@ export const stages = [
   "Source findings",
   "Relationships",
   "Activity",
-  "Report & recovery",
+  "Review report and package",
 ] as const;
 const icons = [Link2, AppWindow, FileCode2, ListChecks, Network, ActivityIcon, FileArchive];
 export type StageName = (typeof stages)[number];
@@ -238,7 +238,7 @@ export function ReviewStage(props: StageProps) {
         />
       )}
       {data && stage === "Activity" && <Activity key={data.version} stage={{ ...work, data }} />}
-      {data && stage === "Report & recovery" && (
+      {data && stage === "Review report and package" && (
         <Reports stage={{ ...work, data }} api={props.api} item={props.item} accessRevision={props.accessRevision} />
       )}
     </div>

@@ -14,10 +14,10 @@ import { date, path } from "./common";
 
 const sections = [
   ["notes", "Evidence and notes"],
-  ["review", "Review sources"],
+  ["review", "Review"],
   ["detection", "Detection"],
   ["findings", "Case findings"],
-  ["report", "Reports"],
+  ["report", "Review report and package"],
 ] as const;
 
 // Always query the active grant. Recents and queries never enter browser storage.
@@ -28,6 +28,7 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
   const mode = request?.mode;
   const [query, setQuery] = useState("");
   const [cases, setCases] = useState<CaseRecord[]>();
+  const [limited, setLimited] = useState(false);
   const [release, setRelease] = useState<ReleaseStatus | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -38,6 +39,7 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
       dialog.current.showModal();
     }
     setRequest({ mode: next });
+    setLimited(false);
     setProblem(null);
     setQuery("");
     setCases(undefined);
@@ -86,9 +88,20 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
             deny("Case access is unavailable. Return Home to check this workspace.");
             return;
           }
-          const page = await api.list();
-          if (active && !api.signal.aborted)
-            setCases([...page.items].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)));
+          // Read only under this grant. Bound both scanning and rendering for very large libraries.
+          const records = new Map<string, CaseRecord>();
+          const visited = new Set<string>();
+          let cursor: string | undefined;
+          do {
+            const page = await api.list(cursor);
+            if (!active || api.signal.aborted) return;
+            for (const item of page.items) records.set(item.id, item);
+            cursor = page.next_cursor ?? undefined;
+            if (cursor && (!page.items.length || visited.has(cursor))) throw new Error("Invalid case page");
+            if (cursor) visited.add(cursor);
+          } while (cursor && visited.size < 25);
+          setLimited(Boolean(cursor));
+          setCases(Array.from(records.values()).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)));
         }
       } catch (error) {
         if (active && !api.signal.aborted && error instanceof CaseError && [401, 403].includes(error.status))
@@ -146,12 +159,41 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
         {mode === "locations" && (
           <div className="grid gap-1">
             <input
-              aria-label="Search current sections and recent cases"
+              aria-label="Search sections and cases"
               className="mb-2 w-full rounded-md border bg-transparent px-3 py-2"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search sections and recent cases"
+              placeholder="Search sections and cases"
             />
+            {!id &&
+              [
+                ["Home", "/cases/"],
+                ["Cases", path(false)],
+                ["Review", path(false) + "&view=review"],
+                ["Detection", path(false) + "&view=detection"],
+                ["Review report and package", path(false) + "&view=report"],
+                ["Activity", "/cases/?view=activity"],
+                ["Settings", "/cases/?view=settings"],
+              ]
+                .filter(([label]) => matches(label))
+                .map(([label, href]) => (
+                  <Link
+                    key={href}
+                    prefetch={false}
+                    href={href}
+                    className="rounded-md p-2 hover:bg-muted focus-visible:outline-2"
+                    onClick={(event) => {
+                      if (document.querySelector('[data-case-dirty="true"]')) {
+                        event.preventDefault();
+                        setProblem("Finish or discard changes before switching sections.");
+                        return;
+                      }
+                      dialog.current?.close();
+                    }}
+                  >
+                    {label}
+                  </Link>
+                ))}
             {id &&
               sections
                 .filter(([, label]) => matches(label))
@@ -174,11 +216,13 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
               </Button>
             )}
             <h3 className="mt-2 border-t pt-3 font-medium text-muted-foreground text-xs">
-              Recent cases · First library page
+              {limited ? "First 500 cases · Open Cases to browse further" : "Cases · Recently updated first"}
             </h3>
             {problem && <p role="alert">{problem}</p>}
             {!cases && !problem && <p role="status">Checking case access…</p>}
-            {results?.length === 0 && <p>No matching recent cases.</p>}
+            {results?.length === 0 && (
+              <p>{limited ? "No matches in the first 500 cases. Continue in Cases." : "No matching cases."}</p>
+            )}
             {results?.map((item) => (
               <Link
                 key={item.id}
@@ -191,7 +235,7 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
                   }
                   dialog.current?.close();
                 }}
-                className="rounded-md p-2 hover:bg-muted focus-visible:outline-2"
+                className="rounded-md p-2 [overflow-wrap:anywhere] hover:bg-muted focus-visible:outline-2"
               >
                 {item.title}{" "}
                 <span className="text-muted-foreground text-xs">

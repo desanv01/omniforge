@@ -188,6 +188,16 @@ export class CaseError extends Error {
   }
 }
 
+export class PendingNote extends CaseError {
+  constructor(readonly retry = false) {
+    super(
+      retry
+        ? "No matching saved note yet. Retry the unchanged note with the same operation key or check again."
+        : "Save unconfirmed. Check saved notes before retrying. Your draft is still here.",
+    );
+  }
+}
+
 function problem(status: number, code?: unknown) {
   if (code === "workbench_storage")
     return new CaseError(
@@ -198,7 +208,7 @@ function problem(status: number, code?: unknown) {
     return new CaseError("Review access changed. Reload saved links and select both passages again.", status);
   if (code === "review_package_required")
     return new CaseError(
-      "Open Review and choose Report & recovery to preview a package that includes all saved history.",
+      "Open Review and choose Review report and package to preview a package that includes all saved history.",
       status,
     );
   if (code === "review_recovery")
@@ -304,12 +314,33 @@ function transport(sessionId: string | null) {
     return response;
   }
 
-  async function read<T>(signal: AbortSignal, path: string, schema: z.ZodType<T>, init?: RequestInit) {
-    const response = await request(signal, path, init);
-    const parsed = schema.safeParse(await response.json());
-    signal.throwIfAborted();
-    verify(parsed.success);
-    return parsed.data;
+  async function read<T>(
+    signal: AbortSignal,
+    path: string,
+    schema: z.ZodType<T>,
+    init?: RequestInit,
+    mutation = !!init?.method && init.method !== "GET",
+  ) {
+    // Expire both the fetch and its body, without aborting the session or replaying a mutation.
+    const deadline = AbortSignal.timeout(mutation ? 90000 : 20000);
+    const current = AbortSignal.any([signal, deadline]);
+    try {
+      const response = await request(current, path, init);
+      const parsed = schema.safeParse(await response.json());
+      current.throwIfAborted();
+      verify(parsed.success);
+      return parsed.data;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (deadline.aborted)
+        throw new CaseError(
+          mutation
+            ? "No confirmation received. Check the saved result before retrying."
+            : "The read took over 20 seconds. Check the local service and try again.",
+          408,
+        );
+      throw error;
+    }
   }
   return { request, read };
 }
@@ -344,28 +375,34 @@ async function write<T>(
   action: string,
   input: unknown,
   version: number,
-  send: (key: string, expected: number) => Promise<T>,
+  send: (key: string, expected: number, replay: boolean) => Promise<T>,
+  requirePrevious = false,
 ) {
   const slot = `cases.pending.${await digest(encoder.encode(JSON.stringify([scope, action, input])).buffer)}`;
   signal.throwIfAborted();
   let key: string;
   let expected: number;
+  let replay = false;
   try {
     const saved = sessionStorage.getItem(slot);
+    replay = !!saved;
+    if (requirePrevious && !replay) throw new PendingNote();
     const op = saved
       ? z.object({ key: id, expected: z.int().nonnegative() }).parse(JSON.parse(saved))
       : { key: crypto.randomUUID(), expected: version };
     ({ key, expected } = op);
     sessionStorage.setItem(slot, JSON.stringify(op));
-  } catch {
+  } catch (error) {
+    if (error instanceof PendingNote) throw error;
     throw new CaseError("Enable session storage for retry protection before writing.");
   }
   try {
-    const result = await send(key, expected);
+    const result = await send(key, expected, replay);
     signal.throwIfAborted();
     sessionStorage.removeItem(slot);
     return result;
   } catch (error) {
+    if (error instanceof PendingNote) throw error;
     if (error instanceof CaseError && error.status >= 400 && error.status < 500 && error.status !== 408) {
       if (error.status === 409 || error.status === 422 || error.status === 413) sessionStorage.removeItem(slot);
       throw error;
@@ -444,7 +481,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         const inputs = { action, payload, expected_revision: version, access_revision: grantId };
         async function send(key: string, expected: number) {
           if (save) await requireWrite();
-          const value = await read(signal, path, reply, json({ ...inputs, generation: expected }, key));
+          const value = await read(signal, path, reply, json({ ...inputs, generation: expected }, key), save);
           if (grantId && grantId !== value.access_revision) throw new CaseError("Reopen this case.", 409);
           grantId = value.access_revision;
           generation = Math.max(generation, value.generation);
@@ -458,7 +495,25 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       const root = `${base}/${id.parse(caseId)}/review/links`;
       return {
         work<T>(body: unknown, schema: z.ZodType<T>, key: string = crypto.randomUUID()) {
-          return read(current, `${base}/${id.parse(caseId)}/review/work`, schema, json(body, key));
+          const action = typeof body === "object" && body && "action" in body ? body.action : undefined;
+          const inspect =
+            typeof action === "string" &&
+            [
+              "report",
+              "relation_options",
+              "relation_view",
+              "relation_verify",
+              "edit_open",
+              "edit_preview",
+              "edit_rollback_preview",
+              "source_preview",
+              "source_read",
+              "source_locate",
+              "state",
+              "activity",
+              "redacted",
+            ].includes(action);
+          return read(current, `${base}/${id.parse(caseId)}/review/work`, schema, json(body, key), !inspect);
         },
         links<T>(schema: z.ZodType<T>) {
           return read(current, root, schema);
@@ -494,7 +549,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
           schema: z.ZodType<T>,
         ) {
           verify(["advisories/list", "advisories/item", "case-report", "windows/compare"].includes(path));
-          return read(current, endpoint(path), schema, json(body, crypto.randomUUID()));
+          return read(current, endpoint(path), schema, json(body, crypto.randomUUID()), false);
         },
         post<T>(path: string, body: unknown, schema: z.ZodType<T>) {
           return write(current, owner, endpoint(path), body, 0, async (key) => {
@@ -608,6 +663,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         `${base}/${id.parse(caseId)}/evidence/search`,
         results,
         json({ association_ids: origins.map((a) => a.id), query: literal, limit: 25, cursor: next }),
+        false,
       );
       verify(
         data.case_id === caseId &&
@@ -631,27 +687,50 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       start: number,
       end: number,
       expected?: { text?: string; digest?: string },
+      hint?: Artifact,
     ): Promise<Passage> {
-      const origin = await getArtifact(caseId, ref.id);
-      if (origin.publication_status !== "committed" || origin.sha256 !== ref.sha256 || origin.revision !== ref.revision)
-        throw new CaseError("Unresolved citation. The original is unavailable or has changed.");
+      // The admitted case listing supplies only a speculative length. Both endpoints
+      // authorize this session independently. Never display a range without a fresh pin.
+      const known =
+        hint?.id === ref.id &&
+        hint.case_id === caseId &&
+        hint.revision === ref.revision &&
+        hint.sha256 === ref.sha256 &&
+        hint.publication_status === "committed"
+          ? hint
+          : await getArtifact(caseId, ref.id);
       if (
         !Number.isSafeInteger(start) ||
         !Number.isSafeInteger(end) ||
         start < 0 ||
         start >= end ||
-        end > origin.bytes ||
+        end > known.bytes ||
         end - start > 1048576
       )
         throw new CaseError("Use a nonempty byte range within this file, up to 1 MiB.");
       const padding = Math.min(96, Math.floor((1048576 - (end - start)) / 2));
       const left = Math.max(0, start - padding);
-      const last = Math.min(origin.bytes, end + padding);
-      const response = await request(
-        signal,
-        `/api/v1/artifacts/${origin.id}/ranges?start_byte=${left}&end_byte=${last}`,
-      );
-      const raw = new Uint8Array(await response.arrayBuffer());
+      const last = Math.min(known.bytes, end + padding);
+      const current = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+      const range = async () => {
+        const response = await request(
+          current,
+          `/api/v1/artifacts/${known.id}/ranges?start_byte=${left}&end_byte=${last}`,
+        );
+        return { response, raw: new Uint8Array(await response.arrayBuffer()) };
+      };
+      const [origin, { response, raw }] = await Promise.all([
+        known === hint ? getArtifact(caseId, ref.id) : known,
+        range(),
+      ]);
+      current.throwIfAborted();
+      if (
+        origin.publication_status !== "committed" ||
+        origin.sha256 !== ref.sha256 ||
+        origin.revision !== ref.revision ||
+        origin.bytes !== known.bytes
+      )
+        throw new CaseError("Unresolved citation. The original is unavailable or has changed.");
       verify(
         response.headers.get("X-Artifact-SHA256") === origin.sha256 &&
           response.headers.get("X-Start-Byte") === String(left) &&
@@ -690,7 +769,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       verify(data.items.every((n) => n.case_id === caseId));
       return data.items;
     },
-    save(item: CaseRecord, p: Passage, text: string) {
+    save(item: CaseRecord, p: Passage, text: string, recovery?: "check" | "retry") {
       const body = {
         association_id: p.origin.id,
         association_revision: p.origin.revision,
@@ -699,18 +778,51 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         end_byte: p.end,
         text,
       };
-      return write(signal, owner, `note/${item.id}`, body, item.revision, async (key, expected_revision) => {
-        await requireWrite();
-        const saved = await read(signal, `${base}/${item.id}/notes`, note, json({ ...body, expected_revision }, key));
-        verify(
-          saved.case_id === item.id &&
-            saved.association_id === p.origin.id &&
-            saved.passage_sha256 === p.digest &&
-            saved.start_byte === p.start &&
-            saved.end_byte === p.end,
-        );
-        return saved;
-      });
+      return write(
+        signal,
+        owner,
+        `note/${item.id}`,
+        body,
+        item.revision,
+        async (key, expected_revision, replay) => {
+          const url = `${base}/${id.parse(item.id)}/notes`;
+          // The service stores the case revision immediately before the write.
+          const matches = (n: Note) =>
+            n.case_id === item.id &&
+            n.case_revision === expected_revision &&
+            n.association_id === p.origin.id &&
+            n.association_revision === p.origin.revision &&
+            n.sha256 === p.origin.sha256 &&
+            n.passage_sha256 === p.digest &&
+            n.start_byte === p.start &&
+            n.end_byte === p.end &&
+            n.text === text;
+          try {
+            if (replay) {
+              const current = await getCase(item.id);
+              const list = await read(signal, url, z.object({ items: z.array(note) }));
+              const found = list.items.filter(matches);
+              if (found.length === 1) return found[0];
+              if (found.length || current.revision !== expected_revision)
+                throw new CaseError("This case changed. Check saved notes and refresh before saving.", 409);
+              if (recovery !== "retry") throw new PendingNote(true);
+            }
+            await requireWrite();
+            const saved = await read(signal, url, note, json({ ...body, expected_revision }, key));
+            verify(matches(saved));
+            return saved;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (
+              error instanceof PendingNote ||
+              (error instanceof CaseError && error.status >= 400 && error.status < 500 && error.status !== 408)
+            )
+              throw error;
+            throw new PendingNote();
+          }
+        },
+        !!recovery,
+      );
     },
     async download(
       caseId: string,
