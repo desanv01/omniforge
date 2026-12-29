@@ -169,3 +169,13 @@ test("rapid noncancelable jumps produce a single decision only after the origina
   f.pop(1, "/first");
   assert.deepEqual(f.routed, ["/first"]);
 });
+
+test("a skip link moves the cursor without asking to discard the draft", () => {
+  const f = fixture();
+  f.pop(3, "/case#content");
+  f.pop(2, "/case");
+  assert.deepEqual(f.prompts, []);
+  assert.deepEqual(f.moves, []);
+  assert.equal(f.begin(1), true);
+  assert.equal(f.prompts.length, 1);
+});

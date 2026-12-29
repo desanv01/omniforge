@@ -35,6 +35,8 @@ export function guardHistory(
   };
   let origin = nav ? position() : markEntry(browser, position());
   const editor = { href: browser.location.href, state: history.state };
+  const fragmentOnly = (href: string) =>
+    !!href && href !== editor.href && href.split("#", 1)[0] === editor.href.split("#", 1)[0];
   let approved: number | undefined;
   let restoring: { target: number; href: string } | undefined;
   let active = true;
@@ -57,6 +59,7 @@ export function guardHistory(
     if (
       navigationType !== "traverse" ||
       !destination.sameDocument ||
+      (!restoring && fragmentOnly(destination.url)) ||
       destination.index === origin ||
       destination.index === approved ||
       !event.cancelable ||
@@ -71,6 +74,13 @@ export function guardHistory(
   function pop(event: PopStateEvent) {
     const target = position();
     const href = browser.location.href;
+    if (!restoring && fragmentOnly(href)) {
+      origin = target;
+      editor.href = href;
+      editor.state = history.state;
+      approved = undefined;
+      return;
+    }
     if (restoring && target === origin && href === editor.href) {
       event.stopImmediatePropagation();
       const requested = restoring;
