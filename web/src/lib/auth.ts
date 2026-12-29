@@ -23,6 +23,7 @@ let integrated = false;
 let defense = false;
 let review = false;
 let workbench = false;
+let ownerView: { id: string; signal: AbortSignal } | undefined;
 function retireOtherViews() {
   const channel = new BroadcastChannel("omniforge-owner");
   channel.postMessage("retire");
@@ -34,6 +35,18 @@ export const auth = {
   isDefense: () => defense,
   isReview: () => review,
   isWorkbench: () => workbench,
+
+  // Only the layout can accept a generation. A background session probe
+  // must never retarget an open dialog to a newer tab's cookie.
+  bindOwnerView(id: string, signal: AbortSignal) {
+    if (workbench && !signal.aborted) ownerView = { id, signal };
+  },
+
+  ownerActionHeaders(): Record<string, string> {
+    if (!workbench) return {};
+    if (!ownerView?.id || ownerView.signal.aborted) throw new Error("Refresh the application session.");
+    return { "X-OmniForge-Session": ownerView.id };
+  },
 
   async status(signal?: AbortSignal) {
     if (process.env.NEXT_PUBLIC_MOCK === "1") return { initialized: true, integrated: false };
@@ -82,8 +95,11 @@ export const auth = {
     if (integrated) {
       window.dispatchEvent(new Event("omniforge:signing-out"));
       try {
-        const response = await fetch("/api/auth/logout", { method: "POST", cache: "no-store", redirect: "error" });
-        if (!response.ok && response.status !== 401) throw new Error();
+        const response = await fetch("/api/auth/logout", {
+          method: "POST", cache: "no-store", redirect: "error", headers: this.ownerActionHeaders(),
+        });
+        // A stale Workbench view must not broadcast retirement to the active one.
+        if (!response.ok && (workbench || response.status !== 401)) throw new Error();
       } catch {
         window.dispatchEvent(new Event("omniforge:logout-failed"));
         return;

@@ -140,9 +140,12 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const reviewing = params.get("view") === "review" && auth.isReview();
   const [relation, setRelation] = useState<Relation>();
   const [openExports, setOpenExports] = useState(false);
+  const reviewStart = openExports ? "Report & recovery" : undefined;
   const reviewButton = useRef<HTMLButtonElement>(null);
   const unsaved = useRef(false);
+  const [reviewWriting, setReviewWriting] = useState(false);
   function switchPanel(next: "notes" | "investigate" | "detection" | "review" | Panel, exports = false) {
+    if (reviewing && reviewWriting) return;
     if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
       return;
     setInvestigate(next === "investigate");
@@ -318,7 +321,13 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   }
   return (
     <div className="space-y-4">
-      <Back />
+      {reviewing && reviewWriting ? (
+        <p role="status" className="text-sm">
+          Wait for the Review change to finish before leaving this case or switching tools.
+        </p>
+      ) : (
+        <Back />
+      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="font-semibold text-2xl tracking-tight">{item.title}</h2>
@@ -394,7 +403,11 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       )}
       {pending && <Notice>{pending}</Notice>}
       <Feedback work={work} />
-      <fieldset className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1" aria-label={t("workspace")}>
+      <fieldset
+        disabled={reviewing && reviewWriting}
+        className="inline-flex min-w-0 flex-wrap gap-1 rounded-lg bg-muted p-1"
+        aria-label={t("workspace")}
+      >
         <Button
           variant={!investigate && !panel && !detect && !reviewing ? "outline" : "ghost"}
           aria-pressed={!investigate && !panel && !detect && !reviewing}
@@ -467,11 +480,12 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         <Review
           {...props}
           relationTarget={relation}
-          initialStage={relation ? "Relationships" : openExports ? "Report & recovery" : undefined}
+          initialStage={relation ? "Relationships" : reviewStart}
           item={item}
           origins={origins}
           limit={limit}
           unsaved={unsaved}
+          setReviewWriting={setReviewWriting}
           close={() => switchPanel("notes")}
           update={(record, origin) =>
             setState(

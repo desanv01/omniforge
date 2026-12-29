@@ -237,8 +237,11 @@ export const api = {
     method: "POST", body: JSON.stringify({ password }),
     headers: code ? { "X-OmniForge-Setup": code } : {},
   }),
-  changePassword: (oldPassword: string, newPassword: string) =>
-    post<{ ok: boolean }>("/auth/change-password", { old_password: oldPassword, new_password: newPassword }),
+  changePassword: async (oldPassword: string, newPassword: string) =>
+    http<{ ok: boolean }>("/auth/change-password", {
+      method: "POST", headers: auth.ownerActionHeaders(),
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    }),
 
   // ---- tasks ----
   tasks: () =>

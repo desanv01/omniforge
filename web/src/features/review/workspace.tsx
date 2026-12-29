@@ -11,11 +11,15 @@ import { auth } from "@/lib/auth";
 
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
+import { navigation, type Write } from "./navigation";
 import { trainingFiles, trainingSelection } from "./passages";
 import type { RelationTarget } from "./relations/workspace";
+import type { IntakeDraft } from "./source/catalog";
 import type { Scratch } from "./source/changes";
+import type { ScanTarget } from "./source/contracts";
 import type { ReviewDraft } from "./source/findings";
-import { ReviewStage, type StageName, StageTabs } from "./stage";
+import { scanSession } from "./source/scan-session";
+import { focusTab, ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
   initialStage?: StageName;
@@ -27,10 +31,15 @@ type Props = WorkspaceProps & {
   update: (record: CaseRecord, origin: Artifact) => void;
   close: () => void;
   unsaved: RefObject<boolean>;
+  setReviewWriting: (active: boolean) => void;
 };
 type List = { version: number; accessRevision: string; entries: EvidenceLink[] };
 
-export function Review({
+export function Review(props: Props) {
+  return <CaseReview key={props.item.id} {...props} />;
+}
+
+function CaseReview({
   api,
   deny,
   item,
@@ -40,6 +49,7 @@ export function Review({
   update,
   close,
   unsaved,
+  setReviewWriting,
   initialStage,
   relationTarget,
 }: Props) {
@@ -54,13 +64,19 @@ export function Review({
   const [right, setRight] = useState<Preview>();
   const [reason, setReason] = useState("");
   const [stage, setStage] = useState<StageName>(initialStage ?? "Linked evidence");
+  const [queued, setQueued] = useState<StageName>();
+  const [write, setWrite] = useState<Write>();
+  const [scanTarget, setScanTarget] = useState<ScanTarget>();
   const [recording, setRecording] = useState<File>();
   const [draft, changeDraft] = useState<ReviewDraft>();
+  const [intake, setIntake] = useState<IntakeDraft>();
   const [scratch, changeScratch] = useState<Scratch>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const active = useRef<AbortController | undefined>(undefined);
+  const attaching = useRef(false);
+  const revision = useRef(item.revision);
   const returnTo = useRef<string | undefined>(undefined);
   const savedId = useRef<string | undefined>(undefined);
   const priorGrant = useRef<string | undefined>(undefined);
@@ -69,30 +85,47 @@ export function Review({
   const detail = entries?.find((entry) => entry.id === opened);
 
   useLayoutEffect(() => {
-    if (busy || detail || !entries || !returnTo.current) return;
+    if (!list?.accessRevision) return;
+    const owner = new AbortController();
+    void scanSession(item.id, item.revision, list.accessRevision, api.sessionId, owner.signal)
+      .then((session) => session.prune())
+      .catch(() => {
+        // Storage is optional for reading evidence. A new scan checks it before sending.
+      });
+    return () => owner.abort();
+  }, [item.id, item.revision, list?.accessRevision, api.sessionId]);
+
+  useLayoutEffect(() => {
+    if (stage !== "Linked evidence" || busy || detail || !entries || !returnTo.current) return;
     const target = document.getElementById(`open-link-${returnTo.current}`) ?? heading.current;
     target?.focus();
     returnTo.current = undefined;
-  }, [busy, detail, entries]);
+  }, [busy, detail, entries, stage]);
 
   useLayoutEffect(() => {
-    unsaved.current = !!reason.trim() || !!draft || !!scratch;
+    setReviewWriting(!!write);
+    return () => setReviewWriting(false);
+  }, [write, setReviewWriting]);
+
+  useLayoutEffect(() => {
+    unsaved.current = !!reason.trim() || !!draft || !!scratch || !!intake;
     function warn(event: BeforeUnloadEvent) {
-      if (unsaved.current) event.preventDefault();
+      if (unsaved.current || write) event.preventDefault();
     }
     window.addEventListener("beforeunload", warn);
     return () => {
       unsaved.current = false;
       window.removeEventListener("beforeunload", warn);
     };
-  }, [unsaved, reason, draft, scratch]);
+  }, [unsaved, reason, draft, scratch, intake, write]);
 
   const run = useCallback(
-    (label: string, action: (signal: AbortSignal) => Promise<void>) => {
+    (label: string, action: (signal: AbortSignal) => Promise<void>, mutation = false) => {
       active.current?.abort();
       const request = new AbortController();
       active.current = request;
       const signal = AbortSignal.any([api.signal, request.signal]);
+      setWrite(mutation ? "write" : undefined);
       setBusy(label);
       setError("");
       setMessage("");
@@ -108,7 +141,6 @@ export function Review({
           if (failure instanceof CaseError && failure.status === 409) {
             setLeft(undefined);
             setRight(undefined);
-            setReason("");
           }
           if (savedId.current) {
             setError("Link saved. The list could not be refreshed. Retry only reloads the list.");
@@ -119,7 +151,11 @@ export function Review({
           }
         })
         .finally(() => {
-          if (!signal.aborted) setBusy("");
+          if (!signal.aborted) {
+            active.current = undefined;
+            setWrite(undefined);
+            setBusy("");
+          }
         });
     },
     [api, deny],
@@ -130,6 +166,9 @@ export function Review({
       const changed = priorGrant.current !== undefined && priorGrant.current !== accessRevision;
       priorGrant.current = accessRevision;
       if (changed) {
+        setScanTarget(undefined);
+        setIntake(undefined);
+        setQueued(undefined);
         setExercise(undefined);
         changeScratch(undefined);
         setRecording(undefined);
@@ -155,17 +194,34 @@ export function Review({
   const refresh = useCallback(() => {
     setList(undefined);
     run("Checking saved links…", async (signal) => {
+      const expected = revision.current;
       const result = await links(api, item.id, signal).list();
       signal.throwIfAborted();
+      if (result.case_revision !== expected) throw new CaseError("The case changed. Reopen it before continuing.", 409);
       acceptList(result.access_revision, result.items);
     });
   }, [api, item.id, acceptList, run]);
   useLayoutEffect(() => {
+    if (revision.current === item.revision) return;
+    revision.current = item.revision;
+    setScanTarget(undefined);
+    setQueued(undefined);
+    // Training uploads advance this case themselves and verify the final revision below.
+    if (!attaching.current) refresh();
+  }, [item.revision, refresh]);
+  useLayoutEffect(() => {
     // Case access alone cannot renew permission to either original.
     setLeft(undefined);
     setRight(undefined);
+    setQueued(undefined);
+    // A visibility check interrupts the display, not necessarily the server action.
+    // A changed grant clears this pin in acceptList before any panel can reopen.
+    setScanTarget((target) => (target?.state === "pending" ? { ...target, state: "unconfirmed" } : target));
     refresh();
-    return () => active.current?.abort();
+    return () => {
+      active.current?.abort();
+      attaching.current = false;
+    };
   }, [refresh]);
 
   const dismiss = useCallback(() => {
@@ -202,57 +258,78 @@ export function Review({
       });
   }
   function attach() {
-    run("Checking and attaching training files…", async (signal) => {
-      const samples: Preview[] = [];
-      let record = item;
-      for (const { text, name, type } of trainingFiles) {
-        const file = new File([text], name, { type });
-        const hash = await digest(await file.arrayBuffer());
-        signal.throwIfAborted();
-        let origin = origins.find(
-          (a) => a.original_name === name && a.sha256 === hash && a.publication_status === "committed",
-        );
-        if (!origin) {
-          const result = await api.upload(record, file, limit);
+    attaching.current = true;
+    run(
+      "Checking and attaching training files…",
+      async (signal) => {
+        try {
+          const samples: Preview[] = [];
+          let record = item;
+          for (const { text, name, type } of trainingFiles) {
+            const file = new File([text], name, { type });
+            const hash = await digest(await file.arrayBuffer());
+            signal.throwIfAborted();
+            let origin = origins.find(
+              (a) => a.original_name === name && a.sha256 === hash && a.publication_status === "committed",
+            );
+            if (!origin) {
+              const result = await api.upload(record, file, limit);
+              signal.throwIfAborted();
+              record = result.record;
+              origin = result.origin;
+              update(record, origin);
+              if (origin.publication_status !== "committed")
+                throw new CaseError("Publication is incomplete. Check Evidence before attaching again.");
+            }
+            samples.push(await preview(origin, signal, true));
+          }
           signal.throwIfAborted();
-          record = result.record;
-          origin = result.origin;
-          update(record, origin);
-          if (origin.publication_status !== "committed")
-            throw new CaseError("Publication is incomplete. Check Evidence before attaching again.");
+          revision.current = record.revision;
+          const result = await links(api, item.id, signal).list();
+          signal.throwIfAborted();
+          if (result.case_revision !== record.revision) throw new CaseError("The case changed. Reopen it.", 409);
+          acceptList(result.access_revision, result.items);
+          if (result.access_revision !== list?.accessRevision) return;
+          setLeft(samples[0]);
+          setRight(samples[1]);
+          setMessage("Selected the second “Review ready” in each file. Add a reason to save the link.");
+        } finally {
+          if (!signal.aborted) attaching.current = false;
         }
-        samples.push(await preview(origin, signal, true));
-      }
-      signal.throwIfAborted();
-      setLeft(samples[0]);
-      setRight(samples[1]);
-      setMessage("Selected the second “Review ready” in each file. Add a reason to save the link.");
-    });
+      },
+      true,
+    );
   }
   function save() {
     if (list?.version !== accessVersion || !left?.selection || !right?.selection || !reason.trim()) return;
     const page = { ...left, selection: left.selection };
     const member = { ...right, selection: right.selection };
-    run("Verifying and saving the link…", async (signal) => {
-      const service = links(api, item.id, signal);
-      const saved = await service.save(item.revision, list.accessRevision, reason.trim(), page, member);
-      signal.throwIfAborted();
-      // A verified POST is final even if the follow-up list read fails or is interrupted.
-      savedId.current = saved.id;
-      setReason("");
-      setLeft(undefined);
-      setRight(undefined);
-      setBusy("Link saved. Refreshing the list…");
-      const result = await service.list();
-      signal.throwIfAborted();
-      if (list.accessRevision === result.access_revision) verify(result.items.some((entry) => entry.id === saved.id));
-      acceptList(result.access_revision, result.items);
-    });
+    run(
+      "Verifying and saving the link…",
+      async (signal) => {
+        const service = links(api, item.id, signal);
+        const saved = await service.save(item.revision, list.accessRevision, reason.trim(), page, member);
+        signal.throwIfAborted();
+        // A verified POST is final even if the follow-up list read fails or is interrupted.
+        savedId.current = saved.id;
+        setReason("");
+        setLeft(undefined);
+        setRight(undefined);
+        setBusy("Link saved. Refreshing the list…");
+        const result = await service.list();
+        signal.throwIfAborted();
+        if (result.case_revision !== item.revision) throw new CaseError("The case changed. Reopen it.", 409);
+        if (list.accessRevision === result.access_revision) verify(result.items.some((entry) => entry.id === saved.id));
+        acceptList(result.access_revision, result.items);
+      },
+      true,
+    );
   }
   function open(id: string) {
     run("Rechecking both passages…", async (signal) => {
       const value = await links(api, item.id, signal).open(id);
       signal.throwIfAborted();
+      verify(value.case_revision <= item.revision);
       setList(
         (previous) =>
           previous && { ...previous, entries: previous.entries.map((entry) => (entry.id === id ? value : entry)) },
@@ -260,6 +337,31 @@ export function Review({
       setOpened(id);
     });
   }
+
+  const changeStage = useCallback(
+    (next: StageName) => {
+      const selection = navigation(stage, next, write);
+      setQueued(selection.queued);
+      if (selection.active === stage) return;
+      // An access read is shared by every tab. Its result mounts only the latest selection.
+      // Other reads are owned by the panel being left.
+      if (entries && active.current) {
+        active.current.abort();
+        active.current = undefined;
+        setBusy("");
+      }
+      returnTo.current = undefined;
+      setOpened(undefined);
+      setMessage("");
+      setStage(selection.active);
+      if (entries && (next === "Linked evidence" || next === "Relationships")) refresh();
+      focusTab(selection.active);
+    },
+    [stage, write, entries, refresh],
+  );
+  useLayoutEffect(() => {
+    if (queued && !write) changeStage(queued);
+  }, [queued, write, changeStage]);
 
   if (exercise && ideRequest && list?.version === accessVersion) {
     return (
@@ -283,22 +385,15 @@ export function Review({
         <h3 className="font-semibold text-lg tracking-tight" tabIndex={-1} ref={heading}>
           {stage}
         </h3>
-        <Button variant="ghost" onClick={close}>
+        <Button variant="ghost" disabled={!!write} onClick={close}>
           <X /> Close Review
         </Button>
       </div>
-      <StageTabs
-        active={stage}
-        change={(next) => {
-          if (next === stage) return;
-          if (stage === "Linked evidence" && busy) return;
-          setOpened(undefined);
-          setMessage("");
-          setRecording(undefined);
-          setStage(next);
-          if (next === "Linked evidence" || next === "Relationships") refresh();
-        }}
-      />
+      <StageTabs active={stage} change={changeStage} locked={write === "write"} />
+      <p id="review-navigation" role="status" className="text-sm empty:hidden">
+        {write === "write" && "Review tabs are unavailable while this change is being recorded."}
+        {queued && `Opening ${queued} after the Python scan is checked.`}
+      </p>
       <div id="review-panel" role="tabpanel" aria-label={stage} className="min-w-0 space-y-4">
         <p role="status" className="text-muted-foreground text-sm empty:hidden">
           {busy || message}
@@ -306,7 +401,16 @@ export function Review({
         {error && <Notice retry={refresh}>{error}</Notice>}
         {stage !== "Linked evidence" && list?.version === accessVersion && (
           <ReviewStage
-            key={`${stage}/${list.accessRevision}/${accessVersion}`}
+            key={`${stage}/${list.accessRevision}/${accessVersion}/${item.revision}`}
+            setWrite={setWrite}
+            intake={intake}
+            setIntake={setIntake}
+            scanTarget={scanTarget}
+            setScanTarget={setScanTarget}
+            openScan={(target) => {
+              setScanTarget(target);
+              changeStage("Findings");
+            }}
             api={api}
             deny={deny}
             item={item}

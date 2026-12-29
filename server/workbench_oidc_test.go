@@ -200,7 +200,7 @@ func (f *fixtureOIDC) link(t *testing.T) {
 	if !ok || strings.Contains(raw, f.subject) || strings.Contains(raw, "fixture-access") || strings.Contains(raw, "example.invalid") {
 		t.Fatal("unexpected durable owner data")
 	}
-	serveOwner(t, f.h, ownerRequest("POST", "/api/auth/logout", "", f.cookie), 200)
+	serveOwner(t, f.h, generationRequest("POST", "/api/auth/logout", "", f.cookie, f.meta), 200)
 }
 
 func TestWorkbenchOIDCBackupRecoveryAndTokenChecks(t *testing.T) {
@@ -278,7 +278,7 @@ func TestWorkbenchOIDCLogoutCancelsPendingCallback(t *testing.T) {
 	f.enroll(t, 0)
 	f.configure(t, true)
 	request := f.begin(t, true)
-	serveOwner(t, f.h, ownerRequest("POST", "/api/auth/logout", "", f.cookie), 200)
+	serveOwner(t, f.h, generationRequest("POST", "/api/auth/logout", "", f.cookie, f.meta), 200)
 	serveOwner(t, f.h, request, 403)
 	if f.calls != 0 {
 		t.Fatal("retired session reached token exchange")
@@ -308,7 +308,8 @@ func TestWorkbenchOIDCExpiryAndLogout(t *testing.T) {
 		}
 		switch action {
 		case "logout":
-			serveOwner(t, f.h, ownerRequest("POST", "/api/auth/logout", "", cookie), 200)
+			meta := map[string]any{"session_id": f.s.owner.active.id}
+			serveOwner(t, f.h, generationRequest("POST", "/api/auth/logout", "", cookie, meta), 200)
 		case "expire":
 			f.s.owner.active.federated.expires = time.Now().Add(-time.Second)
 		case "revoke":

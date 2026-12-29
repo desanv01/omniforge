@@ -4,7 +4,9 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.util import find_spec
+from io import BufferedReader, BytesIO
 import json
+import subprocess
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
@@ -237,6 +239,20 @@ class DocumentTests(TestCase):
             self.assertEqual(pdf._parse(), ("extractor_unavailable", []))
             fake.buffer.read.assert_not_called()
 
+    def test_pdf_buffered_input_waits_for_all_fragments(self):
+        class Fragmented(BytesIO):
+            def readinto(self, buffer):
+                return super().readinto(memoryview(buffer)[:7])
+
+        raw = training_pdf(2)
+        parser = Mock(__version__=pdf.VERSION)
+        parser.PdfReader.return_value.is_encrypted = True
+        with BufferedReader(Fragmented(raw)) as stream, patch.object(pdf, "_bounded", return_value=True), \
+                patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=stream)), \
+                patch.dict(pdf.sys.modules, {"pypdf": parser}):
+            self.assertEqual(pdf._parse(), ("encrypted", []))
+            self.assertEqual(parser.PdfReader.call_args.args[0].getvalue(), raw)
+
     @skipUnless(find_spec("pypdf"), "requires locked pypdf")
     def test_resource_limited_pdf_page_text_and_no_original_offset(self):
         coverage, rows = self.project(training_pdf(2), "training.pdf")
@@ -249,3 +265,85 @@ class DocumentTests(TestCase):
         for count in (99, 100, 101):
             status, pages = pdf.extract(training_pdf(count), 5)
             self.assertEqual((status, len(pages)), ("ready", count) if count <= 100 else ("page_limit", 0))
+
+    def test_pdf_counts_survive_interruption_but_text_never_does(self):
+        for count in (99, 100, 101):
+            with self.subTest(count=count):
+                raw = training_pdf(count)
+                header = f"pages={count}\n".encode()
+                # Even a complete payload is ineligible if the worker timed out.
+                output = header + json.dumps(["ready", ["private excerpt"] * count]).encode()
+                timeout = subprocess.TimeoutExpired("reader", 0.01, output=output)
+                with patch("subprocess.run", side_effect=timeout) as run, self.assertLogs(pdf.__name__) as log:
+                    self.assertEqual(pdf.extract(raw, 0.01),
+                                     ("page_limit" if count > 100 else "time_limit", []))
+                self.assertEqual(run.call_args.kwargs["timeout"], 0.01)
+                self.assertEqual(run.call_args.kwargs["env"]["PATH"], "")
+                self.assertIn(f"pages={count} budget_s=0.010", log.output[0])
+                self.assertIn("termination=time_limit", log.output[0])
+                self.assertNotIn("private excerpt", log.output[0])
+                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, header)):
+                    self.assertEqual(pdf.extract(raw, 5),
+                                     ("page_limit" if count > 100 else "reader_interrupted", []))
+
+    def test_pdf_incomplete_count_never_claims_a_page_cap(self):
+        raw = training_pdf(101)
+        for incomplete in (None, b"pages=101", b"pages=101x\n", b'["page_limit", []]'):
+            timeout = subprocess.TimeoutExpired("reader", 5, output=incomplete)
+            with patch("subprocess.run", side_effect=timeout), self.assertLogs(pdf.__name__) as log:
+                coverage, rows = self.project(raw, "training.pdf")
+            self.assertEqual((coverage[0]["status"], coverage[0]["pages"], rows), ("time_limit", 0, []))
+            self.assertIn("pages=None", log.output[0])
+        with patch("subprocess.run") as run:
+            self.assertEqual(pdf.extract(raw, 0), ("time_limit", []))
+            self.assertEqual(pdf.extract(b"x" * (pdf.MAX_BYTES + 1), 10), ("input_limit", []))
+            run.assert_not_called()
+
+    def test_pdf_clean_exit_still_requires_a_matching_count(self):
+        for header in (b"", b"pages=2\n"):
+            result = subprocess.CompletedProcess([], 0, header + b'["ready", ["partial"]]')
+            with patch("subprocess.run", return_value=result):
+                self.assertEqual(pdf.extract(training_pdf(2), 5), ("extractor_unavailable", []))
+
+    @skipUnless(find_spec("pypdf"), "requires locked pypdf")
+    def test_pdf_memory_interrupt_while_counting_has_no_count(self):
+        with patch.object(pdf, "_bounded", return_value=True), \
+                patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf(101)))), \
+                patch("pypdf.PdfReader") as reader:
+            reader.return_value.is_encrypted = False
+            reader.return_value.pages.__len__.side_effect = MemoryError
+            count = Mock()
+            self.assertEqual(pdf._parse(count), ("memory_limit", []))
+            count.assert_not_called()
+
+    @skipUnless(find_spec("pypdf"), "requires locked pypdf")
+    def test_pdf_malformed_encrypted_and_stale_declared_count(self):
+        from pypdf import PdfWriter
+        encrypted = BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.encrypt("synthetic")
+        writer.write(encrypted)
+        stale = training_pdf(101).replace(b"/Count 101", b"/Count  99")
+        for raw, reason in ((b"%PDF-1.4\ntruncated", "unreadable"), (encrypted.getvalue(), "encrypted"),
+                            (stale, "page_limit")):
+            with self.subTest(reason=reason):
+                coverage, rows = self.project(raw, "training.pdf")
+                self.assertEqual((coverage[0]["status"], coverage[0]["pages"], rows), (reason, 0, []))
+
+    @skipUnless(find_spec("pypdf"), "requires locked pypdf")
+    def test_pdf_memory_and_interrupted_extraction_discard_all_content(self):
+        for failure, reason in ((MemoryError, "memory_limit"), (RecursionError, "recursion_limit"),
+                                (InterruptedError, "reader_interrupted")):
+            with self.subTest(reason=reason), patch.object(pdf, "_bounded", return_value=True), \
+                    patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf(2)))), \
+                    patch("pypdf.PdfReader") as reader:
+                count = Mock()
+                reader.return_value.is_encrypted = False
+                first, last = Mock(), Mock()
+                first.extract_text.return_value = "partial"
+                last.extract_text.side_effect = failure
+                reader.return_value.pages = [first, last]
+                self.assertEqual(pdf._parse(count), (reason, []))
+                count.assert_called_once_with(2)
+                first.extract_text.assert_called_once()

@@ -3,8 +3,6 @@ import ctypes as ct
 from io import BytesIO
 import json
 import os
-from pathlib import Path
-import subprocess
 import sys
 
 VERSION = "7.4.2"
@@ -59,23 +57,31 @@ def _bounded():
     return True
 
 
-def _parse():
+def _parse(on_count=None):
     try:
         if not _bounded():
             return "extractor_unavailable", []
-        import pypdf
-        if pypdf.__version__ != VERSION:
-            return "extractor_unavailable", []
-    except Exception:
-        return "extractor_unavailable", []
-    try:
+        # Windows communicate() writes stdin synchronously before checking
+        # its timeout. Drain the bounded pipe before the costly parser import.
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES or not data.startswith(b"%PDF-"):
             return "unreadable", []
+        import pypdf
+        if pypdf.__version__ != VERSION:
+            return "extractor_unavailable", []
+    except MemoryError:
+        return "memory_limit", []
+    except Exception:
+        return "extractor_unavailable", []
+    try:
         reader = pypdf.PdfReader(BytesIO(data), strict=True)
         if reader.is_encrypted:
             return "encrypted", []
-        if len(reader.pages) > MAX_PAGES:
+        # pypdf walks the unencrypted page tree. A raw /Count can be stale.
+        count = len(reader.pages)
+        if on_count is not None:
+            on_count(count)
+        if count > MAX_PAGES:
             return "page_limit", []
         pages, total = [], 0
         for page in reader.pages:
@@ -85,39 +91,98 @@ def _parse():
                 if total > MAX_BYTES:
                     return "text_limit", []
                 pages.append(text)
-            except (MemoryError, RecursionError):
+            except (MemoryError, RecursionError, InterruptedError):
                 raise
             except Exception:
                 pages.append(None)
         return ("ready", pages) if pages else ("unreadable", [])
+    except MemoryError:
+        return "memory_limit", []
+    except RecursionError:
+        return "recursion_limit", []
+    except InterruptedError:
+        return "reader_interrupted", []
     except Exception:
         return "unreadable", []
 
 
-def extract(raw, timeout):
-    """A worker refusing its limits leaves every other selected document usable."""
-    if not 0 < timeout or len(raw) > MAX_BYTES:
-        return "extraction_limit", []
+def _report_count(count):
+    # A timeout may interrupt serialization or interpreter shutdown. Send the
+    # verified count separately before extracting any content.
+    sys.stdout.buffer.write(f"pages={count}\n".encode("ascii"))
+    sys.stdout.buffer.flush()
+
+
+def _decode(output, termination):
+    count = None
+    if output.startswith(b"pages="):
+        end = output.find(b"\n", 6, 26)
+        if end > 6 and output[6:end].isdigit():
+            count = int(output[6:end])
+            if count > MAX_PAGES:
+                return "page_limit", [], count
+            output = output[end + 1:]
+    # Never accept page text from a worker that failed to exit cleanly.
+    if termination:
+        return termination, [], count
     try:
-        result = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve())],
-            input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=min(SECONDS + 1, timeout),
-            env={k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR"}},
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if result.returncode or len(result.stdout) > 6 * MAX_BYTES + 4096:
-            return "extraction_limit", []
-        code, pages = json.loads(result.stdout)
-        if (type(pages) is list and 0 < len(pages) <= MAX_PAGES and code == "ready"
+        code, pages = json.loads(output)
+        if (code == "ready" and type(pages) is list and 0 < len(pages) == count
                 and all(p is None or type(p) is str for p in pages)
                 and sum(len((p or "").encode()) for p in pages) <= MAX_BYTES):
-            return code, pages
-        if code in ("extractor_unavailable", "encrypted", "unreadable", "page_limit", "text_limit"):
-            return code, []
-    except subprocess.TimeoutExpired:
-        return "extraction_limit", []
-    except (OSError, ValueError, TypeError, RecursionError):
+            return code, pages, count
+        if code in ("extractor_unavailable", "encrypted", "unreadable", "text_limit",
+                    "memory_limit", "recursion_limit", "reader_interrupted"):
+            return code, [], count
+    except (ValueError, TypeError, RecursionError):
         pass
-    return "extractor_unavailable", []
+    return "extractor_unavailable", [], count
+
+
+def extract(raw, timeout):
+    """A worker refusing its limits leaves every other selected document usable."""
+    import logging
+    from pathlib import Path
+    import signal
+    import subprocess
+    from time import monotonic
+
+    started = monotonic()
+    budget = min(SECONDS + 1, timeout)
+    output, termination = b"", None
+    if not 0 < timeout:
+        termination = "time_limit"
+    elif len(raw) > MAX_BYTES:
+        termination = "input_limit"
+    else:
+        try:
+            # An absent PATH makes shutil.which search OS defaults for image
+            # decoders during parser import. This worker needs no external tools.
+            env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT", "WINDIR"}}
+            env["PATH"] = ""
+            result = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve())],
+                input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=budget,
+                env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            output = result.stdout
+            if result.returncode:
+                termination = ("cpu_limit" if hasattr(signal, "SIGXCPU")
+                               and result.returncode == -signal.SIGXCPU else "reader_interrupted")
+        except subprocess.TimeoutExpired as exc:
+            output, termination = exc.stdout or b"", "time_limit"
+        except (OSError, ValueError, TypeError, RecursionError):
+            termination = "extractor_unavailable"
+    if len(output) > 6 * MAX_BYTES + 4096:
+        termination = "output_limit"
+    status, pages, count = _decode(output, termination)
+    logging.getLogger(__name__).info(
+        "pdf pages=%s budget_s=%.3f elapsed_s=%.3f termination=%s status=%s",
+        count, max(0, budget), monotonic() - started, termination or "completed", status)
+    return status, pages
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(json.dumps(_parse(), ensure_ascii=False).encode())
+    try:
+        payload = json.dumps(_parse(_report_count), ensure_ascii=False).encode()
+    except MemoryError:
+        payload = b'["memory_limit",[]]'
+    sys.stdout.buffer.write(payload)

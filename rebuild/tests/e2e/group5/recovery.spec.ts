@@ -145,8 +145,12 @@ test("local recovery checks enrollment, rotation, refusal and persistence", asyn
   const first = await issue(page, password, phase !== "initial");
   const second = await issue(page, password, true);
   expect(first === second).toBe(false);
-  const loggedOut = await page.evaluate(async () =>
-    (await fetch("/api/auth/logout", { method: "POST", cache: "no-store", redirect: "error" })).ok);
+  const loggedOut = await page.evaluate(async () => {
+    const session = await (await fetch("/api/auth/session", { cache: "no-store", redirect: "error" })).json();
+    return (await fetch("/api/auth/logout", {
+      method: "POST", cache: "no-store", redirect: "error", headers: { "X-OmniForge-Session": session.session_id },
+    })).ok;
+  });
   expect(loggedOut).toBe(true);
   await page.goto("/login/");
   const replacement = process.env.OF_GROUP5_NEW_PASSWORD ?? randomUUID();

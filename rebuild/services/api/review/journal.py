@@ -302,15 +302,42 @@ def _prior_source_links(j):
     return j.records()
 
 
-def read_action(j, request, available):
+def _scan_status(j, request, items, key, binding):
+    # Reuse the original header and request version. Never dispatch a write
+    # or infer success from another operation on the same snapshot.
+    snapshot = request.payload["scan_snapshot_id"]
+    identifier(snapshot)
+    if not any(item["kind"] == "snapshot" and item["id"] == snapshot for item in items):
+        unavailable()
+    if request.version > j.version:
+        stale()
+    original = request.model_dump(mode="json")
+    original.update(action="source_scan", payload={"snapshot_id": snapshot})
+    receipt = j.previous(key, db.digest(original), binding)
+    if receipt is None:
+        return dict(status="unknown", id=None)
+    if (receipt["action"] != "source_scan" or receipt["status"] != "committed"
+            or receipt["base_version"] != request.version + 1):
+        stale()
+    result = receipt["result"]
+    if not isinstance(result, dict) or not any(
+            item["kind"] == "scan" and item["id"] == result.get("id")
+            and item["data"]["snapshot_id"] == snapshot for item in items):
+        unavailable()
+    return dict(status="committed", id=result["id"])
+
+
+def read_action(j, request, available, key, binding):
     payload = request.payload
     if request.action == "state":
-        fields(payload)
+        if payload:
+            fields(payload, "scan_snapshot_id")
         items = visible(j)
+        status = dict(scan_status=_scan_status(j, request, items, key, binding)) if payload else {}
         for index, item in enumerate(items, 1):
             item["seq"] = index
         remaining, count = j.visible_capacity(items)
-        return dict(items=items, **page(j), remaining_bytes=max(0, remaining),
+        return dict(items=items, **status, **page(j), remaining_bytes=max(0, remaining),
                     remaining_records=max(0, count), example_available=available)
     j.current(request)
     from . import source_links
@@ -427,7 +454,7 @@ def execute(transaction, request, key, binding, cleanup):
         j = Journal(links)
         if action in READ:
             observed.append(j.version)
-            return j.respond(read_action(j, request, available))
+            return j.respond(read_action(j, request, available, key, binding))
         previous = j.previous(key, fingerprint, binding)
         if action == "preview":
             return preview(j, request, key, fingerprint, binding, previous)
