@@ -185,7 +185,7 @@ def _preflight(file, expected, recovery_key=None):
     return doc, blobs
 
 
-def create(root, target, ports, *, recovery_key=None):
+def create(root, target, ports, *, recovery_key=None, before_write=None):
     """Create a new encrypted file. Readback alone never constitutes recovery verification."""
     with _redacted():
         ids = _profile(root, ports)
@@ -193,6 +193,8 @@ def create(root, target, ports, *, recovery_key=None):
         with ports.lock(root):
             need(ids == _profile(root, ports))
             stores.quiet(root, ids, ports)
+            if before_write:
+                before_write()
             with target.open("xb") as file:
                 ports.private(target)
                 frames = stream.Frames(file, writing=True, recovery_key=recovery_key)
@@ -266,7 +268,7 @@ def _recover(file, doc, blobs, destination, ports, expected, recovery_key=None):
         return receipt
 
 
-def restore(archive, destination, ports, *, expected_sha256, source_root=None, recovery_key=None):
+def restore(archive, destination, ports, *, expected_sha256, source_root=None, recovery_key=None, before_write=None):
     """Verify the complete stream before reserving a new installation. No active profile required."""
     with _redacted():
         need(_HEX.fullmatch(expected_sha256), "invalid_confirmation")
@@ -276,12 +278,16 @@ def restore(archive, destination, ports, *, expected_sha256, source_root=None, r
         with archive.open("rb") as file:
             doc, blobs = _preflight(file, expected_sha256, recovery_key)
             if source_root is None:
+                if before_write:
+                    before_write()
                 return _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
             need(source_root not in destination.parents and source_root not in archive.parents, "invalid_root")
             ids = _profile(source_root, ports)
             with ports.lock(source_root):
                 need(_profile(source_root, ports) == ids == doc["profile"], "wrong_owner")
                 stores.quiet(source_root, ids, ports)
+                if before_write:
+                    before_write()
                 receipt = _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
                 stores.quiet(source_root, ids, ports)
                 _proof(source_root, ports, ids, receipt)

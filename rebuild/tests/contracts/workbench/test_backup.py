@@ -125,6 +125,26 @@ class ProtectedBackupTests(TestCase):
     def restore(self, expected, **options):
         return backup.restore(self.target, self.dest, self.ports, expected_sha256=expected, **options)
 
+    def test_last_space_check_inside_lock_before_any_new_data(self):
+        def blocked():
+            self.assertIn(self.root, self.ports.held)
+            raise profile.ProfileError("insufficient_space")
+
+        with self.assertRaises(profile.ProfileError) as failure:
+            backup.create(self.root, self.target, self.ports, before_write=blocked)
+        self.assertEqual(failure.exception.code, "insufficient_space")
+        self.assertFalse(self.target.exists())
+        result = backup.create(self.root, self.target, self.ports)
+        for source in (self.root, None):
+            def reject():
+                if source:
+                    self.assertIn(source, self.ports.held)
+                raise profile.ProfileError("insufficient_space")
+            with self.assertRaises(profile.ProfileError) as failure:
+                self.restore(result["sha256"], source_root=source, before_write=reject)
+            self.assertEqual(failure.exception.code, "insufficient_space")
+            self.assertFalse(self.dest.exists())
+
     def test_verified_only_after_independent_recovery_and_proof_binding(self):
         (self.root / "core/artifacts/staging/copy.stage").write_bytes(self.body)
         result = backup.create(self.root, self.target, self.ports)
