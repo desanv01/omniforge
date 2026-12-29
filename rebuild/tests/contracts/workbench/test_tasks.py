@@ -21,6 +21,7 @@ class TaskServiceTests(TestCase):
                                      access_revision=uuid4(), conn=Mock())
         self.binding = "1"*64
         self.rows, self.published = {}, []
+        self.links.conn.execute.side_effect = self.records
         self.enterContext(patch.object(access, "current", side_effect=lambda *a, **kw: self.scope))
         self.enterContext(patch.object(tasks.db, "lock"))
         self.enterContext(patch.object(tasks._Store, "sql", side_effect=self.sql))
@@ -46,9 +47,6 @@ class TaskServiceTests(TestCase):
             result.scalar_one.return_value = self.clock
         elif "COALESCE(max(generation)" in statement:
             result.scalar_one.return_value = len(self.published)
-        elif "SELECT entry FROM workbench_records" in statement:
-            item = next((row for row in self.published if row["id"] == str(params["id"])), None)
-            result.scalar_one_or_none.return_value = item
         elif "SELECT count(*) FROM workbench_tasks" in statement:
             result.scalar_one.return_value = len(self.rows)
         elif "SELECT EXISTS" in statement:
@@ -66,7 +64,13 @@ class TaskServiceTests(TestCase):
         self.assertEqual(len(operation), 64)
         self.assertEqual(len(request), 64)
         tasks.validator(row, {}, None, None, None)
-        self.published.append(row)
+        self.published = portable.build(links.case_id, links.revision, [row])["records"]
+
+    def records(self, statement, params):
+        self.assertIn("FROM workbench_records", str(statement))
+        self.assertEqual(params["case"], self.links.case_id)
+        return [(self.scope.id, self.scope.owner, UUID(item["id"]), item["generation"], item)
+                for item in self.published]
 
     def call(self, action, payload, key="first", *, task_id=None):
         return tasks.execute(self.tx, self.binding, key, action, payload, task_id=task_id, publish=self.publish)
@@ -98,7 +102,7 @@ class TaskServiceTests(TestCase):
             doc = portable.build(case.id, 1, [row])
             return portable.validate(doc, pkg, {}, {}, validators={"task_receipt": tasks.validator})
 
-        original = self.published[0]
+        original = {k: v for k, v in self.published[0].items() if k != "sha256"}
         self.assertEqual(check(original)["generation"], 1)
         for change in (dict(proof="simulated_peer"), dict(task_id=str(uuid4())), dict(sha256="0"*64),
                        dict(settled=1), dict(settled=False), dict(lease=str(uuid4())), dict(profile=[])):
@@ -137,6 +141,36 @@ class TaskServiceTests(TestCase):
         with self.assertRaises(Problem):
             self.call("status", {}, None, task_id=UUID(plan["id"]))
 
+    def test_completed_task_requires_sealed_history_for_status_and_replay(self):
+        plan = self.plan()
+        with patch.object(runtime, "run", return_value="completed") as run:
+            self.start(plan)
+            saved = deepcopy(self.published[0])
+            for field, value in (("sha256", "0" * 64), ("created_at", "changed"), ("extra", "unexpected")):
+                for action in ("status", "replay"):
+                    self.published = [dict(saved, **{field: value})]
+                    with self.subTest(field=field, action=action), self.assertRaises(Problem):
+                        if action == "status":
+                            self.call("status", {}, None, task_id=UUID(plan["id"]))
+                        else:
+                            self.start(plan)
+            run.assert_called_once()
+
+    def test_first_completion_expiring_during_receipt_check_rolls_back(self):
+        plan = self.plan()
+
+        def delayed(*args):
+            self.clock += timedelta(seconds=runtime.SECONDS)
+            return self.records(*args)
+
+        self.links.conn.execute.side_effect = delayed
+        with patch.object(runtime, "run", return_value="completed") as run:
+            with self.assertRaises(Problem):
+                self.start(plan)
+            self.assertFalse(self.published)
+            self.assertEqual(self.start(plan)["status"], "running")
+            run.assert_called_once()
+
     def test_cancel_during_run_withholds_late_delivery(self):
         plan = self.plan("simulated")
         def cancel(*args):
@@ -150,6 +184,43 @@ class TaskServiceTests(TestCase):
         self.assertEqual(reply["status"], "canceled")
         self.assertIsNone(reply["result"])
         self.assertFalse(self.published)
+
+    def test_cancel_before_start_is_terminal_even_after_a_lost_cancel_reply(self):
+        plan = self.plan()
+        target = {"id": plan["id"]}
+        with patch.object(runtime, "run", side_effect=AssertionError) as run:
+            stopped = self.call("cancel", target, "cancel")
+            self.assertEqual(stopped, self.call("cancel", target, "cancel"))
+            self.assertEqual(stopped["status"], "canceled")
+            self.assertIsNone(stopped["approval_digest"])
+            self.assertIsNone(stopped["result"])
+            with self.assertRaises(Problem):
+                self.start(plan)
+            run.assert_not_called()
+        self.assertFalse(self.published)
+
+    def test_ambiguous_publication_never_dispatches_a_second_time(self):
+        plan = self.plan()
+        publish = self.publish
+
+        def uncertain(*args):
+            publish(*args)
+            raise TimeoutError("synthetic publication interrupted before commit")
+
+        with patch.object(runtime, "run", return_value="completed") as run:
+            with patch.object(self, "publish", side_effect=uncertain), self.assertRaises(TimeoutError):
+                self.start(plan)
+            self.assertFalse(self.published)
+            self.assertEqual(self.start(plan)["status"], "running")
+            with self.assertRaises(Problem):
+                self.start(plan, "different")
+            self.clock += timedelta(seconds=runtime.SECONDS + 1)
+            with patch.object(runtime, "reconcile", return_value=True):
+                settled = self.call("reconcile", {"id": plan["id"]}, "settle")
+            self.assertEqual(settled["status"], "interrupted")
+            self.assertEqual(self.start(plan), settled)
+            run.assert_called_once()
+            self.assertFalse(self.published)
 
     def test_timeout_and_changed_case_discard_results(self):
         def late(*args):

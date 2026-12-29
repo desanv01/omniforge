@@ -1,5 +1,6 @@
 """No Docker, network or application runtime needed for these contract checks."""
 from base64 import b64decode
+from contextlib import nullcontext
 from io import BytesIO
 import json
 import subprocess
@@ -92,6 +93,34 @@ class HostContract(TestCase):
     def setUp(self):
         self.enterContext(patch.object(host, "_unsettled", False))
         self.enterContext(patch.object(host, "_probe", (0, False)))
+
+    def test_release_hold_refuses_cached_observe_but_keeps_saved_record_visible(self):
+        from services.api.review import contracts, journal
+        request = contracts.Work(action="observe", version=2, expected_revision=1, access_revision=uuid4(),
+                                 payload={"approval_id": str(uuid4()), "digest": "1" * 64})
+        saved = {"id": str(uuid4()), "kind": "browser", "data": {"kind": "example"}}
+        links = Mock(revision=1)
+        transaction = Mock(side_effect=lambda **kwargs: nullcontext(links))
+        with (patch.object(host, "held", return_value=True),
+              patch.object(host, "_Docker", side_effect=AssertionError) as docker,
+              patch.object(host, "run", side_effect=AssertionError) as run,
+              patch.object(journal, "Journal") as constructor,
+              patch.object(journal, "visible", return_value=[saved])):
+            ledger = constructor.return_value
+            ledger.previous.return_value = {"result": {"id": saved["id"]}}
+            ledger.respond.side_effect = lambda value: value
+            ledger.visible_capacity.return_value = 200, 2
+            ledger.activity.return_value = [], None
+            with self.assertRaises(Problem) as caught:
+                journal.execute(transaction, request, "cached", "fixture", None)
+            self.assertEqual(caught.exception.code, "example_unavailable")
+            state = request.model_copy(update={"action": "state", "payload": {}})
+            result = journal.execute(transaction, state, "read", "fixture", None)
+            self.assertFalse(result["example_available"])
+            self.assertEqual(result["items"], [saved])
+            ledger.receipt.assert_not_called()
+            docker.assert_not_called()
+            run.assert_not_called()
 
     def test_pins_docker_arguments_and_network_denial(self):
         docker = host._Docker()

@@ -74,6 +74,34 @@ class WorkbenchPortableTests(TestCase):
                 self.prepare(self.build(self.note, dict(changed, data={**data, field: value})),
                              validators=journal.validators())
 
+    def test_corrected_citation_survives_terminal_history_without_forks(self):
+        from services.api.workbench import research
+        at = datetime.fromisoformat(self.note["created_at"])
+        prior = {self.note["id"]: self.note}
+        correction = dict(previous_id=self.note["id"], text="Corrected note", expires_at=None)
+        kind, data, refs = research.propose("research_correction", correction, prior, at)
+        changed = dict(self.note, id=str(UUID(int=6)), generation=2, kind=kind, data=data, references=refs)
+        prior[changed["id"]] = changed
+        for outcome in ("research_delete", "research_expire"):
+            target = dict(previous_id=changed["id"], reason="Superseded by a newer review")
+            for bad in (dict(target, reason="  "), dict(target, previous_id=self.note["id"])):
+                with self.assertRaises(ValueError):
+                    research.propose(outcome, bad, prior, at)
+            kind, data, refs = research.propose(outcome, target, prior, at)
+            end = dict(changed, id=str(UUID(int=7)), generation=3, kind=kind, data=data, references=refs)
+            wire, _ = self.prepare(self.build(self.note, changed, end), validators=research.VALIDATORS)
+            *_, restored = envelope.decode(wire, validators=research.VALIDATORS)
+            original, corrected, terminal = restored["records"]
+            self.assertEqual(corrected["data"], dict(original["data"], text="Corrected note", expires_at=None))
+            self.assertEqual(terminal["data"], {"reason": target["reason"]})
+            self.assertEqual(terminal["references"], [corrected["id"]])
+            fork = dict(end, id=str(UUID(int=8)), generation=4)
+            with self.assertRaises(ValueError):
+                self.prepare(self.build(self.note, changed, end, fork), validators=research.VALIDATORS)
+            moved = dict(changed, data=dict(changed["data"], association_id=str(self.package.snapshot.origins[0].id)))
+            with self.assertRaises(ValueError):
+                self.prepare(self.build(self.note, moved, end), validators=research.VALIDATORS)
+
     def test_exact_v4_inside_v5_reexport_and_separate_draft_counts(self):
         for appendix in (self.appendix, self.build()):
             wire, summary = self.prepare(appendix)

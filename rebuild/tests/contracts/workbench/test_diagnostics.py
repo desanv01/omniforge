@@ -210,3 +210,20 @@ class Routes(TestCase):
         self.assertEqual(self.client.post(self.preview, headers=self.headers, json={"url": "private"}).status_code, 422)
         self.assertEqual(self.client.post(self.preview, headers=self.headers, json={"x": "x" * 513}).status_code, 413)
         self.assertEqual(self.client.post(self.release, headers=self.headers, json={}).status_code, 422)
+
+    def test_last_authorization_refusal_releases_no_content_and_burns_approval(self):
+        preview = self.client.post(self.preview, json={}, headers=self.headers).json()
+        payload = {k: preview[k] for k in ("nonce", "sha256")}
+        headers = {**self.headers, "Idempotency-Key": "confirm"}
+        # Admission and preflight pass, then the session retires inside consume().
+        self.verify.side_effect = [None, None, Problem(403, "revoked", "forbidden", "private fixture")]
+        denied = self.client.post(self.release, headers=headers, json=payload)
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.json(), {"code": "revoked"})
+        self.assertNotIn("content-disposition", denied.headers)
+        self.verify.side_effect = None
+        self.assertEqual(self.client.post(self.release, headers=headers, json=payload).status_code, 409)
+        later = self.client.post(self.preview, json={}, headers=self.headers).json()
+        self.assertNotIn("download_released", later["content"])
+        self.assertNotIn("private fixture", later["content"])
+        self.assertNotEqual(later["nonce"], preview["nonce"])

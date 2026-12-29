@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from services.api import db
 from services.api.errors import Problem
-from . import access, tasks_runtime as runtime
+from . import access, journal, tasks_runtime as runtime
 
 DDL = """CREATE TABLE workbench_tasks (
     id uuid PRIMARY KEY,
@@ -158,13 +158,8 @@ class _Store:
     def view(self, row, binding):
         result = _view(row, binding, self.now())
         if result["status"] == "completed":
-            saved = self.sql("""SELECT entry FROM workbench_records WHERE case_id=:case
-                AND owner_id=:owner AND workspace_id=:space AND id=:id AND generation=:seq""",
-                space=self.scope.id, id=row["id"], seq=row["generation"] + 1).scalar_one_or_none()
-            _current(type(saved) is dict and saved.get("id") == str(row["id"])
-                     and saved.get("kind") == "task_receipt" and saved.get("case_revision") == row["case_revision"]
-                     and saved.get("generation") == row["generation"] + 1 and saved.get("references") == []
-                     and db.digest(saved.get("data")) == db.digest(result["result"]))
+            saved = journal.receipt_data(self.links, row, "task_receipt")
+            _current(db.digest(saved) == db.digest(result["result"]))
         return result
 
     def reserve(self, request, binding, operation, fingerprint):
@@ -249,8 +244,12 @@ def _run(transaction, binding, row, operation, fingerprint, publish):
         current = store.fetch(row["id"])
         _current(current["lease_id"] == row["lease_id"] and current["binding"] == binding
                  and store.authorized(current))
+        deadline = current["deadline"]
         _finish(store, current, outcome, publish, operation, fingerprint)
-        return store.view(current, binding)
+        result = store.view(current, binding)
+        if current["status"] == "completed":
+            _current(store.now() < deadline)
+        return result
 
 
 def _reconcile(transaction, binding, row, operation, fingerprint):
