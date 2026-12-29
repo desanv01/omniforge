@@ -96,7 +96,7 @@ export function useStage({ api, deny, item, stage, accessRevision, setWrite, set
         return { ...view.data, version };
       }
       const session =
-        stage === "Source" || stage === "Findings"
+        stage === "Source" || stage === "Source findings"
           ? await scanSession(item.id, item.revision, accessRevision, api.sessionId, signal)
           : undefined;
       signal.throwIfAborted();

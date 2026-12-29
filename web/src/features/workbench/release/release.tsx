@@ -131,7 +131,10 @@ function Progress({ status }: { status: ReleaseStatus }) {
   return (
     <div className="space-y-3 border-t pt-4">
       <h3 className="font-semibold">Current stage · {stepLabels[status.stage]}</h3>
-      <ol aria-label="Release stages" className="grid gap-1 sm:grid-cols-3 xl:grid-cols-6">
+      <ol
+        aria-label="Release stages"
+        className="grid gap-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] [overflow-wrap:normal]"
+      >
         {stages.map((stage, index) => (
           <li
             key={stage}
@@ -161,17 +164,6 @@ function Progress({ status }: { status: ReleaseStatus }) {
           <dd>{status.checkpoint ?? "Unknown"}</dd>
         </div>
       </dl>
-      <h3 className="font-semibold">Record counts</h3>
-      <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr))]">
-        {categories.map((category) => (
-          <div key={category}>
-            <dt className="text-muted-foreground capitalize">{category}</dt>
-            <dd className="font-semibold text-base tabular-nums">
-              {status.counts?.[category].toLocaleString() ?? "Unknown"}
-            </dd>
-          </div>
-        ))}
-      </dl>
       <h3 className="flex items-center gap-2 font-semibold">
         {status.blockers.length > 0 && (
           <CircleAlert aria-hidden className="size-4 text-amber-700 dark:text-amber-400" />
@@ -189,6 +181,17 @@ function Progress({ status }: { status: ReleaseStatus }) {
       )}
       <h3 className="font-semibold">Recovery route</h3>
       <p>{status.return_route}</p>
+      <h3 className="font-semibold">Record counts</h3>
+      <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr))]">
+        {categories.map((category) => (
+          <div key={category}>
+            <dt className="text-muted-foreground capitalize">{category}</dt>
+            <dd className="font-semibold text-base tabular-nums">
+              {status.counts?.[category].toLocaleString() ?? "Unknown"}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

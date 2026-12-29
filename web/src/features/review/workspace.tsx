@@ -1,4 +1,13 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { FilePlus2, Link2, RefreshCw, X } from "lucide-react";
 
@@ -6,12 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type Artifact, CaseError, type CaseRecord, digest, verify } from "@/features/cases/client";
 import { date, Notice, type WorkspaceProps } from "@/features/cases/common";
+import type { OriginalPin } from "@/features/cases/evidence";
 import { TrustedIDE } from "@/features/workbench/ide/ide";
 import { auth } from "@/lib/auth";
 
 import { type EvidenceLink, links, type Preview } from "./api";
 import { Inspector, Picker } from "./inspector";
-import { navigation, type Write } from "./navigation";
+import { dismissReview, navigation, type Write } from "./navigation";
 import { trainingFiles, trainingSelection } from "./passages";
 import type { RelationTarget } from "./relations/workspace";
 import type { IntakeDraft } from "./source/catalog";
@@ -23,6 +33,7 @@ import { focusTab, ReviewStage, type StageName, StageTabs } from "./stage";
 
 type Props = WorkspaceProps & {
   initialStage?: StageName;
+  initialOriginal?: OriginalPin;
   relationTarget?: RelationTarget;
   item: CaseRecord;
   origins: Artifact[];
@@ -31,7 +42,10 @@ type Props = WorkspaceProps & {
   update: (record: CaseRecord, origin: Artifact) => void;
   close: () => void;
   unsaved: RefObject<boolean>;
-  setReviewWriting: (active: boolean) => void;
+  setReviewLock: (active: boolean | "exercise") => void;
+  setReviewDirty: (active: boolean) => void;
+  requestStage: RefObject<((stage: StageName) => void) | null>;
+  onStage: (name: StageName) => void;
 };
 type List = { version: number; accessRevision: string; entries: EvidenceLink[] };
 
@@ -49,8 +63,12 @@ function CaseReview({
   update,
   close,
   unsaved,
-  setReviewWriting,
+  setReviewLock,
+  setReviewDirty,
+  requestStage,
+  onStage,
   initialStage,
+  initialOriginal,
   relationTarget,
 }: Props) {
   const [exercise, setExercise] = useState<{ snapshot_id: string; member_id: string }>();
@@ -67,6 +85,7 @@ function CaseReview({
   const [queued, setQueued] = useState<StageName>();
   const [write, setWrite] = useState<Write>();
   const [scanTarget, setScanTarget] = useState<ScanTarget>();
+  const [original, setOriginal] = useState(initialOriginal);
   const [recording, setRecording] = useState<File>();
   const [draft, changeDraft] = useState<ReviewDraft>();
   const [intake, setIntake] = useState<IntakeDraft>();
@@ -83,6 +102,9 @@ function CaseReview({
   const heading = useRef<HTMLHeadingElement>(null);
   const entries = list?.version === accessVersion ? list.entries : undefined;
   const detail = entries?.find((entry) => entry.id === opened);
+  // The IDE owns its lease and its Back button. A case switch must never
+  // unmount it while starting, publishing, or checking cleanup.
+  const exerciseActive = !!exercise && !!ideRequest && !error;
 
   useLayoutEffect(() => {
     if (!list?.accessRevision) return;
@@ -103,21 +125,23 @@ function CaseReview({
   }, [busy, detail, entries, stage]);
 
   useLayoutEffect(() => {
-    setReviewWriting(!!write);
-    return () => setReviewWriting(false);
-  }, [write, setReviewWriting]);
+    setReviewLock(exerciseActive ? "exercise" : !!write);
+    return () => setReviewLock(false);
+  }, [write, exerciseActive, setReviewLock]);
 
   useLayoutEffect(() => {
     unsaved.current = !!reason.trim() || !!draft || !!scratch || !!intake;
+    setReviewDirty(unsaved.current);
     function warn(event: BeforeUnloadEvent) {
-      if (unsaved.current || write) event.preventDefault();
+      if (unsaved.current || write || exerciseActive) event.preventDefault();
     }
     window.addEventListener("beforeunload", warn);
     return () => {
       unsaved.current = false;
+      setReviewDirty(false);
       window.removeEventListener("beforeunload", warn);
     };
-  }, [unsaved, reason, draft, scratch, intake, write]);
+  }, [unsaved, reason, draft, scratch, intake, write, exerciseActive, setReviewDirty]);
 
   const run = useCallback(
     (label: string, action: (signal: AbortSignal) => Promise<void>, mutation = false) => {
@@ -167,6 +191,7 @@ function CaseReview({
       priorGrant.current = accessRevision;
       if (changed) {
         setScanTarget(undefined);
+        setOriginal(undefined);
         setIntake(undefined);
         setQueued(undefined);
         setExercise(undefined);
@@ -234,8 +259,7 @@ function CaseReview({
   }, [close, detail]);
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if (stage === "Linked evidence" && event.key === "Escape" && !event.defaultPrevented && !event.isComposing)
-        dismiss();
+      if (stage === "Linked evidence" && dismissReview(event)) dismiss();
     }
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
@@ -340,6 +364,7 @@ function CaseReview({
 
   const changeStage = useCallback(
     (next: StageName) => {
+      if (exerciseActive) return;
       const selection = navigation(stage, next, write);
       setQueued(selection.queued);
       if (selection.active === stage) return;
@@ -357,13 +382,23 @@ function CaseReview({
       if (entries && (next === "Linked evidence" || next === "Relationships")) refresh();
       focusTab(selection.active);
     },
-    [stage, write, entries, refresh],
+    [stage, write, entries, refresh, exerciseActive],
   );
   useLayoutEffect(() => {
     if (queued && !write) changeStage(queued);
   }, [queued, write, changeStage]);
+  useImperativeHandle(requestStage, () => changeStage, [changeStage]);
+  useLayoutEffect(() => {
+    onStage(stage);
+    const url = new URL(window.location.href);
+    const view = stage === "Report & recovery" ? "report" : "review";
+    if (url.searchParams.get("view") !== view) {
+      url.searchParams.set("view", view);
+      window.history.replaceState(null, "", url);
+    }
+  }, [stage, onStage]);
 
-  if (exercise && ideRequest && list?.version === accessVersion) {
+  if (exerciseActive && exercise && ideRequest && list?.version === accessVersion) {
     return (
       <TrustedIDE
         source={exercise}
@@ -403,13 +438,15 @@ function CaseReview({
           <ReviewStage
             key={`${stage}/${list.accessRevision}/${accessVersion}/${item.revision}`}
             setWrite={setWrite}
+            original={original}
+            clearOriginal={() => setOriginal(undefined)}
             intake={intake}
             setIntake={setIntake}
             scanTarget={scanTarget}
             setScanTarget={setScanTarget}
             openScan={(target) => {
               setScanTarget(target);
-              changeStage("Findings");
+              changeStage("Source findings");
             }}
             api={api}
             deny={deny}

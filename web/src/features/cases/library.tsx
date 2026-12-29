@@ -19,7 +19,8 @@ function Services({ caps }: { caps: Capabilities }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground text-xs">
       {["cases", "artifacts", "provider", "scheduler"].map((feature, index) => {
-        const status = caps.features[feature]?.status ?? "unknown";
+        const status =
+          feature === "provider" && auth.isWorkbench() ? "off" : (caps.features[feature]?.status ?? "unknown");
         return (
           <span key={feature} className="inline-flex items-center gap-1.5">
             <span
@@ -129,8 +130,11 @@ function PackageReview({ review, bytes, reviewEnabled }: { review: Preview; byte
 
 export function Library(props: WorkspaceProps & { accessVersion?: number }) {
   const accessVersion = props.accessVersion ?? 0;
-  const detection = useSearchParams().get("view") === "detection";
-  const openPath = (id: string) => path(false, id) + (detection ? "&view=detection" : "");
+  const selectedView = useSearchParams().get("view");
+  const detection = selectedView === "detection";
+  const section = auth.isWorkbench() && (selectedView === "review" || selectedView === "report") ? selectedView : null;
+  const openPath = (id: string) =>
+    path(false, id) + (detection ? "&view=detection" : section ? "&view=" + section : "");
   const t = useTranslations("flashInvestigation");
   const router = useRouter();
   const work = useWork(props);
@@ -217,10 +221,18 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
     setReview(undefined);
   }
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-case-dirty={mode !== "library"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-xl tracking-tight">{detection ? "Detection" : "Case library"}</h2>
+          <h2 className="font-semibold text-xl tracking-tight">
+            {detection
+              ? "Detection"
+              : section === "review"
+                ? "Choose a case for evidence"
+                : section === "report"
+                  ? "Choose a case for reports"
+                  : "Case library"}
+          </h2>
           <p className="mt-1 text-muted-foreground">
             {detection
               ? "Choose a case to reopen saved comparisons or compare two rules offline."

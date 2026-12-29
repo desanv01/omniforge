@@ -104,7 +104,7 @@ test("supplied findings, event revisions and scoped suggestion decisions", async
     await click("Inspect original");
     await expect(panel.getByRole("combobox", { name: "Observation" })).toBeVisible();
   };
-  await button(page, "Findings").press("Enter");
+  await button(page, "Case findings").press("Enter");
   await inspect("exchange");
   await select("Observation", "1 · sample-1");
   await expect(panel).toContainText("source coverage");

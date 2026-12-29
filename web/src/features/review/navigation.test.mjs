@@ -19,7 +19,7 @@ test("a pending access read can mount only the latest selected tab, and writes b
   assert.equal(selection.active, "Source");
   selection = navigation(selection.active, "Activity");
   assert.equal(await read, "Activity");
-  assert.deepEqual(navigation("Source", "Findings", "write"), { active: "Source" });
+  assert.deepEqual(navigation("Source", "Source findings", "write"), { active: "Source" });
   assert.deepEqual(navigation("Source", "Source", "scan"), { active: "Source" });
 });
 
@@ -54,13 +54,13 @@ for (const timing of ["immediate", "after refresh"]) {
     );
     if (timing === "immediate") {
       selection = navigation(selection.active, "Activity", "scan");
-      selection = navigation(selection.active, "Findings", "scan");
-      assert.deepEqual(selection, { active: "Source", queued: "Findings" });
+      selection = navigation(selection.active, "Source findings", "scan");
+      assert.deepEqual(selection, { active: "Source", queued: "Source findings" });
     }
     release(saved.id);
     await pending;
-    selection = navigation(selection.active, selection.queued ?? "Findings");
-    assert.deepEqual(selection, { active: "Findings" });
+    selection = navigation(selection.active, selection.queued ?? "Source findings");
+    assert.deepEqual(selection, { active: "Source findings" });
     assert.deepEqual(events, [[source.id, states[0].operation], "read"]);
     assert.equal(states[1].operation, states[0].operation);
     const result = resolveScan(states[1], [source], [unrelated, saved]);

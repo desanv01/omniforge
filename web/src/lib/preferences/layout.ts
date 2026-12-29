@@ -1,3 +1,6 @@
+export const DENSITY_VALUES = ["comfortable", "compact"] as const;
+export type Density = (typeof DENSITY_VALUES)[number];
+
 // Sidebar Variant
 export const SIDEBAR_VARIANT_OPTIONS = [
   { label: "Sidebar", value: "sidebar" },

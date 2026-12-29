@@ -2,6 +2,12 @@ import type { StageName } from "./stage";
 
 export type Write = "scan" | "write" | undefined;
 
+export function dismissReview(event: KeyboardEvent) {
+  if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return false;
+  if (event.target instanceof Element && event.target.closest('dialog,[role="dialog"]')) return false;
+  return !document.querySelector("dialog[open]");
+}
+
 // Keep only a destination, never a callback that could repeat a submission.
 export function navigation(active: StageName, requested: StageName, write: Write) {
   if (write === "write") return { active };

@@ -284,7 +284,7 @@ test("linked passages survive a lost list response and a cold restart", async ({
     await button(page, "Scan Python").click();
     await expect(page.getByText(/1 observations/).first()).toBeVisible();
   }
-  await tab("Findings").click();
+  await tab("Source findings").click();
   await button(page, "Open finding").click();
   if (!reopen) {
     await page.getByLabel("Review status").selectOption("unresolved");
