@@ -6,7 +6,6 @@ from hashlib import sha256
 from importlib.util import find_spec
 from io import BufferedReader, BytesIO
 import json
-import subprocess
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
@@ -239,6 +238,20 @@ class DocumentTests(TestCase):
             self.assertEqual(pdf._parse(), ("extractor_unavailable", []))
             fake.buffer.read.assert_not_called()
 
+    def test_pdf_missing_startxref_is_rejected_before_import(self):
+        for raw in (b"%PDF-1.4\ntruncated", training_pdf().split(b"startxref")[0] + b"%%EOF"):
+            with patch.object(pdf, "_bounded", return_value=True), \
+                    patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(raw))), \
+                    patch.dict(pdf.sys.modules, {"pypdf": None}):
+                self.assertEqual(pdf._parse(), ("unreadable", []))
+
+    def test_pdf_missing_or_wrong_reader_never_claims_corruption(self):
+        for reader in (None, Mock(__version__="unknown")):
+            with patch.object(pdf, "_bounded", return_value=True), \
+                    patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf()))), \
+                    patch.dict(pdf.sys.modules, {"pypdf": reader}):
+                self.assertEqual(pdf._parse(), ("extractor_unavailable", []))
+
     def test_pdf_buffered_input_waits_for_all_fragments(self):
         class Fragmented(BytesIO):
             def readinto(self, buffer):
@@ -273,37 +286,102 @@ class DocumentTests(TestCase):
                 header = f"pages={count}\n".encode()
                 # Even a complete payload is ineligible if the worker timed out.
                 output = header + json.dumps(["ready", ["private excerpt"] * count]).encode()
-                timeout = subprocess.TimeoutExpired("reader", 0.01, output=output)
-                with patch("subprocess.run", side_effect=timeout) as run, self.assertLogs(pdf.__name__) as log:
+                with patch.object(pdf, "_run", return_value=(output, "time_limit")), self.assertLogs(pdf.__name__) as log:
                     self.assertEqual(pdf.extract(raw, 0.01),
                                      ("page_limit" if count > 100 else "time_limit", []))
-                self.assertEqual(run.call_args.kwargs["timeout"], 0.01)
-                self.assertEqual(run.call_args.kwargs["env"]["PATH"], "")
                 self.assertIn(f"pages={count} budget_s=0.010", log.output[0])
                 self.assertIn("termination=time_limit", log.output[0])
                 self.assertNotIn("private excerpt", log.output[0])
-                with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, header)):
+                with patch.object(pdf, "_run", return_value=(header, "reader_interrupted")):
                     self.assertEqual(pdf.extract(raw, 5),
                                      ("page_limit" if count > 100 else "reader_interrupted", []))
 
     def test_pdf_incomplete_count_never_claims_a_page_cap(self):
         raw = training_pdf(101)
-        for incomplete in (None, b"pages=101", b"pages=101x\n", b'["page_limit", []]'):
-            timeout = subprocess.TimeoutExpired("reader", 5, output=incomplete)
-            with patch("subprocess.run", side_effect=timeout), self.assertLogs(pdf.__name__) as log:
+        for incomplete in (b"", b"pages=101", b"pages=101x\n", b'["page_limit", []]'):
+            with patch.object(pdf, "_run", return_value=(incomplete, "time_limit")), self.assertLogs(pdf.__name__) as log:
                 coverage, rows = self.project(raw, "training.pdf")
             self.assertEqual((coverage[0]["status"], coverage[0]["pages"], rows), ("time_limit", 0, []))
             self.assertIn("pages=None", log.output[0])
-        with patch("subprocess.run") as run:
+        with patch("subprocess.Popen") as run:
             self.assertEqual(pdf.extract(raw, 0), ("time_limit", []))
             self.assertEqual(pdf.extract(b"x" * (pdf.MAX_BYTES + 1), 10), ("input_limit", []))
             run.assert_not_called()
 
     def test_pdf_clean_exit_still_requires_a_matching_count(self):
         for header in (b"", b"pages=2\n"):
-            result = subprocess.CompletedProcess([], 0, header + b'["ready", ["partial"]]')
-            with patch("subprocess.run", return_value=result):
+            with patch.object(pdf, "_run", return_value=(header + b'["ready", ["partial"]]', None)):
                 self.assertEqual(pdf.extract(training_pdf(2), 5), ("extractor_unavailable", []))
+
+    def test_pdf_output_and_utf8_limits_never_return_a_prefix(self):
+        raw = training_pdf()
+        with patch.object(pdf, "MAX_BYTES", len(raw)):
+            for extra, status in (("", "ready"), ("é", "extractor_unavailable")):
+                output = b"pages=2\n" + json.dumps(["ready", ["x" * len(raw), extra]]).encode()
+                with patch.object(pdf, "_run", return_value=(output, None)):
+                    self.assertEqual(pdf.extract(raw, 5), (status, ["x" * len(raw), ""] if not extra else []))
+            oversized = b'pages=1\n["ready", ["prefix"]]' + b" " * (6 * len(raw) + 4096)
+            with patch.object(pdf, "_run", return_value=(oversized, None)):
+                self.assertEqual(pdf.extract(raw, 5), ("output_limit", []))
+
+    def test_pdf_expired_import_or_count_never_starts_the_next_phase(self):
+        for clock in ([1, 3], [1, 2, 3]):
+            reader = Mock(__version__=pdf.VERSION)
+            page = Mock()
+            reader.PdfReader.return_value.is_encrypted = False
+            reader.PdfReader.return_value.pages = [page]
+            with patch.object(pdf, "_bounded", return_value=True), \
+                    patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf()))), \
+                    patch.object(pdf.sys, "stdout", SimpleNamespace(buffer=BytesIO())), \
+                    patch.dict(pdf.sys.modules, {"pypdf": reader}), patch.object(pdf, "perf_counter_ns", side_effect=clock):
+                self.assertEqual(pdf._parse(deadline=3), ("time_limit", []))
+                self.assertEqual(reader.PdfReader.called, len(clock) == 3)
+                page.extract_text.assert_not_called()
+
+    def test_pdf_startup_uses_the_same_deadline_as_processing(self):
+        for timeout, cap in ((0.01, 10_000_000), (15, 5 * pdf.NS)):
+            with patch("subprocess.Popen") as spawn, patch.object(pdf, "perf_counter_ns",
+                    side_effect=[0, cap, cap]), self.assertLogs(pdf.__name__) as log:
+                worker = spawn.return_value.__enter__.return_value
+                self.assertEqual(pdf.extract(b"%PDF-1.4\ntruncated", timeout), ("time_limit", []))
+                self.assertEqual(spawn.call_args.kwargs["env"]["PATH"], "")
+                self.assertEqual(spawn.call_args.args[0][-1], str(cap))
+                worker.communicate.assert_not_called()
+                worker.kill.assert_called_once()
+                spawn.return_value.__exit__.assert_called_once()
+                self.assertIn("termination=time_limit", log.output[0])
+
+    def test_pdf_watchdog_kills_and_reaps_and_never_indexes_late_output(self):
+        raw = training_pdf()
+        output = (b"import=2000000000\ncount=3000000000\npages=1\nextract=4000000000\n"
+                  b'["ready", ["private excerpt"]]')
+        for code, end, reason in ((-9, 5, "time_limit"), (0, 5, "time_limit"), (-9, 4, "reader_interrupted")):
+            with patch("subprocess.Popen") as spawn, patch("threading.Timer") as timer, \
+                    patch.object(pdf, "perf_counter_ns", side_effect=[0, pdf.NS, end * pdf.NS, end * pdf.NS]), \
+                    self.assertLogs(pdf.__name__) as log:
+                worker = spawn.return_value.__enter__.return_value
+                worker.returncode = code
+                def communicate(input):
+                    self.assertEqual(input, raw)
+                    timer.return_value.start.assert_called_once()
+                    if reason == "time_limit" and code:
+                        timer.call_args.args[1]()
+                    return output, None
+                worker.communicate.side_effect = communicate
+                coverage, rows = self.project(raw, "training.pdf")
+                self.assertEqual((coverage[0]["status"], rows), (reason, []))
+                timer.assert_called_once_with(4, worker.kill)
+                if reason == "time_limit" and code:
+                    worker.kill.assert_called_once()
+                timer.return_value.cancel.assert_called_once()
+                timer.return_value.join.assert_called_once()
+                spawn.return_value.__exit__.assert_called_once()
+                self.assertIn("stage=extract", log.output[0])
+                self.assertIn("import_ms=1000.000 count_ms=1000.000", log.output[0])
+                self.assertNotIn("private excerpt", log.output[0])
+        with patch.object(pdf, "_run", return_value=(b'pages=1\n["ready", ["retried"]]', None)):
+            coverage, rows = self.project(raw, "training.pdf")
+            self.assertEqual((coverage[0]["status"], rows[0]["body"]), ("ready", "retried"))
 
     @skipUnless(find_spec("pypdf"), "requires locked pypdf")
     def test_pdf_memory_interrupt_while_counting_has_no_count(self):
