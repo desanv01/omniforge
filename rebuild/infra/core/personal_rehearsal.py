@@ -24,9 +24,31 @@ def _volume(path):
     return name.value.casefold()
 
 
-def reserve(home, ports, *, mode):
-    """Budget independent new allocations. Never count deletion of the original."""
-    from infra.core.release_gate import capacity
+def requirements(mode):
+    """Conservative simultaneous Windows allocation plus an engine filesystem check."""
+    from infra.core.release_gate import allocation_budget
+    restore = mode in ("restore", "offline-open", "restore after new backup")
+    amount = stream.LIMIT if restore or mode in ("backup", "offline-save") else 1 << 30
+    database = 2 * stream.LIMIT if restore else 1 << 30
+    retained = stream.LIMIT if mode == "restore after new backup" else 0
+    return {"Windows": retained + allocation_budget([amount, database, 512 << 20]),
+            "Engine": allocation_budget([database])}
+
+
+def capacity_report(free, mode):
+    lines = []
+    for name, required in requirements(mode).items():
+        available = free[name]
+        need(type(available) is int and available >= 0, "unknown_capacity")
+        short = max(0, required - available)
+        gib = 1 << 30
+        lines.append(f"{name} {mode} requires {required/gib:g} GiB, "
+                     f"{available/gib:.3f} GiB free, {short:,} bytes short.")
+    return lines
+
+
+def reserve(home, ports, *, mode, preview=False):
+    """Never count deletion of the original. Show backup and restore separately."""
     backup._local(home)
     profile.node(home, directory=True)
     image = profile.one(ports, ["image", "inspect", profile.IMAGE])
@@ -38,16 +60,16 @@ def reserve(home, ports, *, mode):
     row = df.decode("ascii").splitlines()[-1].split()
     need(len(row) == 6 and row[-1] == "/" and row[3].isdigit(), "unknown_capacity")
     engine = int(row[3]) * 1024
-    # Budget for the complete current archive limit, including local disk
-    # backing the engine. Larger or separately provisioned sites need sizing.
-    restore = mode in ("restore", "offline-open")
-    amount = stream.LIMIT if restore or mode in ("backup", "offline-save") else 1 << 30
-    database = 2 * stream.LIMIT if restore else 1 << 30
-    try:
-        capacity({"profile": (shutil.disk_usage(home).free, [amount, database, 512 << 20]),
-                  "engine": (engine, [database])})
-    except ValueError:
-        raise profile.ProfileError("insufficient_space") from None
+    free = {"Windows": shutil.disk_usage(home).free, "Engine": engine}
+    def fits(action):
+        return all(free[k] >= n for k, n in requirements(action).items())
+
+    if preview:
+        print(f"Selected Windows volume {home.drive}")
+        for action in ("backup", "restore", "restore after new backup"):
+            print(*capacity_report(free, action), sep="\n")
+    need(fits(mode), "insufficient_space")
+    return fits("restore after new backup" if mode in ("backup", "offline-save") else "restore")
 
 
 def material(home, archive, ports, *, create):

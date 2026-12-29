@@ -63,6 +63,13 @@ def install(root, binary, ports):
     verify(target)
 
 
+def confirm_backup(recoverable):
+    if recoverable:
+        return True
+    print("Space for a full backup and local recovery is not assured. Keep the original.")
+    return input("Type BACKUP to create an unverified archive anyway > ") == "BACKUP"
+
+
 def run():
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode and
             Path(sys.executable).resolve() == (CORE / ".venv/Scripts/python.exe").resolve()):
@@ -110,10 +117,12 @@ def run():
         return 0
     if mode in ("backup", "restore", "offline-save", "offline-open"):
         from uuid import uuid4
-        controls.reserve(home, ports, mode=mode)
+        recoverable = controls.reserve(home, ports, mode=mode, preview=True)
         if mode in ("backup", "offline-save"):
+            profile.need(confirm_backup(recoverable), "backup_cancelled")
             source = select(True)
             backup._profile(source, ports)
+            controls.reserve(home, ports, mode=mode)
             if not folder.exists():
                 profile.canonical(folder, new=True)
                 folder.mkdir()
@@ -121,7 +130,10 @@ def run():
             target = folder / (uuid4().hex + ".ofbackup")
             material = (controls.material(home, target.stem, ports, create=True)
                         if mode == "offline-save" else None)
-            saved = backup.create(source, target, ports, recovery_key=material)
+            def confirm_space():
+                still_fits = controls.reserve(home, ports, mode=mode)
+                profile.need(not recoverable or still_fits, "restore_capacity_changed")
+            saved = backup.create(source, target, ports, recovery_key=material, before_write=confirm_space)
             print("Created an unverified archive in the private backup folder. Record these locally.")
             print(target.name, saved["sha256"])
             print("Keep the original stopped. Restore into the unused recovery profile to verify.")
@@ -138,15 +150,15 @@ def run():
             material = (controls.material(home, Path(name).stem, ports, create=False)
                         if mode == "offline-open" else None)
             receipt = backup.restore(folder / name, restored, ports, expected_sha256=pin, source_root=source,
-                                     recovery_key=material)
+                                     recovery_key=material, before_write=lambda: controls.reserve(home, ports, mode=mode))
             profile.need(receipt["verified"], "restore_unconfirmed")
             print("Verified independent restore. Open Start Personal Recovery for a fresh sign-in.")
         return 0
     root = select(False) if mode == "recovery" else primary
     backup._local(root)
+    controls.reserve(root.parent, ports, mode=mode)
     if not root.exists():
         profile.need(mode != "recovery", "restore_first")
-        controls.reserve(home, ports, mode=mode)
         personal.preflight(8827)
         personal.prepare(root, ports, workbench=True)
     backup._profile(root, ports)

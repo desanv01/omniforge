@@ -46,15 +46,20 @@ def compatible(kind, version, *, destination="empty"):
     return readers[kind, version]
 
 
+def allocation_budget(allocations):
+    """Required free bytes, rounded up. Shared by the preview and the write gate."""
+    require(allocations and all(type(n) is int and n >= 0 for n in allocations)
+            and sum(allocations) > 0, "unknown capacity")
+    return (sum(allocations) * 5 + 3) // 4
+
+
 def capacity(volumes):
     """Inputs by physical volume. Count concurrent allocations and retain a 25% reserve."""
     require(type(volumes) is dict and volumes, "unknown volume")
     needed = {}
     for volume, (free, allocations) in volumes.items():
-        require(type(free) is int and free >= 0 and allocations and
-                all(type(n) is int and n >= 0 for n in allocations) and sum(allocations) > 0,
-                "unknown capacity")
-        needed[volume] = (sum(allocations) * 5 + 3) // 4
+        require(type(free) is int and free >= 0, "unknown capacity")
+        needed[volume] = allocation_budget(allocations)
         require(free >= needed[volume], "insufficient space")
     return needed
 

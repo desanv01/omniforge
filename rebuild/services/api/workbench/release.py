@@ -39,8 +39,18 @@ def project(previous, proof, space, comparison, scope):
             counts = Counts.model_validate(record)
     except Exception:
         problems.append("Rehearsal receipt unavailable. Repeat comparison on a fresh copy.")
-    if not space or space["free_mib"] <= space["reserve_mib"]:
+    from infra.core.personal_rehearsal import requirements
+    if not space:
         problems.append("Check available disk space before making a copy.")
+    else:
+        available = space["free_mib"] * 1048576
+        for action in ("backup", "restore", "restore after new backup"):
+            budget = requirements(action)
+            missing = budget["Windows"] - available
+            if missing > 0:
+                problems.append(f"Local {action} requires {budget['Windows'] / (1 << 30):g} GiB. "
+                                f"Allow {missing // 1048576:,} MiB more on this volume. "
+                                "Check the engine separately in the launcher.")
     if not proof:
         problems.append("No independent restore has been verified for this installation.")
     if counts and (counts.conflicting or counts.unsupported):
