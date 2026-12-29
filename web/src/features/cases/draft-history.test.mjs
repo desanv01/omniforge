@@ -1,4 +1,4 @@
-import { guardHistory } from "./draft-history.ts";
+import { guardHistory, installHistoryListener } from "./draft-history.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -57,6 +57,22 @@ function fixture(modern = true, index = 2) {
     },
   };
 }
+
+test("a pre-hydration listener protects a later editor before synchronous route restoration", () => {
+  const f = fixture(false);
+  f.cleanup();
+  installHistoryListener(f.browser);
+  const prompts = [];
+  const release = guardHistory(f.browser, () => true, (leave) => prompts.push(leave), assert.fail);
+  f.cleanup();
+  f.pop(undefined, "/home");
+  assert.deepEqual(f.routed, []);
+  assert.equal(f.browser.location.href, "/case");
+  assert.equal(prompts.length, 1);
+  release();
+  f.pop(1, "/library");
+  assert.deepEqual(f.routed, ["/library"]);
+});
 
 test("Back and Forward stop before the router, then replay the exact intended step only on explicit exit", () => {
   const f = fixture();
