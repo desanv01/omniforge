@@ -457,9 +457,9 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         return CasePage(items=items, next_cursor=next_cursor)
 
     if workbench:
-        from services.api.workbench.switch import switch_cases
+        from services.api.workbench.switch import SwitchPage, switch_cases
 
-        @app.get("/api/v1/cases/switch", operation_id="switch_cases")
+        @app.get("/api/v1/cases/switch", response_model=SwitchPage, operation_id="switch_cases")
         def switch_snapshot(request: Request, context=Depends(event_principal)):
             return switch_cases(engine(), context, request.state.check_defense_owner)
 

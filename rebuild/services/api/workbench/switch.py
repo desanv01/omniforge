@@ -1,8 +1,23 @@
 """A bounded Switch projection. Never join pages admitted under different grants."""
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field
 from sqlalchemy import text
 
 from services.api.case_restore import owner
 from services.api.errors import Problem
+from services.api.contracts import ContractModel
+
+
+class SwitchItem(ContractModel):
+    id: UUID
+    title: str
+    updated_at: AwareDatetime
+
+
+class SwitchPage(ContractModel):
+    items: list[SwitchItem] = Field(max_length=500)
+    limited: bool
 
 
 def switch_cases(engine, context, check):

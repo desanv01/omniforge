@@ -1962,6 +1962,14 @@ export type Rates = {
 };
 
 /**
+ * RelationshipPage
+ */
+export type RelationshipPage = {
+    links: LinkPage;
+    state: WorkResult;
+};
+
+/**
  * ReplayResult
  */
 export type ReplayResult = {
@@ -11339,6 +11347,80 @@ export type ReviewOpenLinkResponses = {
 };
 
 export type ReviewOpenLinkResponse = ReviewOpenLinkResponses[keyof ReviewOpenLinkResponses];
+
+export type ReviewRelationshipsData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/review/relationships';
+};
+
+export type ReviewRelationshipsErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type ReviewRelationshipsError = ReviewRelationshipsErrors[keyof ReviewRelationshipsErrors];
+
+export type ReviewRelationshipsResponses = {
+    /**
+     * Successful Response
+     */
+    200: RelationshipPage;
+};
+
+export type ReviewRelationshipsResponse = ReviewRelationshipsResponses[keyof ReviewRelationshipsResponses];
 
 export type ReviewWorkspaceData = {
     /**

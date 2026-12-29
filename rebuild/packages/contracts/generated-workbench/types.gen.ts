@@ -1656,6 +1656,24 @@ export type NotePage = {
 };
 
 /**
+ * NoteReceipt
+ */
+export type NoteReceipt = {
+    /**
+     * Case Revision
+     */
+    case_revision: number;
+    /**
+     * Items
+     */
+    items: Array<ResolvedNote>;
+    /**
+     * Operation Note Id
+     */
+    operation_note_id: string | null;
+};
+
+/**
  * Observation
  */
 export type Observation = {
@@ -1985,6 +2003,14 @@ export type Rates = {
      * Recall
      */
     recall: number | null;
+};
+
+/**
+ * RelationshipPage
+ */
+export type RelationshipPage = {
+    links: LinkPage;
+    state: WorkResult;
 };
 
 /**
@@ -2781,6 +2807,38 @@ export type Supplied = {
      * Transport Complete
      */
     transport_complete: boolean;
+};
+
+/**
+ * SwitchItem
+ */
+export type SwitchItem = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * SwitchPage
+ */
+export type SwitchPage = {
+    /**
+     * Items
+     */
+    items: Array<SwitchItem>;
+    /**
+     * Limited
+     */
+    limited: boolean;
 };
 
 /**
@@ -4577,6 +4635,75 @@ export type ReviewCaseRestoreResponses = {
 };
 
 export type ReviewCaseRestoreResponse = ReviewCaseRestoreResponses[keyof ReviewCaseRestoreResponses];
+
+export type SwitchCasesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/cases/switch';
+};
+
+export type SwitchCasesErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type SwitchCasesError = SwitchCasesErrors[keyof SwitchCasesErrors];
+
+export type SwitchCasesResponses = {
+    /**
+     * Successful Response
+     */
+    200: SwitchPage;
+};
+
+export type SwitchCasesResponse = SwitchCasesResponses[keyof SwitchCasesResponses];
 
 export type GetCaseData = {
     body?: never;
@@ -10889,6 +11016,86 @@ export type SearchSelectedCaseEvidenceResponses = {
 
 export type SearchSelectedCaseEvidenceResponse = SearchSelectedCaseEvidenceResponses[keyof SearchSelectedCaseEvidenceResponses];
 
+export type GetNoteReceiptData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/note-receipt';
+};
+
+export type GetNoteReceiptErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type GetNoteReceiptError = GetNoteReceiptErrors[keyof GetNoteReceiptErrors];
+
+export type GetNoteReceiptResponses = {
+    /**
+     * Successful Response
+     */
+    200: NoteReceipt;
+};
+
+export type GetNoteReceiptResponse = GetNoteReceiptResponses[keyof GetNoteReceiptResponses];
+
 export type ListCaseNotesData = {
     body?: never;
     path: {
@@ -11658,6 +11865,80 @@ export type ReviewOpenLinkResponses = {
 };
 
 export type ReviewOpenLinkResponse = ReviewOpenLinkResponses[keyof ReviewOpenLinkResponses];
+
+export type ReviewRelationshipsData = {
+    body?: never;
+    path: {
+        /**
+         * Case Id
+         */
+        case_id: string;
+    };
+    query?: never;
+    url: '/api/v1/cases/{case_id}/review/relationships';
+};
+
+export type ReviewRelationshipsErrors = {
+    /**
+     * Bearer authentication required
+     */
+    401: ErrorEnvelope;
+    /**
+     * Case grant required
+     */
+    403: ErrorEnvelope;
+    /**
+     * Resource not found
+     */
+    404: ErrorEnvelope;
+    /**
+     * Method not allowed
+     */
+    405: ErrorEnvelope;
+    /**
+     * Idempotency or revision conflict
+     */
+    409: ErrorEnvelope;
+    /**
+     * Upload limit exceeded
+     */
+    413: ErrorEnvelope;
+    /**
+     * Unsupported media type
+     */
+    415: ErrorEnvelope;
+    /**
+     * Sanitized request validation error
+     */
+    422: ErrorEnvelope;
+    /**
+     * Stream concurrency limit reached
+     */
+    429: ErrorEnvelope;
+    /**
+     * Sanitized internal error
+     */
+    500: ErrorEnvelope;
+    /**
+     * Requested capability is unsupported
+     */
+    501: ErrorEnvelope;
+    /**
+     * Dependency or publication unavailable
+     */
+    503: ErrorEnvelope;
+};
+
+export type ReviewRelationshipsError = ReviewRelationshipsErrors[keyof ReviewRelationshipsErrors];
+
+export type ReviewRelationshipsResponses = {
+    /**
+     * Successful Response
+     */
+    200: RelationshipPage;
+};
+
+export type ReviewRelationshipsResponse = ReviewRelationshipsResponses[keyof ReviewRelationshipsResponses];
 
 export type ReviewWorkspaceData = {
     /**
