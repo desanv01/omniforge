@@ -59,13 +59,21 @@ function DefenseNavigation() {
         !historical &&
         !detection &&
         !home &&
-        !["review", "report"].includes(view ?? "") &&
+        !["review", "report", "findings"].includes(view ?? "") &&
         !(offline && selected && !view),
     },
     ...(offline
       ? [
           ...(selected
-            ? [{ title: "Evidence and notes", icon: Library, href: path(false, selected), active: !view }]
+            ? [
+                { title: "Evidence and notes", icon: Library, href: path(false, selected), active: !view },
+                {
+                  title: "Case findings",
+                  icon: FileText,
+                  href: path(false, selected) + "&view=findings",
+                  active: view === "findings",
+                },
+              ]
             : []),
           { title: "Review", icon: Library, href: path(false, selected) + "&view=review", active: view === "review" },
         ]
@@ -92,7 +100,7 @@ function DefenseNavigation() {
     { title: "Historical cases", icon: History, href: path(true), active: historical },
   ];
   return (
-    <SidebarGroup>
+    <SidebarGroup role="navigation" aria-label="Workspace">
       {blocked && (
         <p role="alert" className="p-2 text-sm">
           {blocked}
@@ -114,6 +122,7 @@ function DefenseNavigation() {
                   selected &&
                   [
                     "Evidence and notes",
+                    "Case findings",
                     "Review",
                     "Detection",
                     "Review report and package",
@@ -179,6 +188,7 @@ function DefenseNavigation() {
 }
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+  const { setOpenMobile } = useSidebar();
   const currentUser = useCurrentUser();
   const t = useTranslations("Aegis");
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
@@ -198,10 +208,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <Link prefetch={false} href={auth.isWorkbench() ? "/cases/" : landing}>
+            <SidebarMenuButton asChild className="h-auto">
+              <Link
+                prefetch={false}
+                href={auth.isWorkbench() ? "/cases/" : landing}
+                onNavigate={() => setOpenMobile(false)}
+              >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/omniforge.svg" alt="OmniForge" width={40} height={40} className="shrink-0" />
+                <img src="/omniforge.svg" alt="" width={40} height={40} className="shrink-0" />
                 <span className="flex flex-col">
                   <span className="font-semibold text-base">{APP_CONFIG.name}</span>
                   <span className="text-muted-foreground text-xs">
@@ -225,7 +239,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         {/* <NavSecondary items={data.navSecondary} className="mt-auto" /> */}
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={auth.isDefense() ? { ...currentUser, name: "Owner" } : currentUser} />
+        <NavUser
+          user={auth.isDefense() ? { ...currentUser, name: "Owner", email: "Offline", avatar: "" } : currentUser}
+        />
       </SidebarFooter>
     </Sidebar>
   );

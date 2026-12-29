@@ -55,11 +55,13 @@ const reply = z.object({
   case_revision: z.int().positive(),
   result: fields,
 });
+export const relationshipReply = reply.extend({ result: relationshipState });
 export type StageRecord = z.infer<typeof record>;
 export type StageState = z.infer<typeof state> & { version: number; relation_options?: Options };
 type Scope = WorkspaceProps & {
   item: CaseRecord;
   stage: string;
+  initialState?: StageState;
   accessRevision: string;
   setWrite: (write: Write) => void;
   setScanTarget: (target?: ScanTarget) => void;
@@ -78,8 +80,8 @@ function scopedRequest(api: Client, item: CaseRecord, accessRevision: string, ve
   };
 }
 
-export function useStage({ api, deny, item, stage, accessRevision, setWrite, setScanTarget }: Scope) {
-  const [data, setData] = useState<StageState>();
+export function useStage({ api, deny, item, stage, initialState, accessRevision, setWrite, setScanTarget }: Scope) {
+  const [data, setData] = useState<StageState | undefined>(initialState);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -188,13 +190,15 @@ export function useStage({ api, deny, item, stage, accessRevision, setWrite, set
     [run, load],
   );
   useLayoutEffect(() => {
-    refresh();
+    // A fresh snapshot is supplied only on mount. Explicit refreshes and
+    // changes after a mutation still use the version-bound work endpoint.
+    if (!initialState) refresh();
     return () => {
       active.current?.abort();
       active.current = undefined;
       setWrite(undefined);
     };
-  }, [refresh, setWrite]);
+  }, [refresh, setWrite, initialState]);
 
   function inspect(label: string, task: (request: Request, signal: AbortSignal) => Promise<void>) {
     if (!data) return;

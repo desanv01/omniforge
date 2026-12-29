@@ -4,13 +4,13 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { Slot } from "radix-ui"
 
-import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -66,9 +66,31 @@ function SidebarProvider({
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
-  const isMobile = useIsMobile()
+  const measure = React.useRef<HTMLSpanElement>(null)
+  const [isMobile, setIsMobile] = React.useState(true)
   const [openMobile, setOpenMobile] = React.useState(false)
   const mobileOpener = React.useRef<HTMLElement | null>(null)
+
+  React.useLayoutEffect(() => {
+    const probe = measure.current
+    const shell = probe?.closest<HTMLElement>('[data-slot="sidebar-wrapper"]')
+    if (!probe || !shell) return
+    // Measure the preferred expanded rail even while it is hidden. Measuring
+    // the live inset instead would alternate between drawer and desktop.
+    const update = () => {
+      const compact = shell.clientWidth < probe.getBoundingClientRect().width
+      if (compact && shell.querySelector('[data-slot="sidebar-container"]:focus-within')) {
+        shell.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus()
+      }
+      if (!compact) setOpenMobile(false)
+      setIsMobile(compact)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(shell)
+    observer.observe(probe)
+    return () => observer.disconnect()
+  }, [])
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -91,16 +113,24 @@ function SidebarProvider({
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
-    if (isMobile && !openMobile) mobileOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (isMobile && !openMobile) {
+      mobileOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement : document.querySelector('[data-sidebar="trigger"]')
+    }
+    if (!isMobile && open && document.activeElement?.closest('[data-slot="sidebar-container"]')) {
+      document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus()
+    }
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
-  }, [isMobile, openMobile, setOpen, setOpenMobile])
+  }, [isMobile, openMobile, open, setOpen, setOpenMobile])
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
+        event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.defaultPrevented && !event.repeat && !event.altKey &&
+        !document.querySelector('dialog[open], [role="dialog"]:not([data-mobile="true"]), [role="menu"], [role="listbox"]')
       ) {
         event.preventDefault()
         toggleSidebar()
@@ -146,6 +176,11 @@ function SidebarProvider({
         )}
         {...props}
       >
+        {/* Keep 30rem of working space plus 4rem for gutters and inset margins.
+            A rem-sized probe also responds to text changes without a resize. */}
+        <span aria-hidden className="invisible absolute size-0 overflow-hidden">
+          <span ref={measure} className="block h-px w-[calc(var(--sidebar-width)+34rem)]" />
+        </span>
         {children}
       </div>
     </SidebarContext.Provider>
@@ -198,19 +233,26 @@ function Sidebar({
               opener.focus({ preventScroll: true })
             }
           }}
-          className="w-(--sidebar-width) max-w-[95vw] overflow-y-auto bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          showCloseButton={false}
+          className="overflow-y-auto overscroll-contain bg-sidebar p-0 text-sidebar-foreground"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              width: "min(var(--sidebar-width), 95vw)",
             } as React.CSSProperties
           }
           side={side}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetDescription>Choose a destination or press Escape to return.</SheetDescription>
           </SheetHeader>
-          <div className="flex h-full w-full flex-col">{children}</div>
+          <div className="flex min-h-full w-full shrink-0 flex-col">
+            <SheetClose asChild>
+              <Button variant="ghost" className="m-2 self-end">Close sidebar</Button>
+            </SheetClose>
+            {children}
+          </div>
         </SheetContent>
       </Sheet>
     )
@@ -218,7 +260,7 @@ function Sidebar({
 
   return (
     <div
-      className="group peer hidden text-sidebar-foreground md:block"
+      className="group peer text-sidebar-foreground"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
@@ -239,9 +281,10 @@ function Sidebar({
       />
       <div
         data-slot="sidebar-container"
+        inert={state === "collapsed" && collapsible === "offcanvas"}
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 flex h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -267,12 +310,14 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isMobile, openMobile, open } = useSidebar()
 
   return (
     <Button
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
+      aria-expanded={isMobile ? openMobile : open}
+      aria-haspopup={isMobile ? "dialog" : undefined}
       variant="ghost"
       size="icon-sm"
       className={cn(className)}

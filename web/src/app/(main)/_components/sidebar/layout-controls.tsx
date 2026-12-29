@@ -175,7 +175,7 @@ export function LayoutControls() {
             <SelectTrigger id={`${id}-preset`} className="min-h-9 pointer-coarse:min-h-11 w-full">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="appearance-options" position="popper" collisionPadding={8}>
               <SelectGroup>
                 {THEME_PRESET_OPTIONS.map((preset) => (
                   <SelectItem key={preset.value} value={preset.value}>
@@ -212,7 +212,7 @@ export function LayoutControls() {
             >
               <SelectValue>{fontOptions.find((item) => item.key === prefs.font)?.label}</SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="appearance-options" position="popper" collisionPadding={8}>
               <SelectGroup>
                 {fontOptions
                   .filter((font) => !filter || available?.includes(font.key))

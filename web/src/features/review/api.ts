@@ -82,12 +82,19 @@ export function links(api: Client, caseId: string, stop: AbortSignal) {
     await Promise.all([checkPassage(value.page), checkPassage(value.member)]);
     return value;
   }
+  async function checked(result: z.infer<typeof page>) {
+    await Promise.all(result.items.map(check));
+    stop.throwIfAborted();
+    verify(result.items.every((entry) => entry.case_revision <= result.case_revision));
+    return result;
+  }
   return {
+    async relationships<T>(schema: z.ZodType<T>) {
+      const result = await transport.relationships(z.object({ links: page, state: schema }));
+      return { ...(await checked(result.links)), state: result.state };
+    },
     async list() {
-      const result = await transport.links(page);
-      await Promise.all(result.items.map(check));
-      verify(result.items.every((entry) => entry.case_revision <= result.case_revision));
-      return result;
+      return checked(await transport.links(page));
     },
     async open(id: string) {
       const value = await transport.open(id, link);
