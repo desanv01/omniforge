@@ -190,9 +190,12 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, def
 
     @app.post("/api/v1/cases/{case_id}/notes", status_code=201,
               response_model=archive.ResolvedNote, operation_id="create_case_note")
-    def create_note(case_id: UUID, body: archive.NewNote, context=Depends(principal), key: str = key_header):
+    def create_note(case_id: UUID, body: archive.NewNote, request: Request, context=Depends(principal), key: str = key_header):
         with engine().begin() as conn:
-            return _add(conn, root, context, case_id, body, key, idem, save_idem, defense=defense)
+            saved = _add(conn, root, context, case_id, body, key, idem, save_idem, defense=defense)
+            if workbench:
+                request.state.check_defense_owner()
+            return saved
 
     @app.get("/api/v1/cases/{case_id}/notes", response_model=archive.NotePage, operation_id="list_case_notes")
     def list_notes(case_id: UUID, context=Depends(principal)):

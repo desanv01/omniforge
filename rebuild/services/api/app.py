@@ -417,7 +417,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
-    def create_case(body: CaseCreate, principal_id=Depends(principal),
+    def create_case(body: CaseCreate, request: Request, principal_id=Depends(principal),
                     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128)):
         if integrated:
             case_workspace.portable_field("case title", body.title)
@@ -438,6 +438,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             conn.execute(text("INSERT INTO case_grants(principal_id,case_id,can_write) VALUES(:p,:c,true)"), {"p": principal_id, "c": case_id})
             result = Case.model_validate(dict(row)).model_dump(mode="json")
             save_idem(conn, principal_id, "create_case", key, fingerprint, result, 201)
+            if workbench:
+                request.state.check_defense_owner()
         return JSONResponse(result, status_code=201)
 
     @app.get("/api/v1/cases", response_model=CasePage, operation_id="list_cases")
@@ -551,6 +553,13 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             conn.execute(text("UPDATE cases SET revision=revision+1,updated_at=now() WHERE id=:id"), {"id": case_id})
             result = ArtifactAssociation.model_validate(evidence.association(conn, association_id)).model_dump(mode="json")
             save_idem(conn, principal_id, operation, key, fingerprint, result, 202)
+            if workbench:
+                try:
+                    request.state.check_defense_owner()
+                except Problem:
+                    # This stage is new and its reservation is rolling back.
+                    (settings.artifact_root / "staging" / item.name).unlink(missing_ok=True)
+                    raise
         publication_admitted = not integrated
         if defense:
             await run_in_threadpool(request.state.check_defense_owner)
