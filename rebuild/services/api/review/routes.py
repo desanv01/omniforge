@@ -76,6 +76,11 @@ def mount(app, engine, root, principal):
         with transaction() as links:
             return links.listing()
 
+    @router.get("/relationships", response_model=wire.RelationshipPage, operation_id="review_relationships")
+    def relationships(transaction=Depends(session)):
+        from .journal import relationship_page
+        return relationship_page(transaction)
+
     @router.get("/links/{link_id}", response_model=wire.Link, operation_id="review_open_link")
     def detail(link_id: UUID, transaction=Depends(session)):
         with transaction() as links:

@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
 import subprocess
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,56 @@ RECEIPT = dict(installation_id="id", container_id="owned", image_id=profile.IMAG
 
 
 class Start(unittest.TestCase):
+    def test_release_load_overlaps_checks_and_joins_before_pairing(self):
+        from infra.core import personal_rehearsal, workbench_backup, workbench_desktop
+        entered, proceed = threading.Event(), threading.Event()
+        def load():
+            entered.set()
+            if not proceed.wait(5):
+                self.fail("waiting for engine checks")
+            return 3.25
+        def reserve(*args, **kwargs):
+            self.assertTrue(entered.wait(5))
+            proceed.set()
+        ports = Mock()
+        ids = dict(core="core", history="history")
+        with patch.object(launcher, "_load_services", side_effect=load), \
+                patch.object(workbench_desktop, "_Windows") as windows, \
+                patch.object(personal_rehearsal, "reserve", side_effect=reserve) as check, \
+                patch.object(workbench_backup, "_profile", return_value=ids), \
+                patch.object(launcher, "install"), patch.object(launcher, "manifest", return_value={"head": "c"*40}), \
+                patch.object(Path, "exists", lambda path: path.name == "synthetic"), \
+                patch.object(Path, "is_symlink", return_value=False), patch("sys.argv", ["synthetic"]), \
+                patch.object(personal, "main", side_effect=lambda ports: ports.finish_loading()), \
+                redirect_stdout(StringIO()) as output, launcher.ThreadPoolExecutor(max_workers=1) as pool:
+            windows.return_value.claim.return_value = nullcontext(False)
+            with self.assertRaises(profile.ProfileError) as error:
+                launcher._interactive(Path("synthetic"), ports, "browser", pool)
+            self.assertEqual(error.exception.code, "startup_in_progress")
+            check.assert_not_called()
+            windows.return_value.claim.return_value = nullcontext(True)
+            launcher._interactive(Path("synthetic"), ports, "browser", pool)
+            self.assertIn("Service modules loaded in 3.250 s", output.getvalue())
+
+    def test_failed_service_import_does_not_provision_first_use(self):
+        from infra.core import personal_rehearsal, workbench_desktop
+        with patch.object(launcher, "import_module", side_effect=ImportError("private path")), \
+                patch.object(workbench_desktop, "_Windows") as windows, \
+                patch.object(personal_rehearsal, "reserve"), patch.object(personal, "preflight"), \
+                patch.object(personal, "prepare") as prepare, patch.object(Path, "exists", return_value=False), \
+                redirect_stdout(StringIO()), launcher.ThreadPoolExecutor(max_workers=1) as pool:
+            windows.return_value.claim.return_value = nullcontext(True)
+            with self.assertRaises(profile.ProfileError) as failure:
+                launcher._interactive(Path("synthetic"), Mock(), "browser", pool)
+            self.assertEqual(failure.exception.code, "service_modules_unavailable")
+            prepare.assert_not_called()
+
+    def test_occupied_port_is_rejected_without_adopting_listener(self):
+        with patch.object(personal.socket, "socket") as socket, self.assertRaises(profile.ProfileError) as error:
+            socket.return_value.__enter__.return_value.bind.side_effect = OSError("occupied")
+            personal.preflight(8827)
+        self.assertEqual(error.exception.code, "port_unavailable")
+
     def test_start_requires_fresh_or_confirmed_clean_stores(self):
         from infra.core.workbench_update import check_stop
         state = dict(Status="created", Running=False, Pid=0, OOMKilled=False, ExitCode=0,
@@ -41,6 +92,20 @@ class Start(unittest.TestCase):
                 patch.object(profile, "WindowsPorts", side_effect=AssertionError), redirect_stdout(StringIO()):
             self.assertEqual(personal.main(ports=ports), 0)
         self.assertIs(app.call_args.args[1], ports)
+
+    def test_browser_exits_if_the_core_stops_serving(self):
+        listener = Mock()
+        listener.is_serving.side_effect = [True, False]
+        server = Mock(started=True, should_exit=False, force_exit=False, servers=[listener])
+        go = Mock()
+        go.poll.side_effect = [None, None, 0]
+        with patch("sys.argv", ["personal", "run-workbench", "synthetic"]), \
+                patch.object(personal, "application", return_value=nullcontext((go, server))), \
+                patch.object(personal.time, "sleep"), patch.object(personal, "_report") as report, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(personal.main(ports=Mock()), 1)
+        self.assertEqual(listener.is_serving.call_count, 2)
+        self.assertIn("browser_service_lost", report.call_args.args[0])
 
     def test_readiness_reasons(self):
         for code, status, ready, active in [
@@ -110,6 +175,27 @@ class Start(unittest.TestCase):
                 pass
         self.assertEqual(failure.exception.code, "store_start_changed")
         self.assertIn("needs inspection", errors.getvalue())
+        ports.docker_call.assert_called_once_with(["container", "start", "owned"])
+
+    def test_changed_pid_at_cleanup_and_stale_setup_health(self):
+        ports = Mock()
+        ports.clock.return_value = 0
+        ports.lock.return_value = nullcontext("handle")
+        stale = dict(LIVE, Health={"Status": "healthy", "Log": [dict(PROBE, Start=PRIOR["StartedAt"])]})
+        def observe():
+            yield PRIOR
+            ports.clock.return_value = 12
+            yield stale
+            yield LIVE
+            yield dict(LIVE, Pid=99)
+        with patch.object(profile, "checked", return_value=RECEIPT), \
+                patch.object(profile, "owned", side_effect=observe()), patch.object(personal, "_settings"), \
+                redirect_stdout(StringIO()) as progress, redirect_stderr(StringIO()), \
+                self.assertRaises(profile.ProfileError) as error:
+            with personal._database(Path("history"), "id", ports, report_stop=True):
+                ports.pause.assert_called_once()
+        self.assertIn("waiting for final TCP health (12.0/90 s)", progress.getvalue())
+        self.assertEqual(error.exception.code, "store_start_changed")
         ports.docker_call.assert_called_once_with(["container", "start", "owned"])
 
     def test_cleanup_never_adopts_unconfirmed_start(self):
@@ -202,9 +288,22 @@ class Start(unittest.TestCase):
             entry.assert_called_once()
             self.assertEqual([(c.args[0][1], c.args[0][-1]) for c in ports.docker_call.call_args_list],
                              [("start", "history"), ("start", "core"), ("stop", "core"), ("stop", "history")])
+            ports.docker_call.reset_mock()
+            owned.side_effect = [PRIOR, PRIOR, LIVE, PRIOR, LIVE, LIVE, STOPPED, LIVE, STOPPED]
+            ports.finish_loading.side_effect = profile.ProfileError("service_modules_unavailable")
+            with self.assertRaises(profile.ProfileError) as failure, patch.object(personal, "_serve_core") as pair:
+                with personal.application(root, ports, 8827, workbench_mode=True):
+                    self.fail("failed imports")
+            self.assertEqual(failure.exception.code, "service_modules_unavailable")
+            self.assertFalse(locks)
+            pair.assert_not_called()
+            entry.assert_called_once()
+            self.assertEqual([(c.args[0][1], c.args[0][-1]) for c in ports.docker_call.call_args_list],
+                             [("start", "history"), ("start", "core"), ("stop", "core"), ("stop", "history")])
 
     def test_store_deadline_counts_inflight_observation_and_stops_once(self):
-        for before, elapsed, ready in ((CREATED, 98.2, True), (CREATED, 150, False),
+        for before, elapsed, ready in ((CREATED, 98.2, True), (CREATED, 149.99, True),
+                                       (CREATED, 150, False), (CREATED, 150.01, False),
                                        (PRIOR, 89.99, True), (PRIOR, 90.01, False)):
             with self.subTest(before=before["Status"], elapsed=elapsed):
                 ports = Mock()
@@ -236,7 +335,7 @@ class Start(unittest.TestCase):
         marker = b"OMNIFORGE-WORKBENCH-READY 127.0.0.1:8827\n"
         for first, elapsed, data, failure in (
                 (False, 39.99, marker, None), (False, 40.01, marker, "entry_timeout"),
-                (True, 40.01, marker, None), (True, 90.01, marker, "entry_timeout"),
+                (True, 40.01, marker, None), (True, 89.99, marker, None), (True, 90.01, marker, "entry_timeout"),
                 (True, 1, b"x"*512 + marker, "entry_marker_missing")):
             with self.subTest(first=first, elapsed=elapsed), redirect_stdout(StringIO()), \
                     redirect_stderr(StringIO()) as errors, patch.object(profile, "node"), \
@@ -270,9 +369,9 @@ class Start(unittest.TestCase):
                 patch.object(personal.migrate, "upgrade") as upgrade, self.assertRaises(profile.ProfileError) as error:
             inspect.return_value.get_table_names.return_value = []
             personal._principal(None, engine, "id", "token", personal.migrate.GROUP5,
-                                clock=Mock(side_effect=[0, 90.1]))
+                                clock=Mock(side_effect=[0, 90.01]))
         self.assertEqual(error.exception.code, "migration_over_budget")
-        self.assertIn("90.100 s", output.getvalue())
+        self.assertIn("90.010 s", output.getvalue())
         upgrade.assert_called_once()
         engine.begin.assert_not_called()
 
@@ -290,7 +389,7 @@ class Start(unittest.TestCase):
                     patch.object(personal.migrate, "upgrade") as upgrade:
                 inspect.return_value.get_table_names.return_value = tables
                 with self.assertRaises(profile.ProfileError) if refused else nullcontext():
-                    personal._principal(None, engine, "id", "token", target)
+                    personal._principal(None, engine, "id", "token", target, clock=Mock(side_effect=[0, 89.99]))
                 self.assertEqual(upgrade.call_count, runs)
                 if refused:
                     conn.execute.assert_not_called()

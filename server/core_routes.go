@@ -26,7 +26,7 @@ func defenseRevision(value string) bool {
 
 func validOperationKey(r *http.Request) bool {
 	keys := r.Header.Values("Idempotency-Key")
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && !strings.HasSuffix(r.URL.Path, "/note-receipt") {
 		return len(keys) == 0
 	}
 	if len(keys) != 1 || len(keys[0]) == 0 || len(keys[0]) > 128 {
@@ -53,8 +53,8 @@ func coreError(w http.ResponseWriter, status int, code, category, message string
 func (s *Server) coreRoutes() http.Handler {
 	mux := http.NewServeMux()
 	register := func(pattern string, query ...string) {
-		checkKey := strings.Contains(pattern, "/review/") || strings.Contains(pattern, "/workbench/")
-		bounded := checkKey || strings.Contains(pattern, "/defense/")
+		checkKey := strings.HasSuffix(pattern, "/note-receipt") || strings.Contains(pattern, "/review/") || strings.Contains(pattern, "/workbench/")
+		bounded := pattern == "GET /api/v1/cases/switch" || checkKey || strings.Contains(pattern, "/defense/")
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(pattern, "{id}") && !canonicalID(r.PathValue("id")) ||
 				strings.Contains(pattern, "{comparison}") && !canonicalID(r.PathValue("comparison")) ||
@@ -95,6 +95,8 @@ func (s *Server) coreRoutes() http.Handler {
 	register("POST /api/v1/cases/restore")
 	if s.owner.defense {
 		if s.owner.workbench {
+			register("GET /api/v1/cases/{id}/note-receipt")
+			register("GET /api/v1/cases/switch")
 			register("GET " + workbenchStatusPath)
 			register("GET /api/v1/workbench/unsettled")
 			register("GET /api/v1/workbench/diagnostics")
@@ -106,6 +108,7 @@ func (s *Server) coreRoutes() http.Handler {
 		if s.owner.review {
 			const links = "/api/v1/cases/{id}/review/links"
 			register("GET " + links)
+			register("GET /api/v1/cases/{id}/review/relationships")
 			register("GET " + links + "/{record}")
 			register("POST " + links)
 			register("POST /api/v1/cases/{id}/review/work")
@@ -296,7 +299,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		if strings.HasPrefix(r.URL.Path, "/api/v1/workbench/") {
 			limit = workbenchStatusLimit
 		}
-		if s.owner.review && strings.HasSuffix(r.URL.Path, "/review/work") {
+		if s.owner.review && (strings.HasSuffix(r.URL.Path, "/review/work") || strings.HasSuffix(r.URL.Path, "/review/relationships")) {
 			limit = 20 << 20
 		}
 		if recovery || (s.owner.workbench && !bounded) {
@@ -322,6 +325,11 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		"X-Artifact-SHA256", "X-Start-Byte", "X-End-Byte", "X-Total-Bytes", "X-OmniForge-Package-SHA256"} {
 		if value := resp.Header.Get(key); value != "" {
 			w.Header().Set(key, value)
+		}
+	}
+	if s.owner.workbench && resp.StatusCode == http.StatusOK {
+		if timing := resp.Header.Get("Server-Timing"); len(timing) > 0 && len(timing) <= 256 {
+			w.Header().Set("Server-Timing", timing)
 		}
 	}
 	w.WriteHeader(resp.StatusCode)

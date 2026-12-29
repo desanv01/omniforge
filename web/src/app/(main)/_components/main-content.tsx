@@ -104,6 +104,7 @@ export function MainContent({ children }: { children: ReactNode }) {
       </header>
       <div
         id="workspace-content"
+        data-workbench={workbench || undefined}
         tabIndex={-1}
         className="min-h-0 min-w-0 flex-1 overflow-x-hidden p-3 has-data-[content-padding=false]:p-0 md:p-6 md:has-data-[content-padding=false]:p-0"
       >

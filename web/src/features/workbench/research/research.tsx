@@ -12,6 +12,7 @@ import { Notice, ScrollTarget, size } from "@/features/cases/common";
 import {
   type Citation,
   type Coverage,
+  changedDraft,
   citationFor,
   type Hit,
   type Mode,
@@ -22,9 +23,8 @@ import {
   passageTargets,
   project,
   type Results,
-  receipt,
+  type researchProof,
   type Scope,
-  samePassage,
   type Thread,
   verifyIndex,
   verifyPassage,
@@ -39,11 +39,13 @@ export type ResearchProps = {
   signal: AbortSignal;
   canWrite?: boolean;
   openRelation?: (target: { selection: string; root: string }) => void;
-  request: (action: string, payload: Record<string, unknown>, write: boolean) => Promise<unknown>;
+  request: (action: string, payload: Record<string, unknown>, write: boolean, stop?: AbortSignal) => Promise<unknown>;
 };
 type Commit = () => void;
 type Edit = Parameters<Change>;
-type Run = (label: string, job: (check: () => void) => Promise<Commit>, edit?: Edit) => void;
+type Job = (stop: AbortSignal) => Promise<Commit>;
+type Run = (label: string, job: Job, edit?: Edit | "index") => void;
+type Proof = ReturnType<typeof researchProof>;
 const permissionChanged = "Research cleared. Refresh to check access and select originals again.";
 const outcome = {
   research_note: "Research note saved.",
@@ -66,29 +68,28 @@ function problem(error: unknown) {
   return "Research interrupted. Refresh to check the saved records before submitting another change.";
 }
 
-function matchingEdit([kind, payload]: Edit, scope: Scope, next: Scope, raw: unknown) {
-  if (kind === "research_delete" || kind === "research_expire") {
-    // The active projection also loses a note after correction or natural
-    // expiry. Only the actual later journal entry confirms this operation.
-    if (!raw || typeof raw !== "object" || !("records" in raw) || !Array.isArray(raw.records)) return false;
-    return raw.records.some(
-      (row) =>
-        row.kind === kind &&
-        row.generation > scope.generation &&
-        row.references.length === 1 &&
-        row.references[0] === payload.previous_id &&
-        row.data?.reason === payload.reason,
-    );
-  }
-  return next.threads.some(({ current }) => {
-    if (current.kind !== kind || current.generation <= scope.generation || current.data.text !== payload.text)
-      return false;
-    const expiry = current.data.expires_at ? Date.parse(current.data.expires_at) : null;
-    if (expiry !== (typeof payload.expires_at === "string" ? Date.parse(payload.expires_at) : null)) return false;
-    return kind === "research_note"
-      ? samePassage(current.data, payload as Citation)
-      : current.references[0] === payload.previous_id;
-  });
+function Pending({ label, stop }: { label: string; stop?: () => void }) {
+  const [seconds, setSeconds] = useState(0);
+  useLayoutEffect(() => {
+    const start = performance.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="status">
+        {label} {seconds >= 15 && "Taking longer than expected."}
+      </p>
+      <span role="timer">{seconds} s elapsed</span>
+      {stop ? (
+        <Button type="button" variant="outline" onClick={stop}>
+          Stop reading
+        </Button>
+      ) : (
+        seconds >= 15 && <p>Wait for confirmation before submitting another change.</p>
+      )}
+    </div>
+  );
 }
 
 function available(scope: Scope) {
@@ -111,6 +112,11 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
   const [checking, setChecking] = useState(0);
   const [checkFailed, setCheckFailed] = useState(false);
   const [interrupted, setInterrupted] = useState<Edit>();
+  const [conflict, setConflict] = useState("");
+  const draft = useRef("");
+  const [retry, setRetry] = useState<{ label: string; job: Job }>();
+  const [reading, setReading] = useState(false);
+  const activeRead = useRef<AbortController | null>(null);
   const epoch = useRef(0);
   const pending = useRef(false);
   const reader = useRef(request);
@@ -119,6 +125,10 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
   }, [request]);
   const retire = useCallback((reason: string) => {
     epoch.current++;
+    activeRead.current?.abort();
+    activeRead.current = null;
+    setReading(false);
+    setRetry(undefined);
     pending.current = false;
     setEditor("");
     setScope(undefined);
@@ -128,33 +138,50 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
     setChecking(0);
     setCheckFailed(false);
     setInterrupted(undefined);
+    setConflict("");
+    draft.current = "";
   }, []);
   const run = useCallback<Run>(
     (label, job, edit) => {
       if (pending.current || signal.aborted || document.hidden) return;
       const version = ++epoch.current;
       const current = () => !signal.aborted && epoch.current === version;
+      const read = edit ? null : new AbortController();
+      activeRead.current = read;
+      setReading(!!read);
       pending.current = true;
       setBusy(label);
       setError("");
       setMessage("");
-      void job(() => {
-        if (!current()) throw new Error();
-      })
+      void job(read?.signal ?? signal)
         .then((commit) => {
-          if (current()) commit();
+          if (!current()) return;
+          setRetry(undefined);
+          commit();
         })
         .catch((failure: unknown) => {
           if (!current()) return;
           const status = statusCode(failure);
-          if (!edit || status === 401 || status === 403 || status === 404) return retire(problem(failure));
+          if (!edit && interruptedRead(failure)) {
+            setRetry({ label, job });
+            setError("The read was interrupted. Check the local service and retry.");
+            return;
+          }
+          if (!edit || edit === "index" || status === 401 || status === 403 || status === 404)
+            return retire(problem(failure));
+          if (status === 409) {
+            setChecking((version) => version + 1);
+            setError(problem(failure));
+            return;
+          }
           setInterrupted(edit);
-          if (status === 409) setChecking((version) => version + 1);
           setError(problem(failure));
         })
         .finally(() => {
           if (!current()) return;
           pending.current = false;
+          activeRead.current = null;
+          setReading(false);
           setBusy("");
         });
     },
@@ -163,15 +190,19 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
   const refresh = useCallback(() => {
     setEditor("");
     setScope(undefined);
-    run("Checking research access…", async () => {
+    setRetry(undefined);
+    run("Checking research access…", async (stop) => {
       if (!caseId) throw new Error();
-      const next = project(await reader.current("state", {}, false), revision);
+      const next = project(await reader.current("state", {}, false, stop), revision);
       return () => setScope(available(next));
     });
   }, [caseId, revision, run]);
   useLayoutEffect(() => {
     const clear = () => retire(permissionChanged);
-    const checkAccess = () => setChecking((version) => version + 1);
+    const checkAccess = () => {
+      if (activeRead.current) retire(permissionChanged);
+      else setChecking((version) => version + 1);
+    };
     window.addEventListener("focus", checkAccess);
     window.addEventListener("pagehide", clear);
     document.addEventListener("visibilitychange", checkAccess);
@@ -180,6 +211,8 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
     else refresh();
     return () => {
       epoch.current++;
+      activeRead.current?.abort();
+      activeRead.current = null;
       pending.current = false;
       window.removeEventListener("focus", checkAccess);
       window.removeEventListener("pagehide", clear);
@@ -187,49 +220,92 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
       signal.removeEventListener("abort", clear);
     };
   }, [signal, refresh, retire]);
+  const receive = useCallback(
+    (latest: Scope, proof?: Proof, kind?: Edit[0]) => {
+      const next = available(latest);
+      if (
+        !scope ||
+        next.generation < scope.generation ||
+        JSON.stringify(next.origins) !== JSON.stringify(scope.origins)
+      )
+        return retire(permissionChanged);
+      setScope(next);
+      if (proof?.saved && kind) {
+        setConflict("");
+        draft.current = "";
+        setEditor("");
+        setConfirmed((count) => count + 1);
+        setMessage(outcome[kind]);
+      } else if (editing && editing !== "new" && !next.threads.some((thread) => thread.current.id === editing)) {
+        setEditor("");
+        setConflict(draft.current);
+        setMessage("The original note was corrected or retired. Review the latest records before making a new edit.");
+      } else if (next.generation > scope.generation || (proof && next.generation !== proof.expected)) {
+        setMessage("Research changed. Your draft is still open. Check the latest notes before saving.");
+      } else if (proof) {
+        setMessage("This change was not found. You can retry the unchanged draft with the same operation key.");
+      }
+      if (proof) {
+        setInterrupted(undefined);
+        setError("");
+      }
+      setChecking(0);
+    },
+    [editing, scope, retire],
+  );
   useLayoutEffect(() => {
     if (!checking || document.hidden || signal.aborted || busy) return;
-    if (!editing || !scope) {
+    if (!conflict && (!editing || !scope)) {
       retire(permissionChanged);
       return;
     }
     // The client binds this read to the original grant and case revision.
     // Keep the editor mounted but hidden until its exact snapshot is current.
-    let active = true;
+    const probe = new AbortController();
     setCheckFailed(false);
-    void reader
-      .current("state", {}, false)
-      .then((raw) => {
-        if (!active || signal.aborted || document.hidden) return;
-        const next = available(project(raw, revision));
-        if (interrupted && matchingEdit(interrupted, scope, next, raw)) {
-          setEditor("");
-          setScope(next);
-          setConfirmed((value) => value + 1);
-          setMessage("The saved research records reflect this change.");
-        } else if (
-          next.generation > scope.generation &&
-          editing === "new" &&
-          JSON.stringify(scope.origins) === JSON.stringify(next.origins)
-        ) {
-          setScope(next);
-          setMessage("Research changed. Your draft is still open. Check the latest notes before saving.");
-        } else if (JSON.stringify(next) !== JSON.stringify(scope)) return retire(permissionChanged);
-        if (interrupted) {
-          setError("");
-          setInterrupted(undefined);
+    const current = () => !probe.signal.aborted && !signal.aborted && !document.hidden;
+    async function recheck() {
+      if (scope) {
+        try {
+          const raw = interrupted
+            ? await reader.current(
+                "research_receipt",
+                { action: interrupted[0], payload: interrupted[1] },
+                false,
+                probe.signal,
+              )
+            : await reader.current("state", {}, false, probe.signal);
+          if (!current()) return;
+          if (interrupted) {
+            const proof = raw as Proof;
+            receive(proof.scope, proof, interrupted[0]);
+          } else receive(project(raw, revision));
+          return;
+        } catch (failure) {
+          if (!current() || statusCode(failure) !== 409) throw failure;
         }
-        setChecking(0);
-      })
-      .catch((failure: unknown) => {
-        if (!active || signal.aborted) return;
-        if (interruptedRead(failure)) setCheckFailed(true);
-        else retire(permissionChanged);
-      });
-    return () => {
-      active = false;
-    };
-  }, [checking, editing, revision, scope, signal, retire, busy, interrupted]);
+      }
+      // A stale case revision and an invalid grant can both return 409.
+      // Revalidate the original grant without requesting stale content.
+      const latest = await reader.current("research_access", {}, false, probe.signal);
+      if (!current()) return;
+      setConflict(conflict || draft.current);
+      setScope(undefined);
+      setEditor("");
+      setInterrupted(undefined);
+      setError("");
+      setMessage(
+        `Case revision ${revision} could not be verified. Current revision ${latest}. Reopen the case and check saved notes before submitting again.`,
+      );
+      setChecking(0);
+    }
+    void recheck().catch((failure: unknown) => {
+      if (probe.signal.aborted || signal.aborted) return;
+      if (interruptedRead(failure) || statusCode(failure) === 0) setCheckFailed(true);
+      else retire(permissionChanged);
+    });
+    return () => probe.abort();
+  }, [checking, editing, conflict, revision, scope, signal, retire, busy, interrupted, receive]);
   useLayoutEffect(() => {
     if (!scope) return;
     let next = Infinity;
@@ -240,52 +316,47 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
     }
     if (!Number.isFinite(next)) return;
     const timer = window.setTimeout(
-      () => setScope((current) => (current === scope ? available(current) : current)),
+      () => {
+        const latest = available(scope);
+        if (editing && editing !== "new" && !latest.threads.some((thread) => thread.current.id === editing)) {
+          setConflict(draft.current);
+          setInterrupted(undefined);
+          setEditor("");
+          setMessage("This note expired. Review saved records before making another change.");
+        }
+        setScope(latest);
+      },
       Math.min(2147483647, Math.max(0, next - Date.now())),
     );
     return () => window.clearTimeout(timer);
-  }, [scope]);
+  }, [scope, editing]);
   const change: Change = (kind, payload) => {
     if (!canWrite || !scope || interrupted || checking) return;
-    run(
-      "Saving and checking the case…",
-      async (check) => {
-        let reply: unknown;
-        try {
-          reply = await request(kind, payload, true);
-        } catch (failure) {
-          // A rejected submission has no receipt to reconcile. Keep the
-          // rejection visible and allow corrections after any pending access
-          // check. A failed read *after* submission still requires verification.
-          const status = statusCode(failure);
-          if (status === 422 || status === 413) return () => setError(problem(failure));
-          throw failure;
-        }
-        const saved = receipt.parse(reply);
-        check();
-        const next = project(await request("state", {}, false), revision, saved.id, kind);
-        if (next.generation < scope.generation) throw new Error();
-        return () => {
-          setEditor("");
-          setScope(available(next));
-          setConfirmed((count) => count + 1);
-          setMessage(outcome[kind]);
-        };
-      },
-      [kind, payload],
-    );
+    run("Saving and checking the case…", async () => {
+      try {
+        const proof = (await request(kind, payload, true)) as Proof;
+        return () => receive(proof.scope, proof, kind);
+      } catch (failure) {
+        // A rejected submission has no receipt to reconcile. Keep the
+        // rejection visible and allow corrections after any pending access
+        // check. A failed read *after* submission still requires verification.
+        const status = statusCode(failure);
+        if (status === 422 || status === 413) return () => setError(problem(failure));
+        throw failure;
+      }
+    }, [kind, payload]);
   };
   return (
     <section
       aria-label="Case research"
-      data-case-dirty={!!editing}
+      data-case-dirty={!!editing || !!conflict}
       className="min-w-0 space-y-4 border-t pt-5 text-sm [overflow-wrap:anywhere]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-semibold text-xl">Research</h3>
         <Button
           variant="outline"
-          disabled={!!busy || signal.aborted || !!checking || (!!editing && !interrupted)}
+          disabled={!!busy || signal.aborted || !!checking || !!conflict || (!!editing && !interrupted)}
           onClick={() => (interrupted ? setChecking(1) : refresh())}
         >
           <RefreshCw aria-hidden /> Refresh research
@@ -294,26 +365,65 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
       <p className="text-muted-foreground">
         Only selected originals in this case are searched. Returning to an edit checks access again.
       </p>
-      {error && <Notice>{error}</Notice>}
+      {error && (
+        <Notice retry={retry && !busy && !checking ? () => run(retry.label, retry.job) : undefined}>{error}</Notice>
+      )}
       {interrupted && <p>Refresh research to check saved records before editing or submitting again.</p>}
       {editing && !interrupted && <p>Save or cancel the current edit before opening another note or refreshing.</p>}
-      <p role="status" className="empty:hidden">
-        {busy || message}
-      </p>
-      {!!checking && !checkFailed && <p role="status">Checking research access…</p>}
+      {busy ? (
+        <Pending
+          label={busy}
+          stop={reading ? () => retire("Reading stopped. Refresh research to load the latest records.") : undefined}
+        />
+      ) : (
+        <p role="status" className="empty:hidden">
+          {message}
+        </p>
+      )}
+      {!!checking && !busy && !checkFailed && <Pending key={checking} label="Checking research access…" />}
       {checkFailed && (
         <Notice retry={() => setChecking((value) => value + 1)}>
           Research is hidden until access can be verified. Check the local service and retry.
         </Notice>
       )}
+      {conflict && !checking && (
+        <Notice>
+          <p>Copy your unsaved text before discarding it.</p>
+          <p className="whitespace-pre-wrap">
+            <bdi>{conflict}</bdi>
+          </p>
+          <Button type="button" variant="outline" onClick={() => setConflict("")}>
+            Discard unsaved text
+          </Button>
+        </Notice>
+      )}
       {scope && (
-        <fieldset hidden={!!checking} disabled={!!busy || !!checking || !!interrupted} className="min-w-0">
+        <fieldset
+          hidden={!!checking || !!retry}
+          disabled={!!busy || !!checking || !!interrupted || !!conflict}
+          className="min-w-0"
+          onChangeCapture={(event) => {
+            if (!(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) return;
+            const form = event.target.form;
+            const text = form?.querySelector("textarea");
+            if (!text) return;
+            const expiry = form?.querySelector<HTMLInputElement>('input[type="datetime-local"]')?.value;
+            const original =
+              expiry === undefined
+                ? undefined
+                : scope.threads.find((thread) => thread.current.id === editing)?.current.data;
+            draft.current = changedDraft(text.value, expiry, original);
+          }}
+        >
           <legend className="sr-only">Documents and saved research notes</legend>
           <Documents
             key={confirmed}
             scope={scope}
             editing={editing}
-            setEditor={setEditor}
+            setEditor={(id) => {
+              draft.current = "";
+              setEditor(id);
+            }}
             request={request}
             openRelation={openRelation}
             change={change}
@@ -456,22 +566,29 @@ function Documents({ scope, canWrite, request, run, change, editing, setEditor, 
   }
   function build() {
     if (invalid || !canWrite) return;
-    run("Building and verifying the selected index…", async () => {
-      const state = verifyIndex(await request("index", { association_ids: ids }, true), selected);
-      return () => {
-        setCoverage(state.coverage);
-        setResults(undefined);
-        setIndexed(`Index verified · ${state.documents} originals · ${state.passages} passages · ${state.generation}`);
-      };
-    });
+    run(
+      "Building and verifying the selected index…",
+      async () => {
+        const state = verifyIndex(await request("index", { association_ids: ids }, true), selected);
+        return () => {
+          setCoverage(state.coverage);
+          setResults(undefined);
+          setIndexed(
+            `Index verified · ${state.documents} originals · ${state.passages} passages · ${state.generation}`,
+          );
+        };
+      },
+      "index",
+    );
   }
   function find(offset: number, previous?: Results) {
     if (invalid || !query.trim() || tooLong) return;
-    run("Searching selected documents…", async () => {
+    run("Searching selected documents…", async (stop) => {
       const raw = await request(
         "search",
         { association_ids: ids, query, mode, offset, limit: pageSize, generation: previous?.generation ?? null },
         false,
+        stop,
       );
       const page = verifySearch(raw, selected, query, mode, offset, previous);
       return () => {
@@ -483,9 +600,9 @@ function Documents({ scope, canWrite, request, run, change, editing, setEditor, 
   }
   function open(pin: Citation, name: string, expected?: string, saved?: string) {
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    run("Verifying original bytes…", async () => {
+    run("Verifying original bytes…", async (stop) => {
       const { association_id, start_byte, end_byte } = pin;
-      const raw = await request("passage", { association_id, start_byte, end_byte }, false);
+      const raw = await request("passage", { association_id, start_byte, end_byte }, false, stop);
       const text = await verifyPassage(raw, pin, expected);
       const targets = openRelation ? passageTargets(raw) : [];
       return () => {

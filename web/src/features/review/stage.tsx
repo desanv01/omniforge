@@ -25,7 +25,7 @@ import { type IntakeMemory, Source } from "./source/catalog";
 import type { ScanTarget } from "./source/contracts";
 import type { DraftMemory } from "./source/editor";
 import { Findings, type ReviewDraft } from "./source/findings";
-import { activityPage, type Stage, useStage } from "./stage-client";
+import { activityPage, type Stage, type StageState, useStage } from "./stage-client";
 
 export const stages = [
   "Linked evidence",
@@ -155,6 +155,7 @@ type StageProps = WorkspaceProps &
     clearOriginal: () => void;
     origins: Artifact[];
     links: EvidenceLink[];
+    initialState?: StageState;
     relationTarget?: RelationTarget;
     draft?: ReviewDraft;
     changeDraft: (value?: ReviewDraft) => void;
@@ -189,7 +190,11 @@ export function ReviewStage(props: StageProps) {
             Remaining capacity · {size(data.remaining_bytes)} · {data.remaining_records} records
           </span>
         )}
-        <Button disabled={!!busy} variant="outline" onClick={error ? props.refreshAccess : refresh}>
+        <Button
+          disabled={!!busy}
+          variant="outline"
+          onClick={error || stage === "Relationships" ? props.refreshAccess : refresh}
+        >
           <RefreshCw /> Refresh review
         </Button>
       </div>

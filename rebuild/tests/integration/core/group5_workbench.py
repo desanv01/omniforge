@@ -1,8 +1,10 @@
 """Exact Workbench mount with a real disposable PostgreSQL case store."""
 from contextlib import contextmanager
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from infra.core import migrate
 from services.api import db
@@ -23,6 +25,42 @@ def client(profile, witness, history=lambda: True):
     cases.require(engine.pool.checkedout() == 0, "workbench pool settlement")
 
 
+def final_owner_refusal(profile, http, path, pin, witness):
+    settings, engine, owner, _ = profile
+    key = str(uuid4())
+    staging = settings.artifact_root / "staging"
+
+    def state():
+        with engine.connect() as conn:
+            counts = conn.execute(text("""SELECT
+                (SELECT count(*) FROM cases),
+                (SELECT count(*) FROM case_grants),
+                (SELECT count(*) FROM case_notes),
+                (SELECT count(*) FROM artifact_associations),
+                (SELECT count(*) FROM idempotency WHERE principal_id=:p),
+                (SELECT revision FROM cases WHERE id=:c)"""),
+                {"p": owner, "c": path.rsplit("/", 1)[1]}).one()
+        return tuple(counts), set(staging.glob("*"))
+
+    before = state()
+    try:
+        witness.until = witness.probes + 1
+        post(http, cases.CASES, {"title": "Interrupted creation"}, status=401)
+        witness.until = witness.probes + 1
+        post(http, path + "/notes", dict(pin, expected_revision=2, text="Interrupted note"), key, 401)
+        witness.until = witness.probes + 2
+        response = http.post(path + "/artifacts", params={"expected_revision": 2},
+                             files={"file": ("interrupted.txt", b"Test", "text/plain")},
+                             headers={"Idempotency-Key": str(uuid4())})
+        cases.ok(response, 401, "expired upload reservation")
+    finally:
+        witness.until = None
+    cases.require(before == state(), "denial rolls back all rows, stage and revision")
+    receipt = cases.ok(http.get(path + "/note-receipt", headers={"Idempotency-Key": key}),
+                       200, "uncommitted operation").json()
+    cases.require(receipt == dict(items=[], case_revision=2, operation_note_id=None), "no orphan receipt")
+
+
 def journey(profile):
     witness = Witness()
     ok, check = cases.ok, cases.require
@@ -39,6 +77,7 @@ def journey(profile):
         test_case = post(http, cases.CASES, {"title": "Low space audit"}, status=201)
         path = cases.CASES + "/" + test_case["id"]
         pin = review.attach(http, path, 1, "test.txt", b"Review ready")
+        final_owner_refusal(profile, http, path, pin, witness)
         with patch("services.api.workbench.health.space", return_value=255):
             ok(http.get("/api/v1/artifacts/" + pin["association_id"] + "/ranges",
                         params={"start_byte": 0, "end_byte": 2}), 503, "unlogged range blocked")

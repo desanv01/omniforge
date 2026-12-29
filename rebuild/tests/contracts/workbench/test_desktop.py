@@ -1,7 +1,7 @@
 """In-memory Windows handles, synthetic installation metadata and fake child processes."""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -197,6 +197,18 @@ class Launcher(TestCase):
         self.child.terminate.assert_called_once()
         self.child.wait.assert_called_once_with(timeout=5)
         self.go.terminate.assert_not_called()
+        self.assertTrue(self.closed)
+        self.assertFalse(self.kernel.names)
+
+    def test_delayed_viewer_stop_preserves_service_loss(self):
+        self.go.poll.side_effect = [None, 1]
+        self.child.poll.return_value = None
+        self.child.wait.side_effect = [desktop.subprocess.TimeoutExpired("private", 5), 1]
+        with redirect_stderr(StringIO()) as errors:
+            self.refused("desktop_service_lost")
+        self.assertIn("desktop_forced_stop", errors.getvalue())
+        self.assertNotIn("private", errors.getvalue())
+        self.child.kill.assert_called_once()
         self.assertTrue(self.closed)
         self.assertFalse(self.kernel.names)
 

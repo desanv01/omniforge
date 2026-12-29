@@ -213,15 +213,42 @@ html {
 }
 
 .appearance-settings {
+  container: appearance / inline-size;
+  padding: min(1rem, 3vw);
   scroll-padding-block: 1rem;
 }
 
-.appearance-settings :focus-visible {
-  outline: 2px solid var(--popover-foreground);
+.appearance-settings [data-slot="select-trigger"],
+.appearance-settings [data-slot="button"] {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.appearance-settings [data-slot="select-value"] {
+  -webkit-line-clamp: unset;
+  text-align: start;
+}
+
+.appearance-options {
+  min-width: 0;
+  width: min(20rem, calc(100vw - 1rem));
+}
+
+.appearance-options [data-slot="select-item"] > span:last-child {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(.appearance-settings, [data-sidebar="sidebar"], [data-workspace-switch], [data-slot="sidebar-inset"] > header)
+  :focus-visible,
+.appearance-options [data-highlighted] {
+  outline: 2px solid currentColor;
   outline-offset: 2px;
 }
 
-@media (max-width: 19rem) {
+@container appearance (width < 17rem) {
   .appearance-settings [data-slot="toggle-group"] {
     flex-direction: column;
     align-items: stretch;
@@ -233,9 +260,120 @@ html {
   }
 }
 
+/* Let the entire drawer scroll as one region, including its last link and
+   account menu, even when the available height is less than the header. */
+[data-sidebar="sidebar"][data-mobile="true"] {
+  container: drawer / inline-size;
+  scroll-padding-block: 0.5rem;
+}
+
+[data-mobile="true"] [data-sidebar="content"] {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
+[data-collapsible="icon"] [data-sidebar="content"] {
+  overflow-y: auto;
+}
+
+@container drawer (width < 14rem) {
+  [data-sidebar="header"] img,
+  [data-sidebar="content"] a > svg {
+    display: none;
+  }
+
+  [data-sidebar="header"] [data-sidebar="menu-button"] > span {
+    white-space: normal;
+  }
+
+  [data-sidebar="menu-button"] {
+    padding-inline: 0.125rem;
+  }
+}
+
+@media screen {
+  #workspace-content[data-workbench] {
+    container: workspace / inline-size;
+    padding-inline: min(1.5rem, 3vw);
+  }
+
+  [data-workspace-switch] {
+    padding: min(1rem, 3vw);
+    overscroll-behavior: contain;
+  }
+
+  [data-workspace-switch] [data-slot="button"]:not([aria-label]) {
+    max-width: 100%;
+    height: auto;
+    min-height: 2rem;
+    white-space: normal;
+    text-align: start;
+  }
+}
+
+@container workspace (width < 24rem) {
+  nav[aria-label="Case source"] {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  nav[aria-label="Case source"] a {
+    padding-inline: 0.25rem;
+  }
+
+  :where(section.bg-card, article.bg-card, div.bg-card) {
+    padding-inline: min(0.75rem, 3cqi);
+  }
+
+  [data-slot="button"]:not([aria-label]) {
+    max-width: 100%;
+    height: auto;
+    min-height: 2rem;
+    white-space: normal;
+  }
+}
+
+@container workspace (width < 13rem) {
+  nav[aria-label="Case source"] svg {
+    display: none;
+  }
+
+  [data-slot="button"]:not([aria-label]) {
+    flex-wrap: wrap;
+    padding-inline: 0.25rem;
+  }
+}
+
+@media (forced-colors: active) {
+  body
+    :is([data-sidebar="sidebar"], [data-slot="sidebar-inset"], [data-workspace-switch], .appearance-settings)
+    :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  [aria-current="page"] {
+    text-decoration: underline;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .appearance-settings,
-  .appearance-settings * {
+  :is(
+    .appearance-settings,
+    .appearance-options,
+    [data-slot="sidebar-wrapper"],
+    [data-mobile="true"],
+    [data-slot="sheet-overlay"],
+    [data-slot="dropdown-menu-content"]
+  ),
+  :is(
+      .appearance-settings,
+      .appearance-options,
+      [data-slot="sidebar-wrapper"],
+      [data-mobile="true"],
+      [data-slot="dropdown-menu-content"]
+    )
+    * {
     transition: none !important;
     animation: none !important;
   }

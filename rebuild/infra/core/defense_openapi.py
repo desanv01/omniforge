@@ -40,7 +40,8 @@ def build(*, review=False, workbench=False):
         for operation in operations.values():
             if path != "/api/v1/system/health" and not operation.get("security"):
                 raise ValueError("Missing authenticated core route")
-            if "/defense/" in path or "/review/" in path or "/workbench/" in path:
+            if ("/defense/" in path or "/review/" in path or "/workbench/" in path
+                    or path.endswith(("/note-receipt", "/cases/switch"))):
                 operation["x-owner-session"] = "current-paired-generation"
                 for result in operation["responses"].values():
                     headers = result.setdefault("headers", {})

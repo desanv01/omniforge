@@ -152,7 +152,11 @@ test("the detached IDE publishes one reviewed training change and the Source edi
   await expect(editor).toBeVisible({ timeout: 35000 });
   expect(await guest.evaluate(() => window.opener === null)).toBe(true);
   expect(submissions).toBe(1);
+  // An actionability check handles a late trust prompt. Keep this window
+  // bounded for an editor that is already in restricted mode.
+  await trust.waitFor({ state: "visible", timeout: 7500 }).catch(() => {});
   await editor.click();
+  await expect(trust).toBeHidden();
   await guest.keyboard.press("Control+End");
   await guest.keyboard.press("ArrowUp");
   await guest.keyboard.press("End");
@@ -163,6 +167,8 @@ test("the detached IDE publishes one reviewed training change and the Source edi
       .filter({ hasText: /Review\s+ready\s+checked/ })
       .first(),
   ).toBeVisible();
+  await editor.click();
+  await expect(trust).toBeHidden();
   await guest.keyboard.press("Control+s");
   await expect(guest.locator(".tabs-container .tab.dirty")).toHaveCount(0);
   await page.bringToFront();

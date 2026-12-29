@@ -68,6 +68,29 @@ def _resolve(conn, root, note):
     return archive.ResolvedNote(**note.model_dump(), resolved=resolved)
 
 
+class NoteReceipt(archive.NotePage):
+    operation_note_id: UUID | None
+    case_revision: int
+
+
+def _receipt(conn, root, context, case_id, key):
+    # The same case lock as _add orders this read against publication. An
+    # absent receipt permits only a retry of the identical keyed operation.
+    case = destination.current_case(conn, context, case_id)
+    row = conn.execute(text("""SELECT response,status FROM idempotency
+        WHERE principal_id=:p AND operation=:op AND key=:key"""),
+        {"p": context.principal_id, "op": "note:" + str(case_id), "key": key}).mappings().one_or_none()
+    items = [_resolve(conn, root, n) for n in destination.read_notes(conn, case_id)]
+    identity = None
+    if row is not None:
+        saved = archive.ResolvedNote.model_validate(row["response"])
+        if (row["status"] != 201 or saved.case_id != case_id or not saved.resolved
+                or saved.case_revision >= case.revision or saved not in items):
+            raise Problem(409, "note_changed", "conflict", "Saved note is no longer available")
+        identity = saved.id
+    return NoteReceipt(items=items, operation_note_id=identity, case_revision=case.revision)
+
+
 def _add(conn, root, context, case_id, body, key, idem, save_idem, *, defense=False):
     portable_field("note", body.text)
     case = destination.current_case(conn, context, case_id, write=True)
@@ -167,15 +190,30 @@ def mount(app, engine, root, principal, idem, save_idem, *, ai_journal=None, def
 
     @app.post("/api/v1/cases/{case_id}/notes", status_code=201,
               response_model=archive.ResolvedNote, operation_id="create_case_note")
-    def create_note(case_id: UUID, body: archive.NewNote, context=Depends(principal), key: str = key_header):
+    def create_note(case_id: UUID, body: archive.NewNote, request: Request, context=Depends(principal), key: str = key_header):
         with engine().begin() as conn:
-            return _add(conn, root, context, case_id, body, key, idem, save_idem, defense=defense)
+            saved = _add(conn, root, context, case_id, body, key, idem, save_idem, defense=defense)
+            if workbench:
+                request.state.check_defense_owner()
+            return saved
 
     @app.get("/api/v1/cases/{case_id}/notes", response_model=archive.NotePage, operation_id="list_case_notes")
     def list_notes(case_id: UUID, context=Depends(principal)):
         with engine().begin() as conn:
             destination.current_case(conn, context, case_id)
             return archive.NotePage(items=[_resolve(conn, root, n) for n in destination.read_notes(conn, case_id)])
+
+    if workbench:
+        @app.get("/api/v1/cases/{case_id}/note-receipt", response_model=NoteReceipt,
+                 operation_id="get_note_receipt")
+        def note_receipt(case_id: UUID, request: Request, context=Depends(principal), key: str = key_header):
+            if request.query_params or request.headers.getlist("idempotency-key") != [key]:
+                raise Problem(422, "invalid_request", "validation", "Supply one note operation key.")
+            from services.api.review.routes import _transaction
+            # Revalidate owner, grant generation and revision before returning
+            # any saved text, even if the caller's first response was lost.
+            with _transaction(engine, root, context, case_id, request.state.check_defense_owner) as links:
+                return _receipt(links.conn, root, context, case_id, key)
 
     @app.get("/api/v1/cases/{case_id}/package", response_class=Response,
              operation_id="download_case_package", responses={200: {"content": {"application/json": {}}}})

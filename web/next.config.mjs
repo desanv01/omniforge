@@ -23,6 +23,11 @@ const nextConfig = {
   ...(isExport
     ? {
         // 纯静态导出：无 Node 运行时；图片不经优化；每个路由产出 <route>/index.html。
+        // Offline qualification builds use the reviewed tree as a stable
+        // asset identity. Ordinary development uses the default build ID.
+        ...(process.env.OMNIFORGE_BUILD_TREE && /^[0-9a-f]{40}$/.test(process.env.OMNIFORGE_BUILD_TREE)
+          ? { generateBuildId: async () => process.env.OMNIFORGE_BUILD_TREE }
+          : {}),
         output: "export",
         images: { unoptimized: true },
         trailingSlash: true,

@@ -95,3 +95,8 @@ class WorkResult(Strict):
     access_revision: UUID
     case_revision: Revision
     result: dict[str, object]
+
+
+class RelationshipPage(Strict):
+    links: LinkPage
+    state: WorkResult

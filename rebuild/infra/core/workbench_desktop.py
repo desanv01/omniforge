@@ -143,16 +143,36 @@ def _live(go, server):
          and len(server.servers) == 1 and server.servers[0].is_serving(), "desktop_service_lost")
 
 
-def _viewer(path, port, go, server, ticket):
+def _viewer(path, port, go, server, ticket, ports):
     env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}
     _live(go, server)
+    started = time.monotonic()
     child = subprocess.Popen(
         [str(path), f"http://127.0.0.1:{port}/"], cwd=path.parent, env=env, shell=False,
         close_fds=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW)
-    try:
+
+    def stop_viewer():
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
+        finally:
+            # Only the child handle returned by this invocation may be stopped.
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=5)
+                    raise profile.ProfileError("desktop_forced_stop") from None
+
+    with personal._managed("Desktop process", stop_viewer, enabled=True):
+        personal._report(f"Viewer process spawned in {time.monotonic()-started:.3f} s")
         child.stdin.write(ticket.encode("ascii"))
         child.stdin.flush()
+        personal._launch_elapsed(ports, "Viewer launch ticket sent")
         while child.poll() is None:
             _live(go, server)
             time.sleep(0.2)
@@ -160,20 +180,6 @@ def _viewer(path, port, go, server, ticket):
         need(child.returncode == 0, {
             2: "desktop_invocation_refused", 3: "desktop_runtime_unavailable", 4: _BUSY, 5: _BUSY
         }.get(child.returncode, _FAILED))
-    finally:
-        try:
-            child.stdin.close()
-        except BrokenPipeError:
-            pass
-        # Only the child handle returned by this invocation may be stopped.
-        if child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=5)
-                raise profile.ProfileError("desktop_forced_stop") from None
 
 
 def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
@@ -192,6 +198,7 @@ def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
             with windows.claim("Launcher") as first:
                 if not first:
                     windows.focus(marker, port)
+                    personal._report("Requested focus for the existing Workbench window.")
                     return 5
                 windows.empty(port)
                 # application owns the lock, port preflight, both databases,
@@ -205,7 +212,7 @@ def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
                         ticket = secrets.token_hex(16)
                         with windows.claim(f"Supervised.{port}.{ticket}") as granted:
                             need(granted, _BUSY)
-                            _viewer(viewer_path, port, go, server, ticket)
+                            _viewer(viewer_path, port, go, server, ticket, ports)
         return 0
     except profile.ProfileError:
         raise

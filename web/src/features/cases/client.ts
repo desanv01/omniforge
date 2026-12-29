@@ -3,8 +3,11 @@ import { z } from "zod";
 import { recoveryDetails, workbenchDetails } from "@/features/review/reports-data";
 import { workbenchStatus } from "@/features/workbench/health/status";
 import { releaseStatus } from "@/features/workbench/release";
+import { receipt, researchIntent, researchProof } from "@/features/workbench/research/data";
 import { auth } from "@/lib/auth";
 import type { DefensiveCase, DefensiveCaseSummary } from "@/lib/defensive-api";
+
+import { noteDifference, reconcileNote } from "./note-receipt";
 
 // The embedded Next export builds with web/ as its entire context. Keep these
 // projections aligned with the v1 SDK and validate responses at the Go boundary.
@@ -90,6 +93,11 @@ const note = z.object({
   resolved: z.boolean(),
 });
 export type Note = z.infer<typeof note>;
+const noteReceipt = z.object({
+  items: z.array(note).max(128),
+  operation_note_id: id.nullable(),
+  case_revision: revision,
+});
 const preview = z.strictObject({
   case_id: id,
   title: z.string(),
@@ -188,12 +196,21 @@ export class CaseError extends Error {
   }
 }
 
+// A newer locked revision and no receipt prove the old operation can no
+// longer commit. Release its stale slot without submitting a replacement.
+export class AdvancedNoteRevision extends CaseError {}
+
 export class PendingNote extends CaseError {
-  constructor(readonly retry = false) {
+  constructor(
+    readonly retry = false,
+    conflict?: string,
+  ) {
     super(
-      retry
-        ? "No matching saved note yet. Retry the unchanged note with the same operation key or check again."
-        : "Save unconfirmed. Check saved notes before retrying. Your draft is still here.",
+      conflict
+        ? `${conflict} Your draft is preserved. Check the saved notes before continuing.`
+        : retry
+          ? "No matching saved note yet. Retry the unchanged note with the same operation key or check again."
+          : "Save unconfirmed. Check saved notes before retrying. Your draft is still here.",
     );
   }
 }
@@ -377,6 +394,7 @@ async function write<T>(
   version: number,
   send: (key: string, expected: number, replay: boolean) => Promise<T>,
   requirePrevious = false,
+  retain?: (result: T) => boolean,
 ) {
   const slot = `cases.pending.${await digest(encoder.encode(JSON.stringify([scope, action, input])).buffer)}`;
   signal.throwIfAborted();
@@ -399,12 +417,14 @@ async function write<T>(
   try {
     const result = await send(key, expected, replay);
     signal.throwIfAborted();
-    sessionStorage.removeItem(slot);
+    if (!retain?.(result)) sessionStorage.removeItem(slot);
     return result;
   } catch (error) {
     if (error instanceof PendingNote) throw error;
     if (error instanceof CaseError && error.status >= 400 && error.status < 500 && error.status !== 408) {
-      if (error.status === 409 || error.status === 422 || error.status === 413) sessionStorage.removeItem(slot);
+      // A Research receipt conflict does not rule out an earlier commit.
+      if ((error.status === 409 && !retain) || error.status === 422 || error.status === 413)
+        sessionStorage.removeItem(slot);
       throw error;
     }
     if (error instanceof CaseError && error.status === 503) throw error;
@@ -473,21 +493,77 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       });
       let grantId: string | null = null;
       let generation = 0;
-      return async (action: string, payload: Record<string, unknown>, save: boolean): Promise<unknown> => {
-        signal.throwIfAborted();
+      return async (
+        action: string,
+        payload: Record<string, unknown>,
+        save: boolean,
+        stop?: AbortSignal,
+      ): Promise<unknown> => {
+        const active = !save && stop ? AbortSignal.any([signal, stop]) : signal;
+        active.throwIfAborted();
         if (!auth.isWorkbench() || (!grantId && action !== "state" && action !== "recovery")) {
           throw new CaseError("Open the current Workbench case first.", 409);
         }
-        const inputs = { action, payload, expected_revision: version, access_revision: grantId };
-        async function send(key: string, expected: number) {
-          if (save) await requireWrite();
-          const value = await read(signal, path, reply, json({ ...inputs, generation: expected }, key), save);
+        if (!save && action === "research_access") {
+          const probe = { action, payload: {}, expected_revision: version, access_revision: grantId, generation: 0 };
+          const result = await read(
+            active,
+            path,
+            reply.extend({ case_revision: revision }),
+            json(probe, crypto.randomUUID()),
+            false,
+          );
+          active.throwIfAborted();
+          if (grantId !== result.access_revision) throw new CaseError("Reopen this case.", 409);
+          return result.case_revision;
+        }
+        const checking = !save && action === "research_receipt";
+        const research = checking || (save && action.startsWith("research_"));
+        const operation = checking ? payload : { action, payload };
+        const intent = research ? researchIntent.parse(operation) : undefined;
+        const inputs = { ...(intent ?? { action, payload }), expected_revision: version, access_revision: grantId };
+        async function send(key: string, expected: number, probe = false) {
+          if (save && !probe) await requireWrite();
+          const body = probe ? { ...inputs, action: "research_receipt", payload: intent } : inputs;
+          const value = await read(active, path, reply, json({ ...body, generation: expected }, key), save && !probe);
+          active.throwIfAborted();
           if (grantId && grantId !== value.access_revision) throw new CaseError("Reopen this case.", 409);
           grantId = value.access_revision;
           generation = Math.max(generation, value.generation);
           return value.result;
         }
-        return save ? write(signal, owner, path, inputs, generation, send) : send(crypto.randomUUID(), generation);
+        if (intent) {
+          return write(
+            active,
+            owner,
+            path,
+            inputs,
+            generation,
+            async (key, expected, replay) => {
+              const lookup = async (acknowledged?: string) => {
+                try {
+                  return researchProof(await send(key, expected, true), version, expected, intent, acknowledged);
+                } catch (error) {
+                  active.throwIfAborted();
+                  if (error instanceof CaseError && [401, 403, 404, 409].includes(error.status)) throw error;
+                  // A refused or interrupted verification is not a rejected write.
+                  throw new PendingNote();
+                }
+              };
+              if (replay) {
+                const proof = await lookup();
+                if (checking || proof.saved || proof.scope.generation !== expected) return proof;
+              }
+              const saved = receipt.parse(await send(key, expected));
+              return lookup(saved.id);
+            },
+            checking,
+            (proof) => !proof.saved && proof.scope.generation === proof.expected,
+          );
+        }
+        return save
+          ? write(signal, owner, path, inputs, generation, (key, expected) => send(key, expected))
+          : send(crypto.randomUUID(), generation);
       };
     },
     review(caseId: string, stop: AbortSignal) {
@@ -514,6 +590,9 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
               "redacted",
             ].includes(action);
           return read(current, `${base}/${id.parse(caseId)}/review/work`, schema, json(body, key), !inspect);
+        },
+        relationships<T>(schema: z.ZodType<T>) {
+          return read(current, `${base}/${id.parse(caseId)}/review/relationships`, schema);
         },
         links<T>(schema: z.ZodType<T>) {
           return read(current, root, schema);
@@ -584,6 +663,15 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
     capabilities: () => read(signal, "/api/v1/capabilities", capabilities),
     releaseStatus: () => read(signal, "/api/v1/workbench/release", releaseStatus),
     workbenchStatus: () => read(signal, "/api/v1/workbench/status", workbenchStatus),
+    switchCases: () =>
+      read(
+        signal,
+        base + "/switch",
+        z.object({
+          items: z.array(record.pick({ id: true, title: true, updated_at: true })).max(500),
+          limited: z.boolean(),
+        }),
+      ),
     list: (next?: string) =>
       read(signal, base + query(20, next), z.object({ items: z.array(record), next_cursor: cursor })),
     async history() {
@@ -770,6 +858,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       return data.items;
     },
     save(item: CaseRecord, p: Passage, text: string, recovery?: "check" | "retry") {
+      verify(p.origin.case_id === item.id && p.origin.publication_status === "committed");
       const body = {
         association_id: p.origin.id,
         association_revision: p.origin.revision,
@@ -786,38 +875,46 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
         item.revision,
         async (key, expected_revision, replay) => {
           const url = `${base}/${id.parse(item.id)}/notes`;
-          // The service stores the case revision immediately before the write.
-          const matches = (n: Note) =>
-            n.case_id === item.id &&
-            n.case_revision === expected_revision &&
-            n.association_id === p.origin.id &&
-            n.association_revision === p.origin.revision &&
-            n.sha256 === p.origin.sha256 &&
-            n.passage_sha256 === p.digest &&
-            n.start_byte === p.start &&
-            n.end_byte === p.end &&
-            n.text === text;
+          const intent = { caseId: item.id, expected: expected_revision, passage: p, text };
+          let posting = false;
           try {
             if (replay) {
-              const current = await getCase(item.id);
-              const list = await read(signal, url, z.object({ items: z.array(note) }));
-              const found = list.items.filter(matches);
-              if (found.length === 1) return found[0];
-              if (found.length || current.revision !== expected_revision)
-                throw new CaseError("This case changed. Check saved notes and refresh before saving.", 409);
+              if (auth.isWorkbench()) {
+                const proof = await read(signal, `${base}/${item.id}/note-receipt`, noteReceipt, {
+                  headers: { "Idempotency-Key": key },
+                });
+                const result = reconcileNote(proof, intent);
+                if ("saved" in result) return result.saved;
+                if ("conflict" in result) {
+                  if (result.advanced) throw new AdvancedNoteRevision(result.conflict, 409);
+                  throw new PendingNote(false, result.conflict);
+                }
+              } else {
+                // Earlier editions have only the note list and revision endpoints.
+                const current = await getCase(item.id);
+                const list = await read(signal, url, z.object({ items: z.array(note) }));
+                const found = list.items.filter((n) => !noteDifference(n, intent));
+                if (found.length === 1) return found[0];
+                if (found.length || current.revision !== expected_revision)
+                  throw new PendingNote(false, "This case changed.");
+              }
               if (recovery !== "retry") throw new PendingNote(true);
             }
             await requireWrite();
+            posting = true;
             const saved = await read(signal, url, note, json({ ...body, expected_revision }, key));
-            verify(matches(saved));
+            verify(!noteDifference(saved, intent));
             return saved;
           } catch (error) {
             signal.throwIfAborted();
-            if (
-              error instanceof PendingNote ||
-              (error instanceof CaseError && error.status >= 400 && error.status < 500 && error.status !== 408)
-            )
-              throw error;
+            if (error instanceof PendingNote || error instanceof AdvancedNoteRevision) throw error;
+            if (error instanceof CaseError) {
+              if ([401, 403, 404].includes(error.status)) throw error;
+              // Only a definitive rejection of the POST releases its key. A
+              // failed receipt read says nothing about the original commit.
+              if (posting && [413, 422].includes(error.status)) throw error;
+              if (error.status === 409) throw new PendingNote(false, error.message);
+            }
             throw new PendingNote();
           }
         },

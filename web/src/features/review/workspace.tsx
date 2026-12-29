@@ -30,6 +30,7 @@ import type { ScanTarget } from "./source/contracts";
 import type { ReviewDraft } from "./source/findings";
 import { scanSession } from "./source/scan-session";
 import { focusTab, ReviewStage, type StageName, StageTabs } from "./stage";
+import { relationshipReply, type StageState } from "./stage-client";
 
 type Props = WorkspaceProps & {
   initialStage?: StageName;
@@ -47,7 +48,7 @@ type Props = WorkspaceProps & {
   requestStage: RefObject<((stage: StageName) => void) | null>;
   onStage: (name: StageName) => void;
 };
-type List = { version: number; accessRevision: string; entries: EvidenceLink[] };
+type List = { version: number; accessRevision: string; entries: EvidenceLink[]; initialState?: StageState };
 
 export function Review(props: Props) {
   return <CaseReview key={props.item.id} {...props} />;
@@ -82,6 +83,7 @@ function CaseReview({
   const [right, setRight] = useState<Preview>();
   const [reason, setReason] = useState("");
   const [stage, setStage] = useState<StageName>(initialStage ?? "Linked evidence");
+  const selected = useRef(stage);
   const [queued, setQueued] = useState<StageName>();
   const [write, setWrite] = useState<Write>();
   const [scanTarget, setScanTarget] = useState<ScanTarget>();
@@ -91,6 +93,14 @@ function CaseReview({
   const [intake, setIntake] = useState<IntakeDraft>();
   const [scratch, changeScratch] = useState<Scratch>();
   const [busy, setBusy] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    setElapsed(0);
+    if (!busy) return;
+    const started = performance.now();
+    const interval = window.setInterval(() => setElapsed(Math.floor((performance.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(interval);
+  }, [busy]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const active = useRef<AbortController | undefined>(undefined);
@@ -186,7 +196,7 @@ function CaseReview({
   );
 
   const acceptList = useCallback(
-    (accessRevision: string, items: EvidenceLink[]) => {
+    (accessRevision: string, items: EvidenceLink[], initialState?: StageState) => {
       const changed = priorGrant.current !== undefined && priorGrant.current !== accessRevision;
       priorGrant.current = accessRevision;
       if (changed) {
@@ -211,7 +221,7 @@ function CaseReview({
         }
       }
       savedId.current = undefined;
-      setList({ version: accessVersion, accessRevision, entries: items });
+      setList({ version: accessVersion, accessRevision, entries: items, initialState });
     },
     [accessVersion],
   );
@@ -220,7 +230,22 @@ function CaseReview({
     setList(undefined);
     run("Checking saved links…", async (signal) => {
       const expected = revision.current;
-      const result = await links(api, item.id, signal).list();
+      const client = links(api, item.id, signal);
+      if (selected.current === "Relationships") {
+        const snapshot = await client.relationships(relationshipReply);
+        signal.throwIfAborted();
+        const { state } = snapshot;
+        if (
+          snapshot.case_revision !== expected ||
+          state.case_revision !== expected ||
+          state.access_revision !== snapshot.access_revision
+        ) {
+          throw new CaseError("The case changed. Reopen it before continuing.", 409);
+        }
+        acceptList(snapshot.access_revision, snapshot.items, { ...state.result, version: state.version });
+        return;
+      }
+      const result = await client.list();
       signal.throwIfAborted();
       if (result.case_revision !== expected) throw new CaseError("The case changed. Reopen it before continuing.", 409);
       acceptList(result.access_revision, result.items);
@@ -287,7 +312,7 @@ function CaseReview({
       "Checking and attaching training files…",
       async (signal) => {
         try {
-          const samples: Preview[] = [];
+          const committed: Artifact[] = [];
           let record = item;
           for (const { text, name, type } of trainingFiles) {
             const file = new File([text], name, { type });
@@ -305,11 +330,16 @@ function CaseReview({
               if (origin.publication_status !== "committed")
                 throw new CaseError("Publication is incomplete. Check Evidence before attaching again.");
             }
-            samples.push(await preview(origin, signal, true));
+            committed.push(origin);
           }
           signal.throwIfAborted();
           revision.current = record.revision;
-          const result = await links(api, item.id, signal).list();
+          // Both uploads must stay ordered by case revision. The fresh
+          // passage reads and grant listing are independent after commit.
+          const [result, samples] = await Promise.all([
+            links(api, item.id, signal).list(),
+            Promise.all(committed.map((origin) => preview(origin, signal, true))),
+          ]);
           signal.throwIfAborted();
           if (result.case_revision !== record.revision) throw new CaseError("The case changed. Reopen it.", 409);
           acceptList(result.access_revision, result.items);
@@ -378,8 +408,11 @@ function CaseReview({
       returnTo.current = undefined;
       setOpened(undefined);
       setMessage("");
+      selected.current = selection.active;
       setStage(selection.active);
-      if (entries && (next === "Linked evidence" || next === "Relationships")) refresh();
+      // A rapid traversal can interrupt the grant read itself. Entering the
+      // graph must replace it, and leaving must never replay its snapshot.
+      if (next === "Relationships" || next === "Linked evidence" || (!entries && stage === "Relationships")) refresh();
       focusTab(selection.active);
     },
     [stage, write, entries, refresh, exerciseActive],
@@ -432,6 +465,15 @@ function CaseReview({
       <div id="review-panel" role="tabpanel" aria-label={stage} className="min-w-0 space-y-4">
         <p role="status" className="text-muted-foreground text-sm empty:hidden">
           {busy || message}
+          {busy && elapsed >= 5 && (
+            <span>
+              {" "}
+              {elapsed} s.{" "}
+              {write
+                ? "Keep this open. Check saved evidence before repeating a change."
+                : "You can switch tabs or close Review."}
+            </span>
+          )}
         </p>
         {error && <Notice retry={refresh}>{error}</Notice>}
         {stage !== "Linked evidence" && list?.version === accessVersion && (
@@ -453,6 +495,7 @@ function CaseReview({
             item={item}
             origins={origins}
             links={list.entries}
+            initialState={stage === "Relationships" ? list.initialState : undefined}
             relationTarget={relationTarget}
             openExercise={ideRequest && api.canWrite ? setExercise : undefined}
             draft={draft}

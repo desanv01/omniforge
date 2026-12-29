@@ -79,6 +79,7 @@ func TestReviewEditionPairedLinks(t *testing.T) {
 	binding := sessionBinding(s.owner.active)
 	for _, tc := range []struct{ method, path, body, key string }{
 		{"GET", reviewLinks, "", ""},
+		{"GET", "/api/v1/cases/" + testPairID + "/review/relationships", "", ""},
 		{"POST", reviewLinks, `{"expected_revision":1}`, strings.Repeat("a", 128)},
 		{"GET", reviewLinks + "/" + comparison, "", ""},
 		{"GET", defenseRoot + "overview", "", ""},
@@ -126,6 +127,8 @@ func TestReviewEditionRejectsAmbiguousLinks(t *testing.T) {
 		status       int
 	}{
 		{"GET", reviewLinks + "?limit=1", 422},
+		{"GET", "/api/v1/cases/" + testPairID + "/review/relationships?limit=1", 422},
+		{"POST", "/api/v1/cases/" + testPairID + "/review/relationships", 404},
 		{"GET", reviewLinks + "?", 422},
 		{"GET", reviewLinks + "/" + comparison + "?&", 422},
 		{"POST", reviewLinks + "?expected_revision=1", 422},

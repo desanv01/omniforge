@@ -13,7 +13,7 @@ const hooks = registerHooks({
 const { preferenceBootScript } = await import("./boot.ts");
 const { PREFERENCE_DEFAULTS, PREFERENCE_VALUES } = await import("./preferences-config.ts");
 const { persistPreference } = await import("./preferences-storage.ts");
-const { describeFont, fontOptions, fontStyles } = await import("./fonts.ts");
+const { availableFonts, describeFont, fontOptions, fontStyles } = await import("./fonts.ts");
 const { applyThemeMode, subscribeToSystemTheme } = await import("./theme-utils.ts");
 hooks.deregister();
 
@@ -141,6 +141,12 @@ test("all font choices report a verified local face, a bundled face or an explic
   });
   assert.doesNotMatch(fontStyles, /url\(|@import/i);
   assert.equal(fontOptions.length, 18);
+  assert.deepEqual(
+    await availableFonts(),
+    fontOptions.map(({ key }) => key),
+  );
+  local = false;
+  assert.deepEqual(await availableFonts(), ["geist", "geistMono", "geistPixelSquare"]);
   for (const { key, label } of fontOptions) {
     assert.ok(fontStyles.includes(`html[data-font="${key}"] body`));
     const bundled = key.startsWith("geist");

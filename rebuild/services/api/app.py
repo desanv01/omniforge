@@ -7,6 +7,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from threading import Lock
+from time import perf_counter
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -107,7 +108,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         raise ValueError("Source preview requires explicit core settings")
     @asynccontextmanager
     async def lifespan(app):
-        original = cleanup = remove_guard = None
+        original = cleanup = remove_guard = remove_measurements = None
         imports_settled = streams_settled = False
         try:
             if investigations:
@@ -118,6 +119,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 with app.state.engine.connect() as conn:
                     app.state.workspace = access.current(conn, group1_principal_id)
                 remove_guard = access.guard_transactions(app.state.engine, app.state.workspace)
+                from services.api.workbench.measure import observe
+                remove_measurements = observe(app.state.engine)
             await app.state.imports.activate(import_fixture_manifest)
             yield
         except BaseException as error:
@@ -143,6 +146,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             except BaseException as error:
                 if cleanup is None:
                     cleanup = error
+            if remove_measurements is not None:
+                remove_measurements()
             if remove_guard is not None:
                 remove_guard()
             # Disposal cannot race retained import/stream physical work. The
@@ -180,6 +185,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     async def request_identity(request, call_next):
         request_id = str(uuid4())
         request.state.request_id = request_id
+        if workbench:
+            from services.api.workbench.measure import Timing, current
+            timing = Timing(perf_counter())
+            token = current.set(timing)
         try:
             result = await call_next(request)
             if workbench and result.status_code < 400 and hasattr(request.state, "workspace"):
@@ -193,6 +202,11 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             result = response(request_id, 503, "storage_unavailable", "storage", "Storage unavailable", True)
         except Exception:
             result = response(request_id, 500, "internal_error", "internal", "Request failed")
+        finally:
+            if workbench:
+                current.reset(token)
+        if workbench and result.status_code == 200 and timing.admitted:
+            result.headers["Server-Timing"] = timing.header()
         result.headers["X-Request-ID"] = request_id
         if integrated or preview_bindings is not None and re.fullmatch(
                 r"/api/v1/cases/[^/]+/artifacts/[^/]+/source/preview/?", request.scope.get("path", "")):
@@ -233,6 +247,11 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
     def event_principal(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
         if credentials is None or credentials.scheme.lower() != "bearer" or len(credentials.credentials) > 256:
             raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
+        if workbench:
+            from services.api.workbench.measure import current
+            timing = current.get()
+            if timing:
+                timing.principal = perf_counter()
         token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
         with engine().connect() as conn:
             if integrated and migration_at(conn) != expected_migration:
@@ -255,9 +274,18 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 bindings = request.headers.getlist("x-omniforge-owner-binding")
 
                 def recheck():
+                    started = perf_counter()
                     if (len(bindings) != 1 or not re.fullmatch("[0-9a-f]{64}", bindings[0])
                             or defense_owner(bindings[0]) is not True):
                         raise Problem(401, "defense_session", "unauthenticated", "Sign in again to continue.")
+
+                    if workbench:
+                        from services.api.workbench.measure import current
+                        timing = current.get()
+                        if timing:
+                            timing.owner += perf_counter() - started
+                            if not timing.admitted:
+                                timing.admitted = perf_counter()
 
                 recheck()
                 request.state.check_defense_owner = recheck
@@ -389,7 +417,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         case_workspace.mount(app, engine, settings.artifact_root, event_principal, idem, save_idem, **options)
 
     @app.post("/api/v1/cases", response_model=Case, status_code=201, operation_id="create_case")
-    def create_case(body: CaseCreate, principal_id=Depends(principal),
+    def create_case(body: CaseCreate, request: Request, principal_id=Depends(principal),
                     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128)):
         if integrated:
             case_workspace.portable_field("case title", body.title)
@@ -410,6 +438,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             conn.execute(text("INSERT INTO case_grants(principal_id,case_id,can_write) VALUES(:p,:c,true)"), {"p": principal_id, "c": case_id})
             result = Case.model_validate(dict(row)).model_dump(mode="json")
             save_idem(conn, principal_id, "create_case", key, fingerprint, result, 201)
+            if workbench:
+                request.state.check_defense_owner()
         return JSONResponse(result, status_code=201)
 
     @app.get("/api/v1/cases", response_model=CasePage, operation_id="list_cases")
@@ -425,6 +455,13 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         items = [Case.model_validate(dict(row)) for row in rows[:limit]]
         next_cursor = base64.urlsafe_b64encode(str(items[-1].id).encode()).decode() if len(rows) > limit else None
         return CasePage(items=items, next_cursor=next_cursor)
+
+    if workbench:
+        from services.api.workbench.switch import SwitchPage, switch_cases
+
+        @app.get("/api/v1/cases/switch", response_model=SwitchPage, operation_id="switch_cases")
+        def switch_snapshot(request: Request, context=Depends(event_principal)):
+            return switch_cases(engine(), context, request.state.check_defense_owner)
 
     @app.get("/api/v1/cases/{case_id}", response_model=Case, operation_id="get_case")
     def get_case(case_id: UUID, principal_id=Depends(principal)):
@@ -516,6 +553,13 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             conn.execute(text("UPDATE cases SET revision=revision+1,updated_at=now() WHERE id=:id"), {"id": case_id})
             result = ArtifactAssociation.model_validate(evidence.association(conn, association_id)).model_dump(mode="json")
             save_idem(conn, principal_id, operation, key, fingerprint, result, 202)
+            if workbench:
+                try:
+                    request.state.check_defense_owner()
+                except Problem:
+                    # This stage is new and its reservation is rolling back.
+                    (settings.artifact_root / "staging" / item.name).unlink(missing_ok=True)
+                    raise
         publication_admitted = not integrated
         if defense:
             await run_in_threadpool(request.state.check_defense_owner)

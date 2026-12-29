@@ -29,6 +29,10 @@ const record = z.object({
 });
 const state = z.object({ origins: z.array(origin), records: z.array(record), generation: count });
 export const receipt = z.object({ id });
+export const researchIntent = z.object({
+  action: z.enum(["research_note", "research_correction", "research_delete", "research_expire"]),
+  payload: z.record(z.string(), z.unknown()),
+});
 export const modes = { exact: "Exact text", id: "Exact ID", full_text: "Full text" };
 export type Mode = keyof typeof modes;
 export type Origin = z.infer<typeof origin>;
@@ -36,6 +40,16 @@ export type Citation = z.infer<typeof citation>;
 export type Entry = Omit<z.infer<typeof record>, "data"> & { data: z.infer<typeof note> };
 export type Thread = { current: Entry; prior: Entry[]; origin: Origin };
 export type Scope = { origins: Origin[]; generation: number; threads: Thread[]; retired: number };
+
+// A retired note must never survive merely because its editor was opened.
+export function changedDraft(text: string, expiry: string | undefined, original?: Entry["data"]) {
+  const changed = text !== original?.text ? text : "";
+  if (expiry === undefined) return changed;
+  const prior = original?.expires_at ? Date.parse(original.expires_at) : null;
+  if ((expiry ? Date.parse(expiry) : null) === prior) return changed;
+  const change = expiry ? `Expires at ${expiry} local time` : "Expiry removed";
+  return changed ? `${changed}\n${change}` : change;
+}
 export const pageSize = 25;
 export const maxBytes = 8 << 20;
 
@@ -52,6 +66,41 @@ export function samePassage(left: Citation, right: Citation) {
     left.end_byte === right.end_byte &&
     left.passage_sha256 === right.passage_sha256
   );
+}
+
+// Only the authorized receipt lookup can bind a journal row to this operation.
+// Two different submissions can legitimately have identical text and bytes.
+export function researchProof(
+  raw: unknown,
+  revision: number,
+  expected: number,
+  intent: z.infer<typeof researchIntent>,
+  acknowledged?: string,
+) {
+  const snapshot = state.extend({ saved_id: id.nullable() }).parse(raw);
+  const { action, payload } = intent;
+  const saved = snapshot.saved_id;
+  check(snapshot.generation >= expected && snapshot.generation === snapshot.records.length);
+  check(!acknowledged || saved === acknowledged);
+  const scope = project(snapshot, revision, saved ?? undefined, action);
+  const row = snapshot.records[expected];
+  function matches() {
+    if (!row || row.kind !== action || row.case_revision !== revision || row.generation !== expected + 1) return false;
+    if (action !== "research_note" && row.references[0] !== payload.previous_id) return false;
+    if (action === "research_delete" || action === "research_expire") {
+      return z.object({ reason: z.string() }).parse(row.data).reason === payload.reason;
+    }
+    const data = note.parse(row.data);
+    return (
+      data.text === payload.text &&
+      data.expires_at === payload.expires_at &&
+      (action !== "research_note" || samePassage(data, citation.parse(payload)))
+    );
+  }
+  // A matching row without a keyed receipt is ambiguous. Fail verification
+  // so the caller retains the original key and cannot offer another write.
+  check(saved ? row?.id === saved && matches() : !matches());
+  return { scope, saved, expected };
 }
 
 // Fold the ordered journal before exposing any text. A terminal entry

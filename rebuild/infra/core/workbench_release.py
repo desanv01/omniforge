@@ -1,12 +1,16 @@
 """Windows side-by-side launcher. Packaging pins the local inventory digest in launch.py."""
+import time
+
+LAUNCH_STARTED = time.monotonic()
+
 from hashlib import sha256
+from importlib import import_module
 import json
 import os
 import re
 from pathlib import Path
 import shutil
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = Path(__file__).resolve().parent
@@ -88,6 +92,20 @@ def confirm_backup():
     return input("Type BACKUP to create an unverified archive anyway > ") == "BACKUP"
 
 
+def _load_services():
+    # Only after the complete runtime gate and the offline release hold.
+    # Import definitions, never build an app, open a store or create a worker.
+    from infra.core.install_profile import ProfileError
+    started = time.monotonic()
+    try:
+        for module in ("uvicorn", "services.api.app", "services.api.workbench.routes",
+                       "services.api.workbench.diagnostics", "cryptography.x509"):
+            import_module(module)
+    except Exception:
+        raise ProfileError("service_modules_unavailable") from None
+    return time.monotonic() - started
+
+
 def run():
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode and
             Path(sys.executable).resolve() == (CORE / ".venv/Scripts/python.exe").resolve()):
@@ -98,11 +116,13 @@ def run():
         raise SystemExit("Select one Workbench launcher.")
     mode = sys.argv[1]
     started = time.monotonic()
+    print(f"Python launcher initialized in {started-LAUNCH_STARTED:.3f} s. Checking release files.", flush=True)
     check_runtime(mode in ("desktop", "verify"))
     print(f"Runtime verified in {time.monotonic()-started:.3f} s", flush=True)
     if mode == "verify":
         print("Pinned Workbench files match. No profile was opened.")
         return 0
+    start = time.monotonic()
     os.chdir(CORE)
     sys.path.append(str(CORE / ".venv/Lib/site-packages"))
     sys.path.insert(0, str(CORE))
@@ -126,6 +146,7 @@ def run():
     folder = home / "OmniForge-Personal-6-Backups"
     backup._local(primary)
     backup._local(folder)
+    print(f"Launcher modules and local profile location verified in {time.monotonic()-start:.3f} s", flush=True)
     if mode == "diagnose":
         print("Browser installation unverified. Desktop viewer", "present" if VIEWER.exists() else "absent")
         print("Checking the local engine image, volume, and loopback port. No store is opened.")
@@ -183,25 +204,57 @@ def run():
         return 0
     root = select(False) if mode == "recovery" else primary
     backup._local(root)
-    start = time.monotonic()
-    print("Checking the pinned engine and storage", flush=True)
-    controls.reserve(root.parent, ports, mode=mode)
-    print(f"Engine and storage checked in {time.monotonic()-start:.3f} s", flush=True)
-    if not root.exists():
-        profile.need(mode != "recovery", "restore_first")
-        personal.preflight(8827)
-        personal.prepare(root, ports, workbench=True)
-    ids = backup._profile(root, ports)
-    ports.release_profile = ids
-    ports.release_identity = identity(mode, ids, manifest()["head"])
-    profile.need(not (root / "restore.pending").exists() and not (root / "restore.pending").is_symlink(),
-                 "incomplete_restore")
-    install(root, EXE, ports)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return _interactive(root, ports, mode, pool)
+
+
+def _interactive(root, ports, mode, pool):
+    from infra.core import install_profile as profile, personal, personal_rehearsal as controls
+    from infra.core import workbench_backup as backup, workbench_desktop
+    # Serialize setup before a profile lock even exists. Release this short
+    # claim before the viewer's own session/focus protocol takes over.
+    with workbench_desktop._Windows().claim("Preparation") as first:
+        profile.need(first, "startup_in_progress")
+        print("Checking the pinned engine and storage while loading local services", flush=True)
+        start = time.monotonic()
+        loading = pool.submit(_load_services)
+        controls.reserve(root.parent, ports, mode=mode)
+        print(f"Engine and storage checked in {time.monotonic()-start:.3f} s", flush=True)
+        if loading.done():
+            loading.result()  # Fail early if the parallel check already failed.
+        if not root.exists():
+            profile.need(mode != "recovery", "restore_first")
+            personal.preflight(8827)
+            loading.result()  # Do not provision anything on an import failure.
+            start = time.monotonic()
+            print("Preparing new local stores. Wait for both stores before signing in.", flush=True)
+            personal.prepare(root, ports, workbench=True)
+            print(f"First profile prepared in {time.monotonic()-start:.3f} s", flush=True)
+        start = time.monotonic()
+        ids = backup._profile(root, ports)
+        ports.release_profile = ids
+        ports.release_identity = identity(mode, ids, manifest()["head"])
+        profile.need(not (root / "restore.pending").exists() and not (root / "restore.pending").is_symlink(),
+                     "incomplete_restore")
+        install(root, EXE, ports)
+        if mode == "desktop":
+            install(root, VIEWER, ports)
+        print(f"Profile and installed binaries verified in {time.monotonic()-start:.3f} s", flush=True)
+
+    # On a return, hide the remaining import cost behind the ordered store
+    # starts. Join before the first schema check, also on a failed launch.
+    def finish_loading():
+        start = time.monotonic()
+        duration = loading.result()
+        pool.shutdown()
+        personal._report(f"Service modules loaded in {duration:.3f} s (overlapping). "
+                         f"Final wait {time.monotonic()-start:.3f} s.")
+
+    ports.finish_loading = finish_loading
+    ports.launch_started = LAUNCH_STARTED
     print("First sign-in only. Read the setup file locally. Never share the code.")
     print(root / "setup-code.txt", flush=True)
     if mode == "desktop":
-        from infra.core import workbench_desktop
-        install(root, VIEWER, ports)
         status = workbench_desktop.launch(root, ports, root / VIEWER.name, inventory()[VIEWER.name])
         return 0 if status in (0, 5) else 1
     sys.argv = ["personal", "run-workbench", str(root), "--port", "8827"]
@@ -214,5 +267,9 @@ if __name__ == "__main__":
     except (Exception, KeyboardInterrupt) as failure:
         profile = sys.modules.get("infra.core.install_profile")
         code = failure.code if profile and type(failure) is profile.ProfileError else "unconfirmed"
-        print("Workbench unavailable (" + code + "). Preserve both profiles. See OPERATIONS.md.", file=sys.stderr)
+        if code in ("startup_in_progress", "desktop_busy", "operation_busy"):
+            print(f"Workbench is busy ({code}). Wait for startup or use the existing window.", file=sys.stderr)
+        else:
+            print(f"Workbench unavailable ({code}). Check shutdown results. Preserve both profiles. "
+                  "See OPERATIONS.md.", file=sys.stderr)
         raise SystemExit(1) from None

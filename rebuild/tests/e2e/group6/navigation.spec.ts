@@ -6,7 +6,7 @@ import { signIn } from "./fixture";
 
 test.skip(process.env.OF_GROUP6_NAVIGATION !== "yes", "Requires a disposable, writable Workbench.");
 
-test("Home Switch searches an authorized next page, restores mobile focus and manages an exact upload queue", async ({
+test("Home Switch searches a single authorized case snapshot, restores mobile focus and manages an exact upload queue", async ({
   page,
   baseURL,
 }) => {
@@ -83,34 +83,28 @@ test("Home Switch searches an authorized next page, restores mobile focus and ma
   await page.goto("/cases/");
   await expect(page.getByRole("link", { name: "Open Cases" })).toBeVisible();
 
-  // Split a real authorized reply across two pages without inventing another grant.
-  const list = "**/api/v1/cases?*";
+  // Switch uses one rechecked projection. The separately paginated Cases
+  // list must not supply stale titles while the dialog is opening.
+  let snapshots = 0;
   let pages = 0;
-  let target: unknown;
-  await page.route(list, async (route) => {
-    const req = route.request();
-    if (req.method() !== "GET") return route.continue();
-    const cursor = new URL(req.url()).searchParams.get("cursor");
-    if (cursor === "navigation-test") {
-      pages++;
-      return route.fulfill({ json: { items: [target], next_cursor: null } });
-    }
-    const response = await route.fetch({ maxRedirects: 0 });
-    const { items } = await response.json();
-    target = items.find((item: { title: string }) => item.title === title);
-    if (!target) {
-      const admitted = await page.request.get("/api/v1/cases/" + new URL(url).searchParams.get("id"), { maxRedirects: 0, headers: { "X-OmniForge-Session": (await req.headerValue("X-OmniForge-Session")) ?? "" } });
-      target = await admitted.json();
-    }
-    pages++;
-    return route.fulfill({ json: { items: items.filter((item: unknown) => item !== target), next_cursor: "navigation-test" } });
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") return;
+    if (path === "/api/v1/cases/switch") snapshots++;
+    if (path === "/api/v1/cases") pages++;
   });
+  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === "/api/v1/cases/switch");
   await page.keyboard.press("Control+k");
   const dialog = page.getByRole("dialog", { name: "Workspace navigation" });
   await dialog.getByLabel("Search sections and cases").fill(title);
+  const snapshot = await (await response).json();
+  const record = snapshot.items.find((item: { title: string }) => item.title === title);
+  expect(Object.keys(record).sort()).toEqual(["id", "title", "updated_at"]);
+  expect(record.id).toBe(new URL(url).searchParams.get("id"));
+  expect(snapshots).toBe(1);
+  expect(pages).toBe(0);
   await dialog.getByRole("link", { name: new RegExp(title) }).press("Enter");
   await expect(page).toHaveURL(url);
-  expect(pages).toBe(2);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   expect(errors).toEqual([]);
 });
