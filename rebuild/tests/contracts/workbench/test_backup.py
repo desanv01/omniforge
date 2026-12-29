@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from infra.core import install_profile as profile, workbench_backup as backup
 from infra.core import workbench_backup_db as stores, workbench_backup_stream as stream
@@ -22,6 +22,7 @@ except ImportError:
 class SyntheticPorts:
     def __init__(self):
         self.held = set()
+        self.absent = Mock(return_value=None)
 
     def private(self, path, protected=False):
         if not path.exists():
@@ -125,6 +126,76 @@ class ProtectedBackupTests(TestCase):
     def restore(self, expected, **options):
         return backup.restore(self.target, self.dest, self.ports, expected_sha256=expected, **options)
 
+    def test_lost_source_requires_exact_absence_after_preflight_and_before_publication(self):
+        result = backup.create(self.root, self.target, self.ports)
+        before_write = Mock()
+        expected = []
+        for store in ("history", "core"):
+            name = "omniforge-core-" + UUID(self.ids[store]).hex
+            expected.extend([("container", name), ("volume", name + "-data")])
+
+        with self.assertRaises(profile.ProfileError):
+            self.restore("0" * 64)
+        self.ports.absent.assert_not_called()
+        for index, resource in enumerate(expected):
+            for code in ("resource_exists", "tool_unavailable"):
+                with self.subTest(resource=resource, code=code):
+                    self.dest = self.parent / f"lost-{index}-{code}"
+                    self.ports.absent.reset_mock()
+                    self.ports.absent.side_effect = [None] * index + [profile.ProfileError(code)]
+                    with self.assertRaises(profile.ProfileError) as failure:
+                        self.restore(result["sha256"], before_write=before_write)
+                    self.assertEqual(failure.exception.code, code)
+                    self.assertEqual([c.args for c in self.ports.absent.call_args_list], expected[:index + 1])
+                    before_write.assert_not_called()
+                    self.assertFalse(self.dest.exists())
+        self.dest = self.parent / "reappeared"
+        self.ports.absent.reset_mock()
+        self.ports.absent.side_effect = [None] * 7 + [profile.ProfileError("resource_exists")]
+        with self.assertRaises(profile.ProfileError) as failure:
+            self.restore(result["sha256"], before_write=before_write)
+        self.assertEqual(failure.exception.code, "resource_exists")
+        self.assertEqual([c.args for c in self.ports.absent.call_args_list], expected * 2)
+        before_write.assert_called_once()
+        self.assertTrue((self.dest / "restore.pending").is_file())
+        self.assertFalse((self.dest / "personal.json").exists())
+        self.assertFalse(backup.status(self.dest, self.ports)["verified"])
+
+    def test_final_source_stop_and_proof_failure_keep_destination_unpublished(self):
+        result = backup.create(self.root, self.target, self.ports)
+        stage = backup._stage_proof
+        for fault in ("stop_unconfirmed", "proof_unconfirmed"):
+            with self.subTest(fault=fault):
+                self.dest = self.parent / fault
+
+                def fail_if_requested(code):
+                    if fault == code:
+                        self.assertIn(self.root, self.ports.held)
+                        self.assertIn(self.dest, self.ports.held)
+                        self.assertTrue((self.dest / "restore.pending").is_file())
+                        self.assertFalse((self.dest / "personal.json").exists())
+                        raise profile.ProfileError(code)
+
+                def quiet(root, ids, ports, *, new=False):
+                    self.quiet(root, ids, ports, new=new)
+                    if root == self.root and self.dest.exists():
+                        fail_if_requested("stop_unconfirmed")
+
+                def write_proof(root, ports, ids, receipt):
+                    if root == self.root:
+                        fail_if_requested("proof_unconfirmed")
+                    return stage(root, ports, ids, receipt)
+
+                with patch.object(stores, "quiet", side_effect=quiet), \
+                        patch.object(backup, "_stage_proof", side_effect=write_proof), \
+                        self.assertRaises(profile.ProfileError) as failure:
+                    self.restore(result["sha256"], source_root=self.root)
+                self.assertEqual(failure.exception.code, fault)
+                self.assertTrue((self.dest / "restore.pending").is_file())
+                self.assertFalse((self.dest / "personal.json").exists())
+                self.assertFalse(backup.status(self.dest, self.ports)["verified"])
+                self.assertFalse(backup.status(self.root, self.ports)["verified"])
+
     def test_last_space_check_inside_lock_before_any_new_data(self):
         def blocked():
             self.assertIn(self.root, self.ports.held)
@@ -169,6 +240,58 @@ class ProtectedBackupTests(TestCase):
         self.assertFalse(backup.status(self.root, self.ports)["verified"])
         (self.dest / backup.PROOF).write_bytes(b"verified")
         self.assertFalse(backup.status(self.dest, self.ports)["verified"])
+
+    def test_failed_destination_publication_preserves_previous_source_proof(self):
+        first = backup.create(self.root, self.target, self.ports)
+        previous = self.restore(first["sha256"], source_root=self.root)
+        saved = (self.root / backup.PROOF).read_bytes()
+        self.target = self.parent / "second.ofb"
+        second = backup.create(self.root, self.target, self.ports)
+        for failure in (OSError, KeyboardInterrupt):
+            with self.subTest(failure=failure):
+                self.dest = self.parent / failure.__name__
+                with patch.object(backup.os, "rename", side_effect=failure) as rename:
+                    with self.assertRaises(KeyboardInterrupt if failure is KeyboardInterrupt else profile.ProfileError):
+                        self.restore(second["sha256"], source_root=self.root)
+                    rename.assert_called_once_with(self.dest / "restore.pending", self.dest / "personal.json")
+                self.assertEqual((self.root / backup.PROOF).read_bytes(), saved)
+                self.assertEqual(backup.status(self.root, self.ports), previous)
+                self.assertFalse(backup.status(self.dest, self.ports)["verified"])
+                self.assertTrue((self.dest / "restore.pending").is_file())
+                self.assertFalse((self.dest / "personal.json").exists())
+
+    def test_late_source_proof_failure_reports_already_published_destination(self):
+        result = backup.create(self.root, self.target, self.ports)
+        replace, read = backup.os.replace, profile.read
+
+        def promote(staged, target):
+            if target == self.root / backup.PROOF and fault == "promote":
+                raise OSError("private path")
+            return replace(staged, target)
+
+        def readback(root, name, ports):
+            if root == self.root and name == backup.PROOF and fault == "readback":
+                raise OSError("private path")
+            return read(root, name, ports)
+
+        for fault in ("promote", "readback"):
+            with self.subTest(fault=fault):
+                self.dest = self.parent / fault
+                output = StringIO()
+                with patch.object(backup.os, "replace", side_effect=promote), \
+                        patch.object(profile, "read", side_effect=readback), redirect_stdout(output):
+                    code = backup.main(["restore", str(self.target), str(self.dest), result["sha256"],
+                                        "--source-root", str(self.root)], ports=self.ports)
+                self.assertEqual(code, 1)
+                self.assertEqual(json.loads(output.getvalue()), {
+                    "status": "destination_published", "code": "destination_published_source_proof_unconfirmed"})
+                self.assertTrue((self.dest / "personal.json").is_file())
+                self.assertFalse((self.dest / "restore.pending").exists())
+                restored = backup.status(self.dest, self.ports)
+                self.assertTrue(restored["verified"])
+                self.assertEqual(restored["sha256"], result["sha256"])
+                if fault == "promote":
+                    self.assertFalse(backup.status(self.root, self.ports)["verified"])
 
     def test_active_partial_wrong_profile_or_occupied_target(self):
         with self.ports.lock(self.root), self.assertRaises(profile.ProfileError):

@@ -8,14 +8,13 @@ from services.api.workbench import release
 
 
 class Capacity(unittest.TestCase):
-    def test_consent_only_if_projected_recovery_is_short(self):
+    def test_unconfirmed_backing_always_requires_consent(self):
         from infra.core.workbench_release import confirm_backup
         with patch("builtins.input", side_effect=["", "primary", "BACKUP"]) as prompt:
-            self.assertTrue(confirm_backup(True))
-            prompt.assert_not_called()
-            self.assertFalse(confirm_backup(False))
-            self.assertFalse(confirm_backup(False))
-            self.assertTrue(confirm_backup(False))
+            self.assertFalse(confirm_backup())
+            self.assertFalse(confirm_backup())
+            self.assertTrue(confirm_backup())
+            self.assertEqual(prompt.call_count, 3)
 
     def reserve(self, mode, windows, engine):
         ports = SimpleNamespace(docker_call=lambda _: f"dev 0 0 {engine // 1024} 0 /".encode())

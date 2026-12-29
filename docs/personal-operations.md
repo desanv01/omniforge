@@ -1,12 +1,22 @@
 # Personal 6 on Windows
 
+## Single entry point
+
+Run **OmniForge.cmd** from the separately trusted controller folder. It starts the pinned interpreter and controller without an action. Select a numbered action or press Enter to leave. Verify checks the complete package. Diagnose checks the locked local engine, space and port without opening the stores. A missing optional viewer can still allow browser use. Both update and return guides are read-only. Neither changes the active installation.
+
+Backup requires at least 21.875 GiB free on the local volume. Restoring an existing archive requires at least 60.625 GiB there and 40 GiB in the engine. Allow 76.625 GiB before creating a maximum-size archive and recovering it on the same volume. Every backup requires typing `BACKUP` because the backing volume for a future recovery is unconfirmed. An archive remains unverified until reopened independently.
+
+For restore, press Enter for the current profile volume or supply one different fixed local drive letter. Confirm the Windows drive that actually backs Docker data using the operator's installation record. If unknown, stop. A separate backing volume also needs 40 GiB free. The controller creates a new protected recovery directory on the target, accepts no web path and rechecks the selected volumes before the first write. Keep the complete recovery handle including any drive prefix. Use that handle for subsequent opening and backup. Keep separately held key material away from the archive and recovery destination. Never clear a pending marker by hand.
+
 **Training browser disabled.** Review can open saved recordings. New fixed browser observations remain unavailable because cancellation and timing did not qualify under contention. Keep this optional exercise deferred. A future independently verified build is required to enable it.
 
 Use this guide with an isolated **synthetic** installation and a local account. Keep earlier launchers, stores and recovery readers intact. This package provides no authorization to inspect a personal installation, enroll a live identity, enable providers, change a default launcher or transfer ownership. Clean-host and device-loss recovery require their own evidence. A rehearsal cannot establish personal readiness or acceptance.
 
+If the controller reports `destination_published_source_proof_unconfirmed`, the recovered copy already has a launch pointer. Keep both copies and the recovery handle. Keep the source stopped. Reconcile its verification record with the new copy before relying on Home. Never reuse the destination or remove a pending marker.
+
 ## Before starting
 
-1. Use a dedicated Windows x64 test account on an authorized disposable machine or VM. Confirm that its Personal 6 profile is empty or belongs to this exercise. **Start Personal reuses an existing primary profile.** If the account or data is unfamiliar, stop before launching.
+1. Use a dedicated Windows x64 test account on an authorized disposable machine or VM. Confirm that its Personal 6 profile is empty or belongs to this exercise. **Start offline reuses an existing primary profile.** If the account or data is unfamiliar, stop before launching.
 2. Stage trusted offline installers and the approved package from independently verified media. Provide Windows Python 3.11 x64 with the Python launcher, a local browser, virtualization and Docker Desktop with its Linux engine and trusted `docker.exe` available to this account. Match the packaged Python environment's base interpreter. Keep the locked runtime and offline dependency cache together. A checkout, development tools and online package resolution should be unnecessary. WebView2 is optional for the supervised desktop viewer.
 3. Confirm the local engine uses `dockerDesktopLinuxEngine` and has the **linux/amd64** PostgreSQL image with local image ID `sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197`. Use the approved offline image archive and verify the imported ID. A tag alone cannot identify it. Keep the machine offline. Never substitute a remote engine, pull a replacement or direct the app to an existing database.
 4. Reserve loopback port **8827**. Workbench and Personal 6 share that port. Stop any prior owned session normally and confirm shutdown of both history and core. Use one launcher at a time. Leave unidentified processes alone.
@@ -18,7 +28,7 @@ Put the matching `personal-<10hex>` and `trusted-<10hex>` directories side by si
 
 Independently authenticate the **trusted** folder, including `controller.py`, `trusted.json` and every shortcut, against your separately held distribution record. Compare the full source commit, tree, sequence **6**, edition `personal-workbench-v1`, schema `0019_workbench_sessions`, image and file digests with the approved release. Keep the trusted originals protected apart from the installed pair. The adjacent copy and local hashes alone cannot establish publisher identity or exclude an older build with the same sequence.
 
-Run **Verify Personal.cmd** in the trusted folder. The equivalent command from that folder is
+Run **OmniForge.cmd** and select **Verify release** in the trusted folder. The equivalent command from that folder is
 
 ```text
 py -3.11 -I -S -B controller.py verify
@@ -26,20 +36,22 @@ py -3.11 -I -S -B controller.py verify
 
 Expect `Verified Personal 6` and the correct commit prefix, then a successful exit. This checks the package inventory before loading candidate code and opens no profile. It does not test host readiness, database contents or recovery. Each other action repeats the integrity gate. Never launch the application executable, bundled interpreter or `launch.py` directly.
 
-| Trusted shortcut, including .cmd | Single controller mode | Scope |
+| Menu option | Single controller mode | Scope |
 | --- | --- | --- |
-| Verify Personal | `verify` | Complete package |
-| Start Personal | `browser` | Primary, browser first |
-| Start Personal Desktop | `desktop` | Primary, optional viewer |
-| Start Personal Recovery | `recovery` | Existing verified recovery ID |
-| Backup Personal / Restore Personal | `backup` / `restore` | Same Windows protection context |
-| Save Offline Copy / Open Offline Copy | `offline-save` / `offline-open` | Separate recovery material |
-| Rehearse | `rehearse` | Fresh complete synthetic sample |
-| Pause Sample / Resume Sample | `pause-sample` / `resume-sample` | Deliberate interruption and explicit continuation |
+| Verify release | `verify` | Complete package |
+| Start offline | `browser` | Primary, browser first |
+| Desktop viewer | `desktop` | Primary, optional viewer |
+| Open recovered copy | `recovery` | Existing verified recovery ID |
+| Back up stopped copy / Restore into new copy | `backup` / `restore` | Same Windows protection context |
+| Protect with separate key / Restore with separate key | `offline-save` / `offline-open` | Separate recovery material |
+| Synthetic rehearsal | `rehearse` | Fresh complete synthetic sample |
+| Pause sample / Resume sample | `pause-sample` / `resume-sample` | Deliberate interruption and explicit continuation |
+| Diagnose prerequisites | `diagnose` | Local engine, capacity and loopback |
+| Update rehearsal guide / Return guide | `update-help` / `return-help` | Read-only guidance |
 
 ## Start, check and stop
 
-Choose **Start Personal**. Wait for **Ready** before opening [local sign-in](http://127.0.0.1:8827/login/). Read the private setup file identified by the launcher for first sign-in only. Create a local test login. Keep codes and passwords off the command line and out of support reports.
+Choose **Start offline**. Wait for **Ready** before opening [local sign-in](http://127.0.0.1:8827/login/). Read the private setup file identified by the launcher for first sign-in only. Create a local test login. Keep codes and passwords off the command line and out of support reports.
 
 Check **System health** and **Release summary** on Home. Confirm Personal 6, Personal workspace, available storage, previous clean stop and last independently verified backup. Open **Release and recovery** for the current stage, checkpoint, blockers, next action and return route. Unknown means no confirmed value. A prior verification time says nothing about subsequent changes or whether the archive is still available. Refresh reads status only. Inspect the redacted preview locally before considering any separate disclosure.
 
@@ -47,25 +59,25 @@ Save the fixture and settle active tasks and editors. Close the browser tab and 
 
 ## Protect and reopen a stopped pair
 
-1. With the owner session and writers stopped, choose **Backup Personal**. Enter `primary` or the 32-character recovery ID of the source. Keep the returned archive filename and SHA-256 in a separate private record. The local backup folder is separate from both profiles under Local AppData. A new archive is **unverified**.
-2. Leave the source stopped. Choose **Restore Personal**. Enter the filename including `.ofbackup` and its recorded 64-hex digest. Press Enter at the availability question, then identify the same source. Use `LOST` only for an actually unavailable synthetic source. That route cannot record verification against the missing source.
+1. With the owner session and writers stopped, choose **Back up stopped copy**. Acknowledge with `BACKUP`, then enter `primary` or the full recovery handle of the source. Keep the returned archive filename and SHA-256 in a separate private record. The local backup folder is separate from both profiles under Local AppData. A new archive is **unverified**.
+2. Leave the source stopped. Choose **Restore into new copy**. Choose the destination and confirm the Docker data drive first. Enter the filename including `.ofbackup` and its recorded 64-hex digest. Press Enter at the availability question, then identify the same source. Use `LOST` only for an actually unavailable synthetic source. All four original engine resources must be confirmed absent. That route cannot record verification against the missing source.
 3. Record the new recovery ID privately even if interrupted. Every restore needs an unused destination. Wait for **Verified independent restore**. Never start a partial copy or reuse an interrupted destination.
-4. Choose **Start Personal Recovery**, enter that ID and complete fresh local setup. Reopen the expected case, both originals, exact citation and an eligible draft. Recheck access and verify no old task, editor lease or connector resumes. Stop cleanly. Retain the launcher and matching reader.
+4. Choose **Open recovered copy**, enter that ID and complete fresh local setup. Reopen the expected case, both originals, exact citation and an eligible draft. Recheck access and verify no old task, editor lease or connector resumes. Stop cleanly. Retain the launcher and matching reader.
 
 This protects the eligible history and core data, including database drafts and verified artifacts. Login, setup and recovery codes, provider access, runtime settings, executables, scratch space, derived indexes, local jobs and connector queues require separate treatment or remain excluded. A portable v5 case is useful for explicit preview and import into a new case. It omits drafts and cannot replace the stopped pair.
 
 ### Separate recovery material
 
-Normal backups require the original Windows user protection keys. A login reset cannot replace those keys. For the separate-key exercise use **Save Offline Copy** with the same stopped-source selection. At the prompt enter only the letter of a different protected local volume, without a colon. Use owner-controlled removable media with compatible private permissions and independent protection. The controller creates a matching 32-byte key in `OmniForge-Recovery` on that volume. It saves the **archive in the local backup folder**, not on the key volume.
+Normal backups require the original Windows user protection keys. A login reset cannot replace those keys. For the separate-key exercise use **Protect with separate key** with the same stopped-source selection. At the prompt enter only the letter of a different protected local volume, without a colon. Use owner-controlled removable media with compatible private permissions and independent protection. The controller creates a matching 32-byte key in `OmniForge-Recovery` on that volume. It saves the **archive in the local backup folder**, not on the key volume.
 
-Retain a separately protected copy of that archive, its original filename and the independently recorded digest away from the key. Keep the media apart and offline. **Open Offline Copy** expects the archive in the private backup folder and the corresponding key on the prompted volume. Follow the same independent restore and reopen checks. If permissions, key or digest fail, preserve both and stop. Never expose key bytes, weaken permissions or fall back to plaintext. A second drive letter does not prove an independent failure domain. **Device-loss recovery remains unqualified** until a clean account without the original Windows profile can recover and reopen the sample under reviewed custody procedures.
+Retain a separately protected copy of that archive, its original filename and the independently recorded digest away from the key. Keep the media apart and offline. **Restore with separate key** expects the archive in the private backup folder and the corresponding key on the prompted volume. Follow the same independent restore and reopen checks. If permissions, key or digest fail, preserve both and stop. Never expose key bytes, weaken permissions or fall back to plaintext. A second drive letter does not prove an independent failure domain. **Device-loss recovery remains unqualified** until a clean account without the original Windows profile can recover and reopen the sample under reviewed custody procedures.
 
 ## Rehearse without switching
 
 Initialize the disposable primary once, sign in and stop it cleanly. Choose **one** route per fresh primary.
 
-- **Rehearse** stages the built-in sample in an isolated copy and compares it.
-- **Pause Sample** starts a fresh sample and stops after the first batch. Confirm no cases were published. Record the displayed rehearsal ID and supply that ID to **Resume Sample** on the same primary. A fresh attempt gets its own ID and retains the interrupted copy. Refreshing the browser cannot resume it.
+- **Synthetic rehearsal** stages the built-in sample in an isolated copy and compares it.
+- **Pause sample** starts a fresh sample and stops after the first batch. Confirm no cases were published. Record the displayed rehearsal ID and supply that ID to **Resume sample** on the same primary. A fresh attempt gets its own ID and retains the interrupted copy. Refreshing the browser cannot resume it.
 
 Look for the second occurrence in B.txt to be verified. The rehearsal checks bytes [28, 40) and records a protected comparison for the current owner, workspace and generation. It does not convert a personal source or switch launchers. Reopen the primary and check converted, archived, excluded, unsupported and conflicting counts separately. Review every exclusion. Unexplained differences, stale receipts or unknown ownership block progression. Preserve the original attempt and use an independent fresh fixture when a new run is needed.
 

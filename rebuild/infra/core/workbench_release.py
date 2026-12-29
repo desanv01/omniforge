@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE / "rebuild"
@@ -53,11 +54,17 @@ def verify(binary):
 
 def check_runtime(desktop):
     files = inventory()
-    for name, expected in files.items():
+
+    def verify_file(item):
+        name, expected = item
         if name == VIEWER.name and not desktop:
-            continue
+            return
         if digest(HERE / name) != expected:
             raise SystemExit(INVALID)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for _ in pool.map(verify_file, files.items()):
+            pass
     for item in CORE.rglob("*"):
         if item.suffix.lower() in (".py", ".pyc", ".pyd", ".pth", ".dll", ".exe", ".zip") and (
                 item.relative_to(HERE).as_posix() not in files):
@@ -76,9 +83,7 @@ def install(root, binary, ports):
     verify(target)
 
 
-def confirm_backup(recoverable):
-    if recoverable:
-        return True
+def confirm_backup():
     print("Space for a full backup and local recovery is not assured. Keep the original.")
     return input("Type BACKUP to create an unverified archive anyway > ") == "BACKUP"
 
@@ -87,7 +92,7 @@ def run():
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode and
             Path(sys.executable).resolve() == (CORE / ".venv/Scripts/python.exe").resolve()):
         raise SystemExit("Use the Workbench launchers in this release.")
-    actions = ("browser", "desktop", "recovery", "backup", "restore", "verify",
+    actions = ("browser", "desktop", "recovery", "backup", "restore", "verify", "diagnose",
                "offline-save", "offline-open", "rehearse", "pause-sample", "resume-sample")
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         raise SystemExit("Select one Workbench launcher.")
@@ -112,18 +117,22 @@ def run():
     backup._local(home)
     profile.node(home, directory=True)
     primary = home / "OmniForge-Personal-6"
-    prefix = "OmniForge-Personal-6-Recovery-"
+    from infra.core import personal_rehearsal as controls, recovery_target
+
     def select(allow_primary):
         label = "Primary or recovery ID" if allow_primary else "Recovery ID"
-        key = input(label + " > ").strip().lower()
-        if allow_primary and key == "primary":
-            return primary
-        profile.need(re.fullmatch("[0-9a-f]{32}", key), "invalid_selection")
-        return home / (prefix + key)
+        key = input(label + " (keep the volume prefix for alternate copies) > ").strip()
+        return recovery_target.select(home, key, primary=allow_primary)
     folder = home / "OmniForge-Personal-6-Backups"
     backup._local(primary)
     backup._local(folder)
-    from infra.core import personal_rehearsal as controls
+    if mode == "diagnose":
+        print("Browser installation unverified. Desktop viewer", "present" if VIEWER.exists() else "absent")
+        print("Checking the local engine image, volume, and loopback port. No store is opened.")
+        controls.reserve(home, ports, mode=mode, preview=True)
+        personal.preflight(8827)
+        print("Loopback port available. Store ownership and shutdown are checked when starting.")
+        return 0
     if mode in ("rehearse", "pause-sample", "resume-sample"):
         job = input("Synthetic rehearsal ID > ").strip().lower() if mode == "resume-sample" else None
         controls.reserve(home, ports, mode=mode)
@@ -132,9 +141,10 @@ def run():
         return 0
     if mode in ("backup", "restore", "offline-save", "offline-open"):
         from uuid import uuid4
-        recoverable = controls.reserve(home, ports, mode=mode, preview=True)
         if mode in ("backup", "offline-save"):
-            profile.need(confirm_backup(recoverable), "backup_cancelled")
+            controls.reserve(home, ports, mode=mode, preview=True)
+            print("Docker backing space is unconfirmed until the recovery drive is selected.")
+            profile.need(confirm_backup(), "backup_cancelled")
             source = select(True)
             backup._profile(source, ports)
             controls.reserve(home, ports, mode=mode)
@@ -143,18 +153,20 @@ def run():
                 folder.mkdir()
                 ports.protect(folder)
             target = folder / (uuid4().hex + ".ofbackup")
-            material = (controls.material(home, target.stem, ports, create=True)
+            material = (controls.material(home, target.stem, ports, create=True, exclude=source.parent)
                         if mode == "offline-save" else None)
             def confirm_space():
-                still_fits = controls.reserve(home, ports, mode=mode)
-                profile.need(not recoverable or still_fits, "restore_capacity_changed")
+                controls.reserve(home, ports, mode=mode)
             saved = backup.create(source, target, ports, recovery_key=material, before_write=confirm_space)
             print("Created an unverified archive in the private backup folder. Record these locally.")
             print(target.name, saved["sha256"])
             print("Keep the original stopped. Restore into the unused recovery profile to verify.")
         else:
-            key = uuid4().hex
-            restored = home / (prefix + key)
+            letter = input("Destination drive letter, or Enter for the current profile volume > ").strip().upper()
+            key = (letter + ":" if letter else "") + uuid4().hex
+            restored = recovery_target.select(home, key)
+            backing = recovery_target.drive_root(input("Confirmed Docker data drive letter > ").strip())
+            verify_target = recovery_target.restoration(home, restored, backing, ports, mode)
             name = input("Local backup filename including .ofbackup > ").strip()
             pin = input("Expected SHA-256 from creation > ").strip().lower()
             profile.need(re.fullmatch(r"[a-f0-9]{32}\.ofbackup", name) and
@@ -162,12 +174,12 @@ def run():
             profile.canonical(restored, new=True)
             source = None if input("Is the source unavailable? Type LOST or press Enter for verification > ") == "LOST" else select(True)
             print("New recovery ID. Keep it locally even if interrupted.", key, flush=True)
-            material = (controls.material(home, Path(name).stem, ports, create=False)
+            material = (controls.material(home, Path(name).stem, ports, create=False, exclude=restored.parent)
                         if mode == "offline-open" else None)
             receipt = backup.restore(folder / name, restored, ports, expected_sha256=pin, source_root=source,
-                                     recovery_key=material, before_write=lambda: controls.reserve(home, ports, mode=mode))
+                                     recovery_key=material, before_write=verify_target)
             profile.need(receipt["verified"], "restore_unconfirmed")
-            print("Verified independent restore. Open Start Personal Recovery for a fresh sign-in.")
+            print("Verified independent restore. Choose recovery from OmniForge.cmd for a fresh sign-in.")
         return 0
     root = select(False) if mode == "recovery" else primary
     backup._local(root)

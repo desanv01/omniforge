@@ -16,6 +16,7 @@ from infra.core.install_profile import need
 
 EDITION = "personal-workbench-v1"
 PROOF = "workbench-backup.proof"
+_LATE_PROOF_FAILURE = "destination_published_source_proof_unconfirmed"
 _SCOPE = b"OmniForge-Workbench-Verification-v1\n"
 _HEX = re.compile("[0-9a-f]{64}")
 _EXCLUSIONS = ["settings", "local-login", "session-keys", "setup-and-recovery-codes",
@@ -213,11 +214,17 @@ def create(root, target, ports, *, recovery_key=None, before_write=None):
             return dict(status="created", verified=False, sha256=expected, bytes=frames.size)
 
 
-def _proof(root, ports, ids, receipt):
+def _stage_proof(root, ports, ids, receipt):
     body = _SCOPE + profile.encoded(dict(profile=ids, receipt=receipt))
     raw = stream.protect(body)
     temp = "." + uuid4().hex + ".proof"
     profile.write(root, temp, raw, ports, fresh=True)
+    need(stream.unprotect(profile.read(root, temp, ports)) == body, "proof_unconfirmed")
+    return temp, body
+
+
+def _promote_proof(root, ports, staged):
+    temp, body = staged
     need(stream.unprotect(profile.read(root, temp, ports)) == body, "proof_unconfirmed")
     os.replace(root / temp, root / PROOF)
     need(stream.unprotect(profile.read(root, PROOF, ports)) == body, "proof_unconfirmed")
@@ -240,7 +247,16 @@ def status(root, ports):
         return {"status": "unverified", "verified": False}
 
 
-def _recover(file, doc, blobs, destination, ports, expected, recovery_key=None):
+def _source_absent(ids, ports):
+    # LOST has no trusted source path to lock. Inspect only the authenticated
+    # manifest's exact store names, including volumes left without containers.
+    for store in stores.STORES:
+        name = "omniforge-core-" + UUID(ids[store]).hex
+        need(ports.absent("container", name) is None, "stop_unconfirmed")
+        need(ports.absent("volume", name + "-data") is None, "stop_unconfirmed")
+
+
+def _recover(file, doc, blobs, destination, ports, expected, recovery_key, *, source_root):
     file.seek(0)
     frames = stream.Frames(file, writing=False, recovery_key=recovery_key)
     need(_read_manifest(frames, recovery_key is not None) == doc, "backup_changed")
@@ -262,9 +278,26 @@ def _recover(file, doc, blobs, destination, ports, expected, recovery_key=None):
         frames.finish(expected)
         need(_blob_files(destination, ports) == blobs, "artifact_mismatch")
         receipt = dict(status="verified", verified=True, sha256=expected, verified_at=_now())
-        _proof(destination, ports, ids, receipt)
+        _promote_proof(destination, ports, _stage_proof(destination, ports, ids, receipt))
+        need(_profile(destination, ports, pending=True) == ids, "wrong_owner")
+        # Keep the destination locked and unlaunchable through final source verification.
+        if source_root is None:
+            _source_absent(source, ports)
+        else:
+            need(_profile(source_root, ports) == source, "wrong_owner")
+            stores.quiet(source_root, source, ports)
+            staged = _stage_proof(source_root, ports, source, receipt)
         need(_profile(destination, ports, pending=True) == ids, "wrong_owner")
         os.rename(destination / "restore.pending", destination / "personal.json")
+        if source_root is not None:
+            # The rename commits the destination. Never advertise this recovery
+            # on the source while the destination is still pending.
+            try:
+                need(_profile(destination, ports) == ids and _profile(source_root, ports) == source,
+                     "wrong_owner")
+                _promote_proof(source_root, ports, staged)
+            except (Exception, KeyboardInterrupt):
+                raise profile.ProfileError(_LATE_PROOF_FAILURE) from None
         return receipt
 
 
@@ -278,9 +311,11 @@ def restore(archive, destination, ports, *, expected_sha256, source_root=None, r
         with archive.open("rb") as file:
             doc, blobs = _preflight(file, expected_sha256, recovery_key)
             if source_root is None:
+                _source_absent(doc["profile"], ports)
                 if before_write:
                     before_write()
-                return _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
+                return _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key,
+                                source_root=None)
             need(source_root not in destination.parents and source_root not in archive.parents, "invalid_root")
             ids = _profile(source_root, ports)
             with ports.lock(source_root):
@@ -288,10 +323,8 @@ def restore(archive, destination, ports, *, expected_sha256, source_root=None, r
                 stores.quiet(source_root, ids, ports)
                 if before_write:
                     before_write()
-                receipt = _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key)
-                stores.quiet(source_root, ids, ports)
-                _proof(source_root, ports, ids, receipt)
-                return receipt
+                return _recover(file, doc, blobs, destination, ports, expected_sha256, recovery_key,
+                                source_root=source_root)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -328,7 +361,8 @@ def main(argv=None, *, ports=None):
         return 130
     except Exception as exc:
         code = exc.code if type(exc) is profile.ProfileError else "backup_unconfirmed"
-        print(json.dumps({"status": "unconfirmed", "code": code}, sort_keys=True))
+        state = "destination_published" if code == _LATE_PROOF_FAILURE else "unconfirmed"
+        print(json.dumps({"status": state, "code": code}, sort_keys=True))
         return 1
 
 

@@ -13,13 +13,17 @@ import stat
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 EDITION = "personal-workbench-v1"
 SCHEMA = "0019_workbench_sessions"
 SEQUENCE = 6
 IMAGE = "sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197"
 ACTIONS = ("verify", "browser", "desktop", "recovery", "backup", "restore", "offline-save", "offline-open",
-           "rehearse", "pause-sample", "resume-sample")
+           "rehearse", "pause-sample", "resume-sample", "diagnose", "update-help", "return-help")
+LABELS = ("Verify release", "Start offline", "Desktop viewer", "Open recovered copy", "Back up stopped copy",
+          "Restore into new copy", "Protect with separate key", "Restore with separate key", "Synthetic rehearsal",
+          "Pause sample", "Resume sample", "Diagnose prerequisites", "Update rehearsal guide", "Return guide")
 RUNTIME = "rebuild/.venv/Scripts/python.exe"
 VIEWER = "omniforge-workbench-desktop.exe"
 REQUIRED = {"inventory.json", "launch.py", "omniforge.exe", RUNTIME, "OPERATIONS.md", "dependencies.json"}
@@ -92,17 +96,25 @@ def inventory(root):
     for component in (*reversed(root.parents), root):
         require(_regular(component), "unsafe root")
     require(root.resolve(strict=True) == root, "unsafe root")
-    files = {}
+    paths = []
     stack = [root]
     while stack:
         for path in stack.pop().iterdir():
             if _regular(path):
                 stack.append(path)
                 continue
-            key = path.relative_to(root).as_posix()
-            with path.open("rb") as payload:
-                files[key] = hashlib.file_digest(payload, "sha256").hexdigest()
-    return dict(sorted(files.items()))
+            paths.append(path)
+
+    def fingerprint(path):
+        require(not _regular(path), "unexpected directory")
+        with path.open("rb") as payload:
+            value = hashlib.file_digest(payload, "sha256").hexdigest()
+        return path.relative_to(root).as_posix(), value
+
+    # No trusted file list or prior result is cached. Wait for every read,
+    # including worker teardown on failure, before admitting a launch.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(sorted(pool.map(fingerprint, paths)))
 
 
 def verify(root, record, mode):
@@ -123,20 +135,38 @@ def verify(root, record, mode):
     return record["head"]
 
 
+def menu():
+    print("OmniForge · Personal 6 · Offline")
+    for index, label in enumerate(LABELS, 1):
+        print(f"  {index:2}  {label}")
+    answer = input("Select a number, or Enter to exit > ").strip()
+    if not answer:
+        return None
+    require(answer in {str(i) for i in range(1, len(ACTIONS)+1)}, "select one listed operation")
+    return ACTIONS[int(answer) - 1]
+
+
 def main():
     require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
             and sys.version_info[:2] == (3, 11) and os.name == "nt" and sys.maxsize > 2**32,
             "use trusted Windows Python 3.11 x64 with -I -S -B")
-    require(len(sys.argv) == 2, "select one operation")
+    require(len(sys.argv) in (1, 2), "select one operation")
+    mode = menu() if len(sys.argv) == 1 else sys.argv[1]
+    if mode is None:
+        return 0
     folder = Path(__file__).resolve().parent
     record = json.loads((folder / "trusted.json").read_bytes())
     root = folder.parent / ("personal-" + record["head"][:10])
-    mode = sys.argv[1]
     start = time.monotonic()
     print("Checking the pinned release files", flush=True)
     head = verify(root, record, mode)
     print("Verified Personal 6", head[:10], f"in {time.monotonic()-start:.3f} s", flush=True)
     if mode == "verify":
+        return 0
+    if mode in ("return-help", "update-help"):
+        print("Protect and independently reopen later work before returning." if mode == "return-help" else
+              "Verify two compatible builds. Rehearse updates only on a new, independently restored copy.")
+        print("Keep both readers and stopped profiles. Follow OPERATIONS.md. No installation was changed.")
         return 0
     require(shutil.disk_usage(root).free >= (1 << 30), "low disk, preserve both installations")
     return subprocess.run([str(root / RUNTIME), "-I", "-S", "-B", str(root / "launch.py"), mode],

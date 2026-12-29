@@ -28,6 +28,26 @@ class Gate(unittest.TestCase):
         with self.assertRaises(gate.Blocked):
             gate.verify(self.root, self.record, "desktop")
 
+    def test_parallel_reader_failure_cannot_be_ignored(self):
+        original = gate.hashlib.file_digest
+        def fail_one(file, algorithm):
+            if Path(file.name).name == "module.py":
+                raise OSError("interrupted inventory")
+            return original(file, algorithm)
+        with patch.object(gate.hashlib, "file_digest", fail_one):
+            with self.assertRaises(OSError):
+                gate.verify(self.root, self.record, "browser")
+        self.assertEqual(gate.inventory(self.root), self.record["files"])
+
+    def test_runtime_rechecks_every_file_after_replacement(self):
+        from infra.core import workbench_release as runtime
+        with patch.object(runtime, "HERE", self.root), patch.object(runtime, "CORE", self.root / "rebuild"), \
+                patch.object(runtime, "inventory", return_value=self.record["files"]):
+            runtime.check_runtime(True)
+            (self.root / "rebuild/infra/core/module.py").write_bytes(b"replaced")
+            with self.assertRaises(SystemExit):
+                runtime.check_runtime(True)
+
     def test_changed_launcher_or_unexpected_module(self):
         for name in ("launch.py", "rebuild/infra/core/shadow.py"):
             path = self.root / name

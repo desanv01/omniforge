@@ -72,7 +72,11 @@ def reserve(home, ports, *, mode, preview=False):
     return fits("restore after new backup" if mode in ("backup", "offline-save") else "restore")
 
 
-def material(home, archive, ports, *, create):
+def separate_key(home, volume, exclude):
+    need(_volume(volume) not in (_volume(home), _volume(exclude)), "separate_volume_required")
+
+
+def material(home, archive, ports, *, create, exclude):
     """The operator supplies only a local volume letter, never recovery material in the shell."""
     drive = input("Separate protected key volume letter, without colon > ").strip().upper()
     need(os.name == "nt" and re.fullmatch("[A-Z]", drive) and drive + ":" != home.drive.upper(),
@@ -80,7 +84,7 @@ def material(home, archive, ports, *, create):
     volume = Path(drive + ":\\")
     need(ctypes.windll.kernel32.GetDriveTypeW(str(volume)) in (2, 3), "local_volume_required")
     need(re.fullmatch("[a-f0-9]{32}", archive), "invalid_archive")
-    need(_volume(home) != _volume(volume), "separate_volume_required")
+    separate_key(home, volume, exclude)
     need(not create or shutil.disk_usage(volume).free >= 5 * (1 << 20) // 4, "insufficient_space")
     folder = volume / "OmniForge-Recovery"
     if create and not os.path.lexists(folder):
