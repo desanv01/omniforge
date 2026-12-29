@@ -7,8 +7,9 @@ function fixture(modern = true, index = 2) {
   const history = {
     length: 3,
     state: { router: "preserved", ...(index === 2 ? {} : { casePosition: index }) },
-    replaceState(state) {
+    replaceState(state, _title, url) {
       this.state = state;
+      if (url) browser.location.href = url;
     },
     go(delta) {
       moves.push(delta);
@@ -16,12 +17,14 @@ function fixture(modern = true, index = 2) {
   };
   const moves = [];
   const prompts = [];
+  const replacements = [];
   let dirty = true;
   const browser = Object.assign(new EventTarget(), { history, navigation: nav, location: { href: "/case" } });
   const cleanup = guardHistory(
     browser,
     () => dirty,
     (leave) => prompts.push(leave),
+    (url) => replacements.push(url),
   );
   const routed = [];
   browser.addEventListener("popstate", () => routed.push(browser.location.href));
@@ -33,13 +36,15 @@ function fixture(modern = true, index = 2) {
     nav.dispatchEvent(event);
     return event.defaultPrevented;
   }
-  function pop(index) {
+  function pop(index, url = index === 2 ? "/case" : "/elsewhere") {
     if (nav) nav.currentEntry.index = index;
     history.state = { casePosition: index };
-    browser.location.href = index === 2 ? "/case" : "/elsewhere";
+    browser.location.href = url;
     browser.dispatchEvent(new Event("popstate"));
   }
   return {
+    browser,
+    replacements,
     routed,
     prompts,
     moves,
@@ -100,12 +105,67 @@ test("a clean or retired case never traps traversal", () => {
   assert.deepEqual(f.prompts, []);
 });
 
-test("an unmarked Forward target above a marked entry is restored by moving back", () => {
-  const f = fixture(false, 1);
+test("an unfamiliar entry on either side restores the editor without guessing a direction", () => {
+  for (const index of [1, 2]) {
+    for (const target of [undefined, null, -1, 99, index]) {
+      const f = fixture(false, index);
+      f.pop(target, "/elsewhere");
+      assert.deepEqual(f.moves, []);
+      assert.deepEqual(f.routed, []);
+      assert.equal(f.browser.location.href, "/case");
+      assert.equal(f.history.state.router, "preserved");
+      assert.equal(f.prompts.length, 1);
+      assert.deepEqual(f.replacements, []);
+      f.prompts[0]();
+      f.prompts[0]();
+      assert.deepEqual(f.replacements, ["/elsewhere"]);
+    }
+  }
+});
+
+test("a canceled unknown jump cannot leave a fabricated cursor behind for a later jump", () => {
+  const f = fixture(false);
+  f.pop(undefined, "/older");
+  f.pop(1, "/newer");
+  assert.deepEqual(f.moves, []);
+  assert.deepEqual(f.routed, []);
+  f.prompts.at(-1)();
+  assert.deepEqual(f.replacements, ["/newer"]);
+});
+
+test("unmarked targets are never approved implicitly when a guarded view retires", () => {
+  const f = fixture(false);
   f.pop(undefined);
-  assert.deepEqual(f.moves, [-1]);
-  f.pop(1);
+  f.cleanup();
+  f.prompts[0]();
+  assert.deepEqual(f.moves, []);
+  assert.deepEqual(f.replacements, []);
+  assert.deepEqual(f.routed, []);
+});
+
+test("multiple marked jumps are restored even if a pending save finishes during the return", () => {
+  const f = fixture(false);
+  f.pop(0);
+  f.clean();
+  f.pop(2);
   assert.deepEqual(f.routed, []);
   f.prompts[0]();
-  assert.deepEqual(f.moves, [-1, 1]);
+  f.prompts[0]();
+  assert.deepEqual(f.moves, [2, -2]);
+  f.pop(0);
+  assert.deepEqual(f.routed, ["/elsewhere"]);
+});
+
+test("rapid noncancelable jumps produce a single decision only after the original URL is restored", () => {
+  const f = fixture(false);
+  f.pop(1, "/first");
+  f.pop(0, "/second");
+  assert.deepEqual(f.prompts, []);
+  f.pop(2);
+  assert.equal(f.prompts.length, 1);
+  assert.deepEqual(f.routed, []);
+  f.prompts[0]();
+  assert.deepEqual(f.moves, [1, 2, -1]);
+  f.pop(1, "/first");
+  assert.deepEqual(f.routed, ["/first"]);
 });

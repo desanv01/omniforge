@@ -3,6 +3,7 @@ import ctypes as ct
 from io import BytesIO
 import json
 import os
+import re
 import sys
 from time import perf_counter_ns
 
@@ -12,6 +13,7 @@ MAX_PAGES = 100
 MEMORY = 256 << 20
 SECONDS = 4
 NS = 1_000_000_000
+_CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def _windows():
@@ -79,7 +81,9 @@ def _parse(on_count=None, deadline=None):
         # Reject its absence inside containment before paying for the reader.
         # Do not infer validity, offsets or EOF layout from a present token.
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES or not data.startswith(b"%PDF-") or b"startxref" not in data:
+        if len(data) > MAX_BYTES:
+            return "input_limit", []
+        if not data.startswith(b"%PDF-") or b"startxref" not in data:
             return "unreadable", []
         if not _start("import", deadline):
             return "time_limit", []
@@ -106,16 +110,15 @@ def _parse(on_count=None, deadline=None):
             return "time_limit", []
         pages, total = [], 0
         for page in reader.pages:
-            try:
-                text = page.extract_text()
-                total += len(text.encode())
-                if total > MAX_BYTES:
-                    return "text_limit", []
-                pages.append(text)
-            except (MemoryError, RecursionError, InterruptedError):
-                raise
-            except Exception:
-                pages.append(None)
+            # A successfully read blank page is distinct from a parser failure.
+            # Never allow a later page error to publish an earlier prefix.
+            text = page.extract_text()
+            total += len(text.encode())
+            if total > MAX_BYTES:
+                return "text_limit", []
+            if _CONTROLS.search(text):
+                return "unreadable", []
+            pages.append(text)
         return ("ready", pages) if pages else ("unreadable", [])
     except MemoryError:
         return "memory_limit", []
@@ -153,16 +156,23 @@ def _decode(output, termination, times):
                 return "page_limit", [], count
         else:
             times[key] = value
+    # The final marker follows the flushed JSON. An interrupted write cannot
+    # manufacture it from page text (JSON escapes literal line breaks).
+    payload, marker, ended = output[offset:].rpartition(b"\nexit=")
+    if marker and 0 < len(ended) <= 20 and ended.isdigit():
+        times["exit"] = int(ended)
+    else:
+        payload = output[offset:]
     # Never accept page text from a worker that failed to exit cleanly.
     if termination:
         return termination, [], count
     try:
-        code, pages = json.loads(output[offset:])
+        code, pages = json.loads(payload)
         if (code == "ready" and type(pages) is list and 0 < len(pages) == count
-                and all(p is None or type(p) is str for p in pages)
-                and sum(len((p or "").encode()) for p in pages) <= MAX_BYTES):
+                and all(type(p) is str and not _CONTROLS.search(p) for p in pages)
+                and sum(len(p.encode()) for p in pages) <= MAX_BYTES):
             return code, pages, count
-        if code in ("extractor_unavailable", "encrypted", "unreadable", "text_limit",
+        if code in ("extractor_unavailable", "encrypted", "unreadable", "text_limit", "input_limit",
                     "memory_limit", "recursion_limit", "reader_interrupted", "time_limit"):
             return code, [], count
     except (ValueError, TypeError, RecursionError):
@@ -231,8 +241,8 @@ def extract(raw, timeout):
             termination = "time_limit" if perf_counter_ns() >= deadline else "extractor_unavailable"
     if len(output) > 6 * MAX_BYTES + 4096:
         termination = "output_limit"
-    status, pages, count = _decode(output, termination, times)
     finished = perf_counter_ns()
+    status, pages, count = _decode(output, termination, times)
     stage = next(reversed(times))
     ends = [*times.values(), finished]
     durations = " ".join(f"{key}_ms={(end - start) / 1e6:.3f}"
@@ -253,3 +263,5 @@ if __name__ == "__main__":
     except MemoryError:
         payload = b'["memory_limit",[]]'
     sys.stdout.buffer.write(payload)
+    sys.stdout.buffer.flush()
+    sys.stdout.buffer.write(f"\nexit={perf_counter_ns()}".encode("ascii"))

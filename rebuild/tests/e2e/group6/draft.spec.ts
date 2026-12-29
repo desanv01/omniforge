@@ -150,6 +150,199 @@ test("history navigation retains citation, focus and pending files, then saves o
   await expect(editor).toHaveJSProperty("readOnly",true);
   await button(page,"Check saved note").click();
   await expect(page.getByText(marker,{exact:true})).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByText(marker, { exact: true })).toHaveCount(1);
   expect(dropped).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test("legacy history keeps the editor through refresh cancellation and an unmarked multi-entry jump", async ({
+  page,
+  baseURL,
+}) => {
+  await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
+  const errors = await signIn(page, baseURL);
+  await page.evaluate(() => {
+    const state = { ...history.state };
+    delete state.casePosition;
+    history.replaceState(state, "");
+  });
+  await page.getByRole("link", { name: "Open Cases", exact: true }).click();
+  await button(page, "New case").click();
+  const library = page.url();
+  await page.locator("#case-title").fill("Legacy training " + randomUUID());
+  await button(page, "Create case").click();
+  await page.locator("#evidence-files").setInputFiles(file);
+  const url = page.url();
+  const length = await page.evaluate(() => history.length);
+  const warning = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.dismiss();
+    return dialog.type();
+  });
+  await page.evaluate(() => location.reload());
+  expect(await warning).toBe("beforeunload");
+  await page.evaluate(() => history.go(-2));
+  await button(page, "Stay").click();
+  await expect(page).toHaveURL(url);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  await expect(page.getByText(file.name, { exact: true })).toBeVisible();
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText("Evidence committed.", { exact: true })).toBeVisible();
+  await page.locator("#evidence-files").setInputFiles(file);
+  await page.evaluate(() => history.forward());
+  await button(page, "Discard and leave").click();
+  await expect(page.getByRole("button", { name: "New case", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(library);
+  expect(errors).toEqual([]);
+});
+
+async function createTrainingDraft(page: Page, text: string) {
+  await page.getByRole("link", { name: "Open Cases", exact: true }).click();
+  await button(page, "New case").click();
+  await page.locator("#case-title").fill("Late training " + randomUUID());
+  await button(page, "Create case").click();
+  await page.locator("#evidence-files").setInputFiles(file);
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText("Evidence committed.", { exact: true })).toBeVisible();
+  await page.getByLabel("Literal search").fill("Read here");
+  await button(page, "Search").click();
+  await page.getByRole("button", { name: /Open match 2$/ }).click();
+  await page.locator("#case-note").fill(text);
+}
+
+test("Stay cancels a pending departure even when the original save later succeeds", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  const text = "Late reply " + randomUUID();
+  await createTrainingDraft(page, text);
+  const url = page.url();
+  let posts = 0;
+  let resume!: () => void;
+  const wait = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("**/api/v1/cases/*/notes", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts++;
+    const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+    await wait;
+    await route.fulfill({ response });
+  });
+  try {
+    await back(page);
+    await button(page, "Save and leave").click();
+    await expect.poll(() => posts).toBe(1);
+    await back(page);
+    await button(page, "Stay").click();
+  } finally {
+    resume();
+  }
+  await expect(page.getByText("Note saved.", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(url);
+  await page.reload();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  expect(posts).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test("rejections remain editable and recovery rechecks the same operation before retry and after reload", async ({
+  page,
+  baseURL,
+}) => {
+  const errors = await signIn(page, baseURL);
+  const text = "Receipt " + randomUUID();
+  await createTrainingDraft(page, text);
+  const editor = page.locator("#case-note");
+  const keys: string[] = [];
+  let reads = 0;
+  await page.route("**/api/v1/cases/*/notes", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (keys.length <= 2)
+      return route.fulfill({ status: keys.length === 1 ? 413 : 422, json: { code: "rejected" } });
+    if (keys.length === 4) {
+      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+      expect(response.ok()).toBe(true);
+    }
+    // Drop the first request before submission, then the reply after commit.
+    await route.abort("failed");
+  });
+  await page.route("**/api/v1/cases/*/note-receipt", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    expect(route.request().headers()["idempotency-key"]).toBe(keys[2]);
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 422, json: { code: "rejected" } });
+    if (reads === 4) {
+      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 });
+      const receipt = await response.json();
+      expect(receipt.operation_note_id).toBeTruthy();
+      return route.fulfill({ response, json: { ...receipt, operation_note_id: null } });
+    }
+    return route.continue();
+  });
+  for (const message of [/exceeds the storage/, /could not validate/]) {
+    await button(page, "Save note").click();
+    await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+    await expect(editor).toBeEditable();
+    await expect(editor).toHaveValue(text);
+  }
+  await button(page, "Save note").click();
+  const check = button(page, "Check saved note");
+  await check.click();
+  await expect.poll(() => reads).toBe(1);
+  await expect(check).toBeEnabled();
+  await expect(editor).toHaveJSProperty("readOnly", true);
+  await check.click();
+  await button(page, "Retry same note").click();
+  await check.click();
+  await expect(page.getByRole("alert").filter({ hasText: "matching note exists without a confirmed operation" })).toBeVisible();
+  await expect(editor).toHaveValue(text);
+  await expect(editor).toHaveJSProperty("readOnly", true);
+  expect(keys[2]).toBeTruthy();
+  expect(keys[3]).toBe(keys[2]);
+  expect(new Set(keys).size).toBe(3);
+  // The reload intentionally abandons only in-memory text. Re-entering the
+  // same operation must verify its receipt, never submit a fresh write.
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: /^Reopen citation/ }).click();
+  await editor.fill(text);
+  await button(page, "Save note").click();
+  await expect(page.getByText("Note saved.", { exact: true })).toBeVisible();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  expect(reads).toBe(5);
+  expect(keys).toHaveLength(4);
+  expect(errors).toEqual([]);
+});
+
+test("an absent operation after a competing save permits explicit review before a fresh save", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  const text = "My draft " + randomUUID();
+  await createTrainingDraft(page, text);
+  const keys: string[] = [];
+  await page.route("**/api/v1/cases/*/notes", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.continue();
+    keys.push(request.headers()["idempotency-key"]);
+    if (keys.length === 1) {
+      const other = await route.fetch({
+        headers: { ...request.headers(), "idempotency-key": randomUUID() },
+        postData: { ...request.postDataJSON(), text: "Other saved note" },
+        maxRedirects: 0, maxRetries: 0,
+      });
+      expect(other.status()).toBe(201);
+    }
+    return route.continue();
+  });
+  await button(page, "Save note").click();
+  await button(page, "Check saved note").click();
+  await button(page, "Review current revision").click();
+  const editor = page.locator("#case-note");
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue(text);
+  expect(keys).toHaveLength(1);
+  await button(page, "Save note").click();
+  await expect(page.getByText("Note saved.", { exact: true })).toBeVisible();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  await expect(page.getByText("Other saved note", { exact: true })).toHaveCount(1);
+  expect(new Set(keys).size).toBe(2);
   expect(errors).toEqual([]);
 });

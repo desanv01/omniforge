@@ -31,6 +31,7 @@ import { auth } from "@/lib/auth";
 
 import styles from "./case-layout.module.css";
 import {
+  AdvancedNoteRevision,
   type Artifact,
   CaseError,
   type CaseRecord,
@@ -261,7 +262,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const [unchecked, setUnchecked] = useState<string[]>([]);
   const [passage, setPassage] = useState<Passage>();
   const [draft, setDraft] = useState<Draft>();
-  const [receipt, setReceipt] = useState<"check" | "retry">();
+  const [receipt, setReceipt] = useState<"check" | "retry" | "review">();
   const [pending, setPending] = useState("");
   const trigger = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
@@ -442,14 +443,36 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       setPending("Reopen the original draft citation before saving.");
       return;
     }
+    if (receipt === "review") {
+      run("Rechecking the original citation…", async (api) => {
+        const fresh = await snapshot(api, id);
+        const origin = fresh.origins.find((a) => a.id === current.origin.id);
+        if (
+          !origin ||
+          origin.revision !== current.origin.revision ||
+          origin.sha256 !== current.origin.sha256 ||
+          origin.publication_status !== "committed"
+        ) {
+          throw new CaseError("This original has changed. Keep the draft and check the evidence.");
+        }
+        const verified = await api.passage(id, origin, current.start, current.end, { digest: current.digest });
+        api.signal.throwIfAborted();
+        setState(fresh);
+        setPassage(verified);
+        setReceipt(undefined);
+        setMessage("Original verified. Review the current notes before choosing Save note.");
+      });
+      return;
+    }
     run(receipt ? "Checking saved notes…" : "Saving cited note…", async (api) => {
       let saved: Note;
       try {
         saved = await api.save(item, current, draft.text, checkOnly ? "check" : receipt);
       } catch (error) {
         if (!api.signal.aborted) {
-          if (error instanceof PendingNote) setReceipt(error.retry ? "retry" : "check");
-          else if (error instanceof CaseError && [409, 413, 422].includes(error.status)) setReceipt(undefined);
+          if (error instanceof AdvancedNoteRevision) setReceipt("review");
+          else if (error instanceof PendingNote) setReceipt(error.retry ? "retry" : "check");
+          else if (error instanceof CaseError && [413, 422].includes(error.status)) setReceipt(undefined);
         }
         throw error;
       }
@@ -1016,11 +1039,13 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                               type="submit"
                             >
                               <NotebookPen />
-                              {receipt === "check"
-                                ? "Check saved note"
-                                : receipt === "retry"
-                                  ? "Retry same note"
-                                  : "Save note"}
+                              {receipt === "review"
+                                ? "Review current revision"
+                                : receipt === "check"
+                                  ? "Check saved note"
+                                  : receipt === "retry"
+                                    ? "Retry same note"
+                                    : "Save note"}
                             </Button>
                           </div>
                         </form>

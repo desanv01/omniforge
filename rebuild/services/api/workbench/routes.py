@@ -16,7 +16,7 @@ from services.api.errors import Problem
 from services.api.review.routes import _locked, _transaction
 from . import documents, evaluation, journal, passive, portable, research
 
-READS = frozenset({"state", "search", "passage", "inspect", "scenario_preview", "experiment_preview", "suggestions"})
+READS = frozenset({"state", "research_receipt", "search", "passage", "inspect", "scenario_preview", "experiment_preview", "suggestions"})
 WRITES = frozenset({"index", "research_note", *research.VALIDATORS, *passive.VALIDATORS, *evaluation.VALIDATORS})
 
 
@@ -66,17 +66,40 @@ def indexed(links, params, args, selected, check):
     return result
 
 
+def research_receipt(links, key, value, prior):
+    """Resolve a lost acknowledgement against this grant and the sealed journal."""
+    payload = value.payload
+    research.require(set(payload) == {"action", "payload"} and isinstance(payload["payload"], dict)
+                     and payload["action"] in {"research_note", *research.VALIDATORS})
+    original = value.model_dump(mode="json")
+    original.update(payload)
+    params = dict(links.scope, op=db.digest(["workbench", key]))
+    saved = links.conn.execute(text("""SELECT request_hash, id FROM workbench_records
+        WHERE case_id=:case AND owner_id=:owner AND operation_hash=:op"""), params).one_or_none()
+    if not saved:
+        return None
+    entry = prior.get(str(saved.id))
+    if (saved.request_hash != db.digest(original) or not entry or entry["kind"] != payload["action"]
+            or entry["generation"] != value.generation + 1 or entry["case_revision"] != value.expected_revision):
+        journal.conflict()
+    return str(saved.id)
+
+
 def dispatch(links, session, history, scope, check, key, value):
     action, payload = value.action, value.payload
     write = action in WRITES
     research.require(write or action in READS)
     package, defense, review, prior = capture(links, session, history, write)
     origins = {str(item.id): item for item in package.snapshot.origins}
-    if action == "state":
-        research.require(not payload)
-        return len(prior), dict(records=list(prior.values()), generation=len(prior), origins=[
+    if action in ("state", "research_receipt"):
+        result = dict(records=list(prior.values()), generation=len(prior), origins=[
             dict(id=identity, revision=item.revision, name=item.original_name, bytes=item.bytes, sha256=item.sha256)
             for identity, item in origins.items()])
+        if action == "state":
+            research.require(not payload)
+        else:
+            result["saved_id"] = research_receipt(links, key, value, prior)
+        return len(prior), result
     params = dict(links.scope, op=db.digest(["workbench", key]), request=db.digest(value.model_dump(mode="json")))
     if write:
         old = links.conn.execute(text("""SELECT request_hash, id FROM workbench_records
@@ -222,6 +245,14 @@ def mount(app, engine, root, principal):
 
         def execute():
             try:
+                if value.action == "research_access":
+                    # A concurrent upload or ordinary note can advance the case
+                    # without changing the grant. Return no journal or evidence.
+                    # The original token and final permission checks still apply.
+                    research.require(not value.payload)
+                    with transaction() as links:
+                        return Result(case_revision=links.revision, access_revision=token,
+                                      generation=0, result={})
                 if value.action in ("recovery", "task_settle", "ide_settle"):
                     with transaction(write=True) as links:
                         if links.revision != value.expected_revision:

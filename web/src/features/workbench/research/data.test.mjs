@@ -1,4 +1,4 @@
-import { citationFor, project, verifyIndex, verifyPassage, verifySearch } from "./data.ts";
+import { changedDraft, citationFor, project, researchProof, verifyIndex, verifyPassage, verifySearch } from "./data.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -47,6 +47,68 @@ const page = {
   hits: [hit],
   coverage,
 };
+
+test("expiry keeps the user's correction or reason without retaining untouched retired text", () => {
+  const old = { text: "old", expires_at: "2026-12-26T03:00" };
+  assert.equal(changedDraft("old", old.expires_at, old), "");
+  assert.equal(changedDraft("old", "", old), "Expiry removed");
+  assert.equal(changedDraft("correction", old.expires_at, old), "correction");
+  assert.equal(changedDraft("delete reason", undefined), "delete reason");
+});
+
+test("a research receipt needs the exact operation, revision, original and submitted text", () => {
+  const payload = { ...citationFor(hit), text: "one note", expires_at: null };
+  const intent = { action: "research_note", payload };
+  const record = {
+    id: randomUUID(),
+    kind: intent.action,
+    generation: 1,
+    created_at: "2026-12-26T03:00:00Z",
+    case_revision: 3,
+    references: [],
+    data: payload,
+  };
+  const proof = { origins: selected, generation: 1, records: [record], saved_id: record.id };
+  assert.equal(researchProof(proof, 3, 0, intent, record.id).saved, record.id);
+  assert.throws(() => researchProof({ ...proof, saved_id: null }, 3, 0, intent));
+  const absent = { ...proof, saved_id: null, records: [], generation: 0 };
+  assert.equal(researchProof(absent, 3, 0, intent).saved, null);
+  const other = { ...record, data: { ...payload, text: "different note" } };
+  assert.equal(researchProof({ ...proof, saved_id: null, records: [other] }, 3, 0, intent).saved, null);
+  assert.throws(() => researchProof(proof, 3, 0, intent, randomUUID()));
+  assert.throws(() => researchProof(proof, 4, 0, intent));
+  assert.throws(() => researchProof(proof, 3, 1, intent));
+  for (const changed of [
+    { text: "wrong" },
+    { association_id: origin.id },
+    { start_byte: 0 },
+    { end_byte: bytes - 1 },
+    { association_revision: 2 },
+    { passage_sha256: hash("wrong") },
+    { sha256: hash("wrong") },
+    { expires_at: "2030-01-01T00:00:00+00:00" },
+  ]) {
+    assert.throws(() => researchProof(proof, 3, 0, { ...intent, payload: { ...payload, ...changed } }));
+  }
+  const gone = {
+    ...record,
+    id: randomUUID(),
+    generation: 2,
+    kind: "research_delete",
+    references: [record.id],
+    data: { reason: "retired" },
+  };
+  const after = { ...proof, generation: 2, records: [record, gone] };
+  assert.equal(researchProof(after, 3, 0, intent).saved, record.id);
+  const deletion = { action: gone.kind, payload: { previous_id: record.id, reason: "retired" } };
+  assert.equal(researchProof({ ...after, saved_id: gone.id }, 3, 1, deletion).saved, gone.id);
+  assert.throws(() =>
+    researchProof({ ...after, saved_id: gone.id }, 3, 1, {
+      ...deletion,
+      payload: { previous_id: record.id, reason: "other" },
+    }),
+  );
+});
 
 test("fallback preserves the selected association and UTF-8 range even when bytes repeat", async () => {
   const result = verifySearch(page, selected, query, "full_text", 0);

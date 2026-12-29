@@ -28,11 +28,12 @@ export function useDraftActions(actions: Actions) {
 type Decision = { leave: () => void; restoreFocus: () => void; actions?: Actions };
 
 function returnToField(field: HTMLElement | null) {
-  if (field instanceof HTMLTextAreaElement) {
+  if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
     const { selectionStart, selectionEnd, selectionDirection } = field;
     return () => {
       field.focus({ preventScroll: true });
-      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      if (selectionStart !== null && selectionEnd !== null)
+        field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
     };
   }
   return () => field?.focus({ preventScroll: true });
@@ -84,31 +85,33 @@ export function DraftGuard({ children, route, enabled }: { children: ReactNode; 
         !dirty()
       )
         return;
+      const target = new URL(link.href);
+      if (target.origin !== location.origin) return; // Native leave warning for cross-document links.
       event.preventDefault();
       event.stopPropagation();
-      const target = new URL(link.href);
-      if (
-        target.origin !== location.origin ||
-        target.pathname !== location.pathname ||
-        target.searchParams.toString() === route
-      )
-        return;
+      if (target.pathname === location.pathname && target.searchParams.toString() === route) return;
       ask(() => router.push(target.href));
     };
     const onExit = (event: BeforeUnloadEvent) => {
       if (dirty()) {
+        exitVersion.current++;
         event.preventDefault();
         event.returnValue = true;
       }
     };
-    const release = guardHistory(window, dirty, ask);
+    const onVisibilityChange = () => {
+      if (document.hidden) exitVersion.current++;
+    };
+    const release = guardHistory(window, dirty, ask, (href) => router.replace(href));
     document.addEventListener("click", onClick, true);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("beforeunload", onExit);
     return () => {
       release();
       exitVersion.current++;
       lastField.current = null;
       document.removeEventListener("click", onClick, true);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onExit);
       setDecision(undefined);
     };
@@ -129,6 +132,7 @@ export function DraftGuard({ children, route, enabled }: { children: ReactNode; 
   }, [decision]);
 
   function stay() {
+    exitVersion.current++;
     dialog.current?.close();
     setDecision(undefined);
     decision?.restoreFocus();
