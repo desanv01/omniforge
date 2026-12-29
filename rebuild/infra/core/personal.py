@@ -58,7 +58,7 @@ def _settings(root, ports):
 
 
 @contextmanager
-def _database(root, expected, ports):
+def _database(root, expected, ports, *, report_stop=False):
     # Hold the existing profile lock continuously across observation, start,
     # use and verified stop. Never adopt an independently started service.
     profile.checked(root, ports)
@@ -67,6 +67,9 @@ def _database(root, expected, ports):
         need(receipt["installation_id"] == expected)
         state = profile.owned(root, receipt, ports)
         need(not state["Running"] and state["Status"] in ("created", "exited"), "already_running")
+        if report_stop:
+            from infra.core.workbench_update import check_stop
+            check_stop(state, allow_new=True)
         container = receipt["container_id"]
         try:
             deadline = ports.clock() + 90
@@ -85,6 +88,8 @@ def _database(root, expected, ports):
                 state = profile.owned(root, receipt, ports)
             need(not state["Running"] and state["Status"] == "exited" and state["Pid"] == 0
                  and state["ExitCode"] == 0 and not state["OOMKilled"], "stop_unconfirmed")
+            if report_stop:
+                print(f"{root.name.title()} shutdown verified", flush=True)
 
 
 def _certificate(root, ports):
@@ -186,6 +191,10 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
                          defense_owner=defense_owner, workbench_history=history_ready if workbench else None,
                          workbench_backup=backup_status if workbench else None, workbench_previous_stop=previous_stop,
                          workbench_comparison=comparison if workbench else None)
+        if workbench:
+            # Supplied in-process by the verified launcher. Never derive a label
+            # from client input, a local directory name or the principal ID.
+            app.state.release_identity = getattr(ports, "release_identity", None)
         cert_hash = _certificate(session, ports)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -236,6 +245,18 @@ def _child_environment(root, session, ports, history):
     return env
 
 
+def _wait_for_entry(process, ready, reader, *, clock=time.monotonic):
+    deadline = clock() + 40
+    while True:
+        matched = ready.wait(0.1)
+        need(process.poll() is None, "entry_early_exit")
+        if matched:
+            return
+        # The reader can finish between wait() and is_alive().
+        need(reader.is_alive() or ready.is_set(), "entry_marker_missing")
+        need(clock() < deadline, "entry_timeout")
+
+
 @contextmanager
 def _entry(root, session, ports, history, port, *, investigations=False, defense=False, review=False, workbench=False, history_only=False, local_oidc=False):
     binary = root / "omniforge.exe"
@@ -276,19 +297,23 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
                     ready.set()
 
     reader = threading.Thread(target=consume, name="entry-readiness")
+    startup_failure = None
     try:
         reader.start()
-        deadline = time.monotonic() + 40
-        while not ready.wait(0.1):
-            need(process.poll() is None and time.monotonic() < deadline, "entry_not_ready")
-        need(process.poll() is None, "entry_not_ready")
+        try:
+            _wait_for_entry(process, ready, reader)
+        except profile.ProfileError as error:
+            startup_failure = error.code
+            print(f"Entry failed ({startup_failure}). Confirming shutdown.", file=sys.stderr, flush=True)
+            raise
         yield process
     finally:
         try:
             process.stdin.close()
         finally:
             try:
-                need(process.wait(timeout=15) == 0, "entry_abnormal_exit")
+                exit_code = process.wait(timeout=15)
+                need(exit_code == 0 or startup_failure == "entry_early_exit", "entry_abnormal_exit")
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
@@ -299,6 +324,25 @@ def _entry(root, session, ports, history, port, *, investigations=False, defense
                     need(not reader.is_alive(), "entry_reader_unconfirmed")
                 else:
                     process.stdout.close()
+
+
+@contextmanager
+def _phase(label, operation, *, enabled):
+    if not enabled:
+        with operation as resource:
+            yield resource
+        return
+    start = time.monotonic()
+    print(f"{label} starting", flush=True)
+    opened = False
+    try:
+        with operation as resource:
+            opened = True
+            print(f"{label} ready in {time.monotonic()-start:.3f} s", flush=True)
+            yield resource
+    finally:
+        if not opened:
+            print(f"{label} failed after {time.monotonic()-start:.3f} s", file=sys.stderr, flush=True)
 
 
 @contextmanager
@@ -319,6 +363,10 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         need(type(workbench_mode) is bool and workbench_mode == workbench, "wrong_profile")
         need(type(local_oidc) is bool and (not local_oidc or workbench), "wrong_profile")
         if workbench:
+            identity = getattr(ports, "release_identity", None)
+            if identity is not None:
+                need(getattr(ports, "release_profile", None) == ids, "profile_changed")
+                print(f"Personal 6 · {identity[0]} · {identity[1]}", flush=True)
             preflight(port)
             profile.node(root / "omniforge.exe")
             ports.private(root / "omniforge.exe")
@@ -333,23 +381,22 @@ def application(root, ports, port, *, history_only=False, ai_factory=None, defen
         previous_stop = None
         if workbench:
             from infra.core import workbench_update
-            try:
-                stops = workbench_update._stopped(root, ids, ports)
+            stops = workbench_update._stopped(root, ids, ports, allow_new=True)
+            if len(stops) == 2:
                 previous_stop = max(workbench_update._utc(row["end"]) for row in stops.values())
-            except profile.ProfileError:
-                # A newly created database has never exited. Startup still
-                # performs all ownership and lifecycle checks independently.
-                pass
-        history = stack.enter_context(_database(root / "history", ids["history"], ports))
+        def open_phase(label, resource):
+            return stack.enter_context(_phase(label, resource, enabled=workbench))
+
+        history = open_phase("History", _database(root / "history", ids["history"], ports, report_stop=workbench))
         session = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=root)))
         ports.protect(session)
         server = None
         if not history_only:
-            settings = stack.enter_context(_database(root / "core", ids["core"], ports))
-            server = stack.enter_context(_serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
+            settings = open_phase("Core", _database(root / "core", ids["core"], ports, report_stop=workbench))
+            server = open_phase("Pairing", _serve_core(root, session, ports, settings, UUID(ids["principal_id"]),
                 owner_port=port if investigations or defense else None, ai_factory=ai_factory, defense=defense, review=review,
                 workbench=workbench, history_settings=history, local_oidc=local_oidc, previous_stop=previous_stop))
-        go = stack.enter_context(_entry(root, session, ports, history, port, investigations=investigations,
+        go = open_phase("Browser entry", _entry(root, session, ports, history, port, investigations=investigations,
                                         defense=defense, review=review, workbench=workbench, history_only=history_only,
                                         local_oidc=local_oidc))
         if workbench:
@@ -389,7 +436,7 @@ def preflight(port):
             raise profile.ProfileError("port_unavailable") from None
 
 
-def main():
+def main(*, ports=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "prepare-investigations", "prepare-defense",
                                            "run", "history-only", "run-defense", "defense-history-only",
@@ -398,7 +445,8 @@ def main():
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
     try:
-        ports = profile.WindowsPorts()
+        if ports is None:
+            ports = profile.WindowsPorts()
         if args.action == "rotate-workbench":
             rotate_workbench(args.root, ports)
             print("Workspace generation rotated. Reopen the installation and review grants.")

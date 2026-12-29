@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import shutil
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE / "rebuild"
@@ -25,12 +26,24 @@ def digest(path):
         return h.hexdigest()
 
 
-def inventory():
+def manifest():
     source = HERE / "inventory.json"
     raw = source.read_bytes()
     if sha256(raw).hexdigest() != PIN:
         raise SystemExit(INVALID)
-    return json.loads(raw)["files"]
+    return json.loads(raw)
+
+
+def inventory():
+    return manifest()["files"]
+
+
+def identity(mode, ids, head):
+    if mode not in ("browser", "desktop", "recovery") or not re.fullmatch("[0-9a-f]{40}", head):
+        raise SystemExit(INVALID)
+    kind = "Recovered copy" if mode == "recovery" else "Primary"
+    nickname = sha256((ids["history"] + ":" + ids["core"]).encode("ascii")).hexdigest()[:10]
+    return (head[:10], f"{kind} · {nickname}")
 
 
 def verify(binary):
@@ -79,7 +92,9 @@ def run():
     if len(sys.argv) != 2 or sys.argv[1] not in actions:
         raise SystemExit("Select one Workbench launcher.")
     mode = sys.argv[1]
+    started = time.monotonic()
     check_runtime(mode in ("desktop", "verify"))
+    print(f"Runtime verified in {time.monotonic()-started:.3f} s", flush=True)
     if mode == "verify":
         print("Pinned Workbench files match. No profile was opened.")
         return 0
@@ -156,12 +171,17 @@ def run():
         return 0
     root = select(False) if mode == "recovery" else primary
     backup._local(root)
+    start = time.monotonic()
+    print("Checking the pinned engine and storage", flush=True)
     controls.reserve(root.parent, ports, mode=mode)
+    print(f"Engine and storage checked in {time.monotonic()-start:.3f} s", flush=True)
     if not root.exists():
         profile.need(mode != "recovery", "restore_first")
         personal.preflight(8827)
         personal.prepare(root, ports, workbench=True)
-    backup._profile(root, ports)
+    ids = backup._profile(root, ports)
+    ports.release_profile = ids
+    ports.release_identity = identity(mode, ids, manifest()["head"])
     profile.need(not (root / "restore.pending").exists() and not (root / "restore.pending").is_symlink(),
                  "incomplete_restore")
     install(root, EXE, ports)
@@ -173,7 +193,7 @@ def run():
         status = workbench_desktop.launch(root, ports, root / VIEWER.name, inventory()[VIEWER.name])
         return 0 if status in (0, 5) else 1
     sys.argv = ["personal", "run-workbench", str(root), "--port", "8827"]
-    return personal.main()
+    return personal.main(ports=ports)
 
 
 if __name__ == "__main__":
