@@ -63,12 +63,14 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
   await test.step("sign in and save UTF-8 originals", async () => {
     const status = await page.request.get("/api/auth/status", { maxRedirects: 0 });
     expect(status.status()).toBe(200);
-    expect(await status.json()).toMatchObject({ initialized: true, integrated: true, defense: true });
+    const edition = await status.json();
+    expect(edition).toMatchObject({ initialized: true, integrated: true, defense: true });
     await page.goto("/login/");
     await page.locator("#password").fill(password);
     await page.locator("#agree-terms").click();
     await page.locator('form button[type="submit"]').click();
     await page.waitForURL(/\/cases\/?$/);
+    if (edition.workbench) await page.getByRole("link", { name: "Open Cases", exact: true }).click();
     await button(page, "New case").click();
     await page.locator("#case-title").fill("Supplied observations " + randomUUID());
     await button(page, "Create case").click();
@@ -200,7 +202,10 @@ test("review supplied windows, preserve audit ranges and refuse unavailable sour
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   });
   await test.step("follow one comparison through both files on a narrow screen", async () => {
-    await button(page, "Compare").click();
+    const section = combo(page, "Detection");
+    await expect(section).toBeVisible();
+    await section.selectOption({ label: "Compare" });
+    await expect(section.locator("option:checked")).toHaveText("Compare");
     await combo(page, "Evaluation file").selectOption(first.projection.association_id);
     await field(page, "Comparison title").fill("Trace the supplied audit row");
     await button(page, "Preview data quality").click();
