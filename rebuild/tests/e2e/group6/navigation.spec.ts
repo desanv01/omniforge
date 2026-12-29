@@ -21,6 +21,36 @@ test("Home Switch searches an authorized next page, restores mobile focus and ma
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
   }
+  const largeText = await page.addStyleTag({ content: "html { font-size: 200% !important }" });
+  const bar = page.locator("header").filter({ has: trigger });
+  const account = bar.getByRole("button", { name: "Account menu", exact: true });
+  for (const width of [1024, 768, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    await expect(account).toBeVisible();
+    await expect.poll(() => bar.evaluate((header) => {
+      const bounds = header.getBoundingClientRect();
+      const controls = Array.from(header.querySelectorAll("button")).filter((button) => button.getClientRects().length);
+      return controls.length >= 4 && controls.every((button) => {
+        const { left, top, right, bottom } = button.getBoundingClientRect();
+        return left >= Math.max(bounds.left, 0) && right <= Math.min(bounds.right, innerWidth) &&
+          top >= bounds.top && bottom <= bounds.bottom &&
+          button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+      });
+    })).toBe(true);
+    await bar.getByRole("button", { name: /^Current theme/ }).focus();
+    await page.keyboard.press("Tab");
+    await expect(account).toBeFocused();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect.poll(() => menu.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && element.scrollWidth <= element.clientWidth;
+    })).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
+  }
+  await largeText.evaluate((style) => style.remove());
   await page.setViewportSize({ width: 1366, height: 850 });
   const title = "Navigation " + randomUUID();
   await page.getByRole("link", { name: "Open Cases" }).click();

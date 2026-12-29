@@ -44,13 +44,18 @@ export function AccountSwitcher({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+        <DropdownMenuTrigger aria-label="Account menu" className="rounded-lg focus-visible:outline-2">
           <Avatar className="size-8 rounded-lg">
             <AvatarImage src={activeUser.avatar || undefined} alt={activeUser.name} />
             <AvatarFallback>{getInitials(activeUser.name)}</AvatarFallback>
           </Avatar>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="min-w-56 space-y-1 rounded-lg" side="bottom" align="end" sideOffset={4}>
+        <DropdownMenuContent
+          className="min-w-[min(14rem,calc(100vw-1rem))] space-y-1 rounded-lg [overflow-wrap:anywhere]"
+          side="bottom"
+          align="end"
+          sideOffset={4}
+        >
           {users.map((user) => (
             <DropdownMenuItem
               key={user.email}
