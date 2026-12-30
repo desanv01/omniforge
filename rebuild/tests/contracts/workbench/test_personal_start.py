@@ -2,7 +2,9 @@ from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_st
 from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
+import stat
 import subprocess
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -21,6 +23,52 @@ RECEIPT = dict(installation_id="id", container_id="owned", image_id=profile.IMAG
 
 
 class Start(unittest.TestCase):
+    def test_runtime_reader_validates_the_open_file_and_rejects_hidden_code(self):
+        with TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory).resolve()
+            core = root / "rebuild"
+            folder = core / ".venv" / "Lib" / "site-packages"
+            folder.mkdir(parents=True)
+            path = folder / "fixture.py"
+            path.write_bytes(b"synthetic")
+            files = {path.relative_to(root).as_posix(): sha256(b"synthetic").hexdigest()}
+            with patch.multiple(launcher, HERE=root, CORE=core, inventory=lambda: files):
+                launcher.check_runtime(False)
+                for mode, links in [(stat.S_IFREG, 2), (stat.S_IFDIR, 1)]:
+                    info = Mock(st_mode=mode, st_nlink=links)
+                    with patch.object(launcher.os, "fstat", return_value=info), self.assertRaises(SystemExit):
+                        launcher.check_runtime(False)
+                with patch.object(launcher.os, "scandir", side_effect=PermissionError), self.assertRaises(OSError):
+                    launcher.check_runtime(False)
+                (folder / "shadow.PYD").write_bytes(b"extra")
+                with self.assertRaises(SystemExit):
+                    launcher.check_runtime(False)
+
+    def test_interrupted_engine_check_joins_started_imports_without_entering_profile(self):
+        from infra.core import personal_rehearsal, workbench_backup, workbench_desktop
+        entered, release_import, done = threading.Event(), threading.Event(), threading.Event()
+        def load():
+            entered.set()
+            release_import.wait(5)
+            done.set()
+            raise profile.ProfileError("service_modules_unavailable")
+        def interrupt(*args, **kwargs):
+            self.assertTrue(entered.wait(5))
+            release_import.set()
+            raise KeyboardInterrupt
+        with patch.object(launcher, "_prepare_services", return_value=(personal, workbench_backup, 1)), \
+                patch.object(launcher, "_load_services", side_effect=load), \
+                patch.object(workbench_desktop, "_Windows") as windows, \
+                patch.object(personal_rehearsal, "reserve", side_effect=interrupt), \
+                patch.object(workbench_backup, "_profile") as read, \
+                patch.object(personal, "main") as run, redirect_stdout(StringIO()):
+            windows.return_value.claim.return_value = nullcontext(True)
+            with self.assertRaises(KeyboardInterrupt), launcher.ThreadPoolExecutor(max_workers=1) as pool:
+                launcher._interactive(Path("synthetic"), Mock(), "browser", pool)
+            self.assertTrue(done.is_set())
+            read.assert_not_called()
+            run.assert_not_called()
+
     def test_release_load_overlaps_checks_and_joins_before_pairing(self):
         from infra.core import personal_rehearsal, workbench_backup, workbench_desktop
         entered, proceed = threading.Event(), threading.Event()
@@ -34,7 +82,8 @@ class Start(unittest.TestCase):
             proceed.set()
         ports = Mock()
         ids = dict(core="core", history="history")
-        with patch.object(launcher, "_load_services", side_effect=load), \
+        with patch.object(launcher, "_prepare_services", return_value=(personal, workbench_backup, 1.25)) as hold, \
+                patch.object(launcher, "_load_services", side_effect=load), \
                 patch.object(workbench_desktop, "_Windows") as windows, \
                 patch.object(personal_rehearsal, "reserve", side_effect=reserve) as check, \
                 patch.object(workbench_backup, "_profile", return_value=ids), \
@@ -48,13 +97,42 @@ class Start(unittest.TestCase):
                 launcher._interactive(Path("synthetic"), ports, "browser", pool)
             self.assertEqual(error.exception.code, "startup_in_progress")
             check.assert_not_called()
+            hold.assert_not_called()
             windows.return_value.claim.return_value = nullcontext(True)
             launcher._interactive(Path("synthetic"), ports, "browser", pool)
             self.assertIn("Service modules loaded in 3.250 s", output.getvalue())
+            self.assertIn("Profile modules and offline hold ready in 1.250 s", output.getvalue())
+
+    def test_offline_hold_overlaps_engine_check_and_gates_profile_and_service_imports(self):
+        from infra.core import personal_rehearsal, workbench_desktop
+        from services.api.review import example
+        started, checked = threading.Event(), threading.Event()
+        def hold():
+            started.set()
+            if not checked.wait(5):
+                raise AssertionError("engine check did not overlap")
+            raise RuntimeError("private details")
+        def reserve(*args, **kwargs):
+            self.assertTrue(started.wait(5))
+            checked.set()
+        with patch.object(example, "hold_for_personal_release", side_effect=hold), \
+                patch.object(launcher, "_load_services") as load, patch.object(launcher, "install") as install, \
+                patch.object(workbench_desktop, "_Windows") as windows, \
+                patch.object(personal_rehearsal, "reserve", side_effect=reserve), \
+                patch.object(personal, "prepare") as prepare, patch.object(personal, "main") as run, \
+                redirect_stdout(StringIO()) as output, launcher.ThreadPoolExecutor(max_workers=1) as pool:
+            windows.return_value.claim.return_value = nullcontext(True)
+            with self.assertRaises(profile.ProfileError) as failure:
+                launcher._interactive(Path("synthetic"), Mock(), "browser", pool)
+            self.assertEqual(failure.exception.code, "service_modules_unavailable")
+        self.assertNotIn("private details", output.getvalue())
+        for operation in (load, install, prepare, run):
+            operation.assert_not_called()
 
     def test_failed_service_import_does_not_provision_first_use(self):
         from infra.core import personal_rehearsal, workbench_desktop
-        with patch.object(launcher, "import_module", side_effect=ImportError("private path")), \
+        with patch("services.api.review.example.hold_for_personal_release"), \
+                patch.object(launcher, "import_module", side_effect=ImportError("private path")), \
                 patch.object(workbench_desktop, "_Windows") as windows, \
                 patch.object(personal_rehearsal, "reserve"), patch.object(personal, "preflight"), \
                 patch.object(personal, "prepare") as prepare, patch.object(Path, "exists", return_value=False), \

@@ -10,7 +10,7 @@ import secrets
 import subprocess
 import time
 
-from infra.core import install_profile as profile, personal, workbench_backup
+from infra.core import install_profile as profile
 from infra.core.install_profile import need
 
 VIEWER = "omniforge-workbench-desktop.exe"
@@ -43,7 +43,7 @@ class _Windows:
         self.kernel = kernel
 
     def local(self, root):
-        workbench_backup._local(root)
+        profile.local(root)
         # Check from the drive down before resolving a possibly redirected path.
         need(self.kernel.GetDriveTypeW(root.anchor) == 3, "invalid_root")  # DRIVE_FIXED
         for folder in (*reversed(root.parents), root):
@@ -107,6 +107,7 @@ class _Windows:
 
 
 def _installation(root, ports):
+    from infra.core import workbench_backup
     ids = workbench_backup._profile(root, ports)
     pending = root / "restore.pending"
     need(not pending.exists() and not pending.is_symlink(), "incomplete_restore")
@@ -116,6 +117,7 @@ def _installation(root, ports):
 
 @contextmanager
 def _pinned(viewer, expected, ports, windows):
+    from infra.core import workbench_backup
     length = workbench_backup._file(viewer, ports)
     need(0 < length <= _LIMIT, "wrong_binary")
     with windows.reader(viewer) as binary:
@@ -144,6 +146,7 @@ def _live(go, server):
 
 
 def _viewer(path, port, go, server, ticket, ports):
+    from infra.core import personal
     env = {k: v for k, v in os.environ.items() if k.upper() in _ENV}
     _live(go, server)
     started = time.monotonic()
@@ -184,6 +187,7 @@ def _viewer(path, port, go, server, ticket, ports):
 
 def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
     """Return 0 after verified shutdown, 5 after a focus signal, otherwise raise ProfileError."""
+    from infra.core import personal
     try:
         need(isinstance(root, Path) and isinstance(viewer_path, Path)
              and viewer_path == root / VIEWER and type(expected_sha256) is str

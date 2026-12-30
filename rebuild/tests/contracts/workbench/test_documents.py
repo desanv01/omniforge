@@ -317,7 +317,7 @@ class DocumentTests(TestCase):
         raw = training_pdf()
         with patch.object(pdf, "MAX_BYTES", len(raw)):
             for extra, status in (("", "ready"), ("é", "extractor_unavailable")):
-                output = b"pages=2\n" + json.dumps(["ready", ["x" * len(raw), extra]]).encode()
+                output = b"pages=2\n" + json.dumps(["ready", ["x" * len(raw), extra]]).encode() + b"\nexit=5"
                 with patch.object(pdf, "_run", return_value=(output, None)):
                     self.assertEqual(pdf.extract(raw, 5), (status, ["x" * len(raw), ""] if not extra else []))
             oversized = b'pages=1\n["ready", ["prefix"]]' + b" " * (6 * len(raw) + 4096)
@@ -379,7 +379,7 @@ class DocumentTests(TestCase):
                 self.assertIn("stage=extract", log.output[0])
                 self.assertIn("import_ms=1000.000 count_ms=1000.000", log.output[0])
                 self.assertNotIn("private excerpt", log.output[0])
-        with patch.object(pdf, "_run", return_value=(b'pages=1\n["ready", ["retried"]]', None)):
+        with patch.object(pdf, "_run", return_value=(b'pages=1\n["ready", ["retried"]]\nexit=5', None)):
             coverage, rows = self.project(raw, "training.pdf")
             self.assertEqual((coverage[0]["status"], rows[0]["body"]), ("ready", "retried"))
 

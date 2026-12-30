@@ -39,7 +39,7 @@ PINS = {
     'tests/integration/operations/run_core_upgrade.py': '4e787996821535eae448590af1448ff7bee762fcb032882c048ac2ef2b2b3b3a',
     'tests/integration/operations/publication_space_failure_fixture.py': 'fa13d51c17b9ffcdeb76b80d34093e878aae2f7eab7d606b40628081fbbf6097',
     'services/api/evidence.py': '520a09092dec6c0283b7d24fb665e292733680f35595495d3d8d97ea1da5e6b9',
-    'services/api/evidence_access.py': '6615ed64f09a93ad40ac9b7cc8ee839ad8542f1e5ecc1a74d132850a62665bb8',
+    'services/api/evidence_access.py': 'cd9cc10abe86f69354f465e348d8301db8d357a93e0984e3bdc74eea00814639',
     'services/api/contracts.py': '524b277c880129f8d87425a56e4abddd6b8ab3bbea8380c8ece2e0339b60a61d',
     'services/api/errors.py': 'c93053f01cf592308b3ef3032672404b9b485f564f8ee6c9a6979f00a97218a9',
     'infra/core/doctor.py': '01d462a53b2cb066e155e1eb8e5ae035380a0d0bed3022ab87d4f29e13d69160',

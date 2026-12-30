@@ -17,9 +17,6 @@ import threading
 import time
 from uuid import UUID, uuid4
 
-from sqlalchemy.engine import URL
-from services.api.settings import Settings
-
 IMAGE = 'sha256:32ebb7185baf2c9d38f91684417d140c0745aeff5082dfbb62edb330c2af6197'
 HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
 OWNER = 'omniforge.windows-core.v1'
@@ -230,6 +227,23 @@ class WindowsPorts:
         return time.monotonic()
 
 
+def local(path):
+    """Validate an existing local chain, allowing an absent leaf."""
+    need(isinstance(path, Path) and path.is_absolute(), "invalid_root")
+    if os.name == "nt":
+        need(re.fullmatch(r"[a-zA-Z]:", path.drive) and ":" not in str(path)[2:]
+             and ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 3, "invalid_root")
+    need(".." not in path.parts, "invalid_root")
+    for node in (*reversed(path.parents), path):
+        try:
+            info = node.lstat()
+        except FileNotFoundError:
+            need(node == path, "invalid_root")
+            break
+        need(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+             and (node == path or stat.S_ISDIR(info.st_mode)), "invalid_root")
+
+
 def canonical(root, *, new=False):
     need(isinstance(root, Path) and root.is_absolute() and root.resolve() == root, 'invalid_root')
     need(',' not in str(root) and all(ord(char) >= 32 for char in str(root)), 'invalid_root')
@@ -342,6 +356,7 @@ def _receipt(root, ports):
 
 
 def checked(root, ports, *, lock_handle=None):
+    from services.api.settings import Settings
     receipt = _receipt(root, ports)
     need(receipt['stage'] == 'ready', 'partial_state')
     need(re.fullmatch(r'[0-9a-f]{64}', receipt['container_id'])
@@ -362,6 +377,7 @@ def checked(root, ports, *, lock_handle=None):
 
 
 def configuration(root, receipt, password):
+    from sqlalchemy.engine import URL
     return {'database_url': URL.create('postgresql+psycopg', username=receipt['role'], password=password,
         host='127.0.0.1', port=receipt['port'], database=receipt['database']).render_as_string(hide_password=False),
         'artifact_root': str(root / 'artifacts')}
@@ -507,6 +523,7 @@ def observe_partial(root, ports, *, exclusive_custody=False):
 
 
 def prepare(root, ports):
+    from services.api.settings import Settings
     canonical(root, new=True)
     image = one(ports, ['image', 'inspect', IMAGE])
     need(image['Id'] == IMAGE and image['Os'] == 'linux' and image['Architecture'] == 'amd64', 'image_unavailable')

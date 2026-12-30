@@ -56,7 +56,7 @@ function ServiceList({ rows }: { rows: Service[] }) {
   );
 }
 
-function HealthReport({ status }: { status: WorkbenchStatus }) {
+function HealthReport({ status, expanded }: { status: WorkbenchStatus; expanded: boolean }) {
   const local = new Set(["history", "core", "storage", "recovery"]);
   return (
     <>
@@ -65,7 +65,7 @@ function HealthReport({ status }: { status: WorkbenchStatus }) {
         {status.free_mib !== null && <> · {status.free_mib.toLocaleString()} MiB free</>}
       </p>
       <ServiceList rows={status.services.filter((row) => local.has(row.id))} />
-      <details className="group border-t pt-3">
+      <details open={expanded} className="group border-t pt-3">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded font-medium focus-visible:outline-offset-4">
           Tools and integrations
           <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
@@ -174,6 +174,9 @@ export function Home({ api, deny }: WorkspaceProps) {
     requestAnimationFrame(() => panel.current?.focus());
   }
   const [checking, setChecking] = useState(true);
+  const healthPanel = useRef<HTMLElement>(null);
+  const recentPanel = useRef<HTMLElement>(null);
+  const [footprint, setFootprint] = useState<{ health: number; recent: number; expanded: boolean }>();
   const [status, setStatus] = useState<WorkbenchStatus>();
   const [recent, setRecent] = useState<{ items: CaseRecord[]; partial: boolean }>();
   const [error, setError] = useState("");
@@ -192,7 +195,7 @@ export function Home({ api, deny }: WorkspaceProps) {
           throw new CaseError("Check the Workbench profile and try again.");
         const page = await api.list();
         if (active && !api.signal.aborted) {
-          const items = page.items.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 4);
+          const items = [...page.items].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 4);
           setRecent({ items, partial: !!page.next_cursor });
         }
       } catch (failure) {
@@ -221,15 +224,29 @@ export function Home({ api, deny }: WorkspaceProps) {
           )}
         </div>
       </div>
-      <section className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:p-5" aria-labelledby="health">
+      <section
+        ref={healthPanel}
+        className="min-w-0 rounded-xl border bg-card p-4 text-card-foreground sm:p-5"
+        aria-labelledby="health"
+        aria-busy={checking && !status}
+        style={{ minHeight: checking && !status ? footprint?.health : undefined }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="health" className="font-semibold text-xl tracking-tight">
             System health
           </h2>
           <Button
             variant="outline"
-            disabled={checking}
+            className="aria-disabled:cursor-wait aria-disabled:opacity-60"
+            aria-disabled={checking}
             onClick={() => {
+              if (checking || api.signal.aborted) return;
+              // Retain only dimensions and disclosure preference during revalidation.
+              setFootprint({
+                health: healthPanel.current?.getBoundingClientRect().height ?? 0,
+                recent: recentPanel.current?.getBoundingClientRect().height ?? 0,
+                expanded: !!healthPanel.current?.querySelector("details[open]"),
+              });
               setError("");
               setStatus(undefined);
               setRecent(undefined);
@@ -239,7 +256,7 @@ export function Home({ api, deny }: WorkspaceProps) {
             <RefreshCw aria-hidden /> Check again
           </Button>
         </div>
-        {status && <HealthReport status={status} />}
+        {status && <HealthReport status={status} expanded={footprint?.expanded ?? false} />}
         {!status && !error && (
           <p role="status" className="mt-3">
             Checking local services…
@@ -251,7 +268,13 @@ export function Home({ api, deny }: WorkspaceProps) {
           </div>
         )}
       </section>
-      <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="recent">
+      <section
+        ref={recentPanel}
+        className="min-w-0 space-y-3 rounded-xl border bg-card p-4 sm:p-5"
+        aria-labelledby="recent"
+        aria-busy={checking}
+        style={{ minHeight: checking ? footprint?.recent : undefined }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="recent" className="font-semibold text-xl tracking-tight">
             Recent cases
@@ -265,7 +288,7 @@ export function Home({ api, deny }: WorkspaceProps) {
           )}
         </div>
         <p className="text-muted-foreground">Review originals and save cited notes offline. AI is off.</p>
-        {checking && status && !recent && !error && <p role="status">Checking case access…</p>}
+        {checking && <p role="status">{status ? "Checking case access…" : "Waiting for local checks…"}</p>}
         {status && error && <Notice>Recent cases unavailable. {error}</Notice>}
         {!ready && !checking && (
           <p>
@@ -287,9 +310,9 @@ export function Home({ api, deny }: WorkspaceProps) {
               >
                 <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 font-medium">
-                  {record.title}
+                  <bdi>{record.title}</bdi>
                   <span className="mt-1 block font-normal text-muted-foreground text-xs">
-                    Updated {date(record.updated_at)} · {record.id.slice(0, 8)}
+                    Updated {date(record.updated_at)} · <bdi>{record.id}</bdi>
                   </span>
                 </span>
               </Link>

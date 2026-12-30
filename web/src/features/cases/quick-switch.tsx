@@ -11,7 +11,7 @@ import { ReleasePanel, type ReleaseStatus } from "@/features/workbench/release";
 
 import { CaseError, type CaseRecord, type Client } from "./client";
 import { date, path } from "./common";
-import { readSwitchCases } from "./switch-cases";
+import { readSwitchCases, switchMatches } from "./switch-cases";
 
 const sections = [
   ["notes", "Evidence and notes"],
@@ -20,6 +20,18 @@ const sections = [
   ["findings", "Case findings"],
   ["report", "Review report and package"],
 ] as const;
+
+function moveChoice(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  const choices = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, a[href], button:not(:disabled)"));
+  const from = choices.findIndex((choice) => choice === event.target);
+  if (from < 0) return;
+  event.preventDefault();
+  choices.at((from + (event.key === "ArrowDown" ? 1 : -1)) % choices.length)?.focus();
+}
 
 // Always query the active grant. Recents and queries never enter browser storage.
 export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null; deny: (reason: string) => void }) {
@@ -49,7 +61,8 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
 
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || event.altKey) return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
       if (document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]")) return;
       event.preventDefault();
       open("locations");
@@ -71,6 +84,8 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
   useEffect(() => {
     if (!request) return;
     const activeMode = request.mode;
+    const choices = dialog.current?.querySelector<HTMLElement>("[data-switch-choices]");
+    choices?.addEventListener("keydown", moveChoice);
     let active = true;
     const hide = () => {
       if (document.hidden) dialog.current?.close();
@@ -104,12 +119,17 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
     void read();
     return () => {
       active = false;
+      choices?.removeEventListener("keydown", moveChoice);
       document.removeEventListener("visibilitychange", hide);
     };
   }, [api, request, deny]);
 
-  const matches = (value: string) => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  const results = cases?.filter((item) => matches(item.title));
+  useEffect(() => {
+    if (problem && mode === "locations") dialog.current?.querySelector<HTMLElement>('[role="alert"]')?.focus();
+  }, [problem, mode]);
+
+  const matches = switchMatches(query);
+  const results = cases?.filter((item) => matches(item.title, item.id));
   return (
     <>
       <Button
@@ -158,13 +178,13 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
           />
         )}
         {mode === "locations" && (
-          <div className="grid grid-cols-1 gap-1">
+          <div data-switch-choices="" className="grid grid-cols-1 gap-1">
             <input
               aria-label="Search sections and cases"
               className="mb-2 w-full min-w-0 rounded-md border bg-transparent px-3 py-2"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search sections and cases"
+              placeholder="Section, case title or ID"
             />
             {!id &&
               [
@@ -205,6 +225,10 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
                     className="justify-start"
                     variant="ghost"
                     onClick={() => {
+                      if (!document.querySelector("[data-case-dirty]")) {
+                        setProblem("Wait for the current case to open or recheck access.");
+                        return;
+                      }
                       dialog.current?.close();
                       window.dispatchEvent(new CustomEvent("omniforge:case-section", { detail: section }));
                     }}
@@ -235,16 +259,23 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
                 Open Cases to browse further
               </Link>
             )}
-            {problem && <p role="alert">{problem}</p>}
+            {problem && (
+              <p role="alert" tabIndex={-1}>
+                {problem}
+              </p>
+            )}
             {!cases && !problem && <p role="status">Checking case access…</p>}
             {results?.length === 0 && (
-              <p>{limited ? "No matches in the first 500 cases. Continue in Cases." : "No matching cases."}</p>
+              <p role="status">
+                {limited ? "No matches in the first 500 cases. Continue in Cases." : "No matching cases."}
+              </p>
             )}
             {results?.map((item) => (
               <Link
                 key={item.id}
                 prefetch={false}
                 href={path(false, item.id)}
+                aria-current={item.id === id ? "page" : undefined}
                 onClick={(event) => {
                   if (item.id === id || document.querySelector('[data-case-dirty="true"]')) {
                     event.preventDefault();
@@ -254,10 +285,10 @@ export function QuickSwitch({ api, id, deny }: { api: Client; id: string | null;
                 }}
                 className="rounded-md p-2 [overflow-wrap:anywhere] hover:bg-muted focus-visible:outline-2"
               >
-                {item.title}{" "}
+                <bdi>{item.title}</bdi>{" "}
                 <span className="text-muted-foreground text-xs">
                   {" "}
-                  · {date(item.updated_at)} · {item.id.slice(0, 8)}
+                  · {date(item.updated_at)} · <bdi>{item.id}</bdi>
                 </span>
               </Link>
             ))}

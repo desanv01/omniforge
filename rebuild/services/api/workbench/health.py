@@ -1,4 +1,5 @@
 """On-demand checks for the paired Workbench owner. Never contact a provider."""
+import asyncio
 from datetime import datetime, timezone
 import os
 from shutil import disk_usage
@@ -8,6 +9,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel
 
 from services.api import db
+from .measure import phase, scheduled
 
 # Preserve room for a full import and its staging copy.
 RESERVE_MIB = 256
@@ -43,17 +45,34 @@ def writable(root):
                 for name in ("staging", "blobs")))
 
 
-def snapshot(health, root, history):
+def _local(health, root, backup):
     state = health()
-    remaining = space(root)
+    with phase("free_space"):
+        remaining = space(root)
+    proof = None
+    if backup is not None:
+        with phase("proof"):
+            proof = backup()
+    return state, remaining, proof
+
+
+def _history(history):
+    if history is None:
+        return "unverified"
+    try:
+        with phase("history"):
+            return "ready" if history() is True else "unavailable"
+    except Exception:
+        # Connection errors can contain the private endpoint and username.
+        return "unavailable"
+
+
+def snapshot(health, root, history):
+    return _project(*_local(health, root, None), _history(history))
+
+
+def _project(state, remaining, proof, past):
     available = state.artifacts.ready and remaining is not None and remaining >= RESERVE_MIB
-    past = "unverified"
-    if history is not None:
-        try:
-            past = "ready" if history() is True else "unavailable"
-        except Exception:
-            # Connection errors can contain the private endpoint and username.
-            past = "unavailable"
     items = []
 
     def add(key, label, status, detail, action=None):
@@ -70,8 +89,12 @@ def snapshot(health, root, history):
         None if available else "Check folder access and leave at least 256 MiB free before writing.")
     add("search", "Evidence search", "ready" if available and state.database.ready else "blocked",
         "Exact lookup in the selected case." if available and state.database.ready else "Check cases and storage.")
-    add("recovery", "Verified backup", "unverified", "No verified restoration on record.",
-        "Keep this installation and its data together.")
+    if proof is not None and proof.get("verified") is True:
+        add("recovery", "Verified backup", "ready", "Independent restore verified at " + proof["verified_at"],
+            "Keep the protected archive and Windows account available.")
+    else:
+        add("recovery", "Verified backup", "unverified", "No verified restoration on record.",
+            "Keep this installation and its data together.")
     add("tasks", "Local tasks", "ready" if available and state.database.ready else "blocked",
         "Fixed integrity training only. Check storage before starting a task.")
     add("browser", "Recorded evidence", "ready" if available and state.database.ready else "blocked",
@@ -88,14 +111,16 @@ def snapshot(health, root, history):
 
 def mount(app, engine, root, authenticated, health, history, backup=None):
     @app.get("/api/v1/workbench/status", response_model=Status, operation_id="workbench_status")
-    def status(request: Request, context=Depends(authenticated)):
-        result = snapshot(health, root, history)
-        if backup is not None:
-            proof = backup()
-            if proof.get("verified") is True:
-                item = next(entry for entry in result.services if entry.id == "recovery")
-                item.state = "ready"
-                item.detail = "Independent restore verified at " + proof["verified_at"]
-                item.action = "Keep the protected archive and Windows account available."
-        request.state.check_defense_owner()
+    async def status(request: Request, context=Depends(authenticated)):
+        # Independent, read-only probes on the existing bounded worker pool.
+        # Settle both before propagating a failure or rechecking the owner.
+        local, past = await asyncio.gather(
+            scheduled("health_queue", _local, health, root, backup),
+            scheduled("history_queue", _history, history), return_exceptions=True)
+        for result in (local, past):
+            if isinstance(result, BaseException):
+                raise result
+        with phase("status_projection"):
+            result = _project(*local, past)
+        await scheduled("status_queue", request.state.check_defense_owner)
         return result

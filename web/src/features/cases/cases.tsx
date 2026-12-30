@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { caseAccess } from "./access";
 import { CaseError, type Client, caseIdentifier, client, getSession, type Session } from "./client";
 import { Notice, path, type WorkspaceProps } from "./common";
-import { DraftGuard } from "./draft-guard";
+import { DraftGuard, returnToField } from "./draft-guard";
 import { HistoricalDetail, HistoricalList } from "./historical";
 import { Library } from "./library";
 import { QuickSwitch } from "./quick-switch";
@@ -56,6 +56,7 @@ export function SessionView({
   const [accessVersion, setAccessVersion] = useState(0);
   const [destination, setDestination] = useState("");
   const content = useRef<HTMLDivElement>(null);
+  const resumeFocus = useRef<(() => void) | undefined>(undefined);
   const [error, setError] = useState("");
   const standalone = !children;
   const deny = useCallback((reason: string) => setError(reason), []);
@@ -63,6 +64,7 @@ export function SessionView({
     if (error || !auth.isIntegrated()) return;
     let timer: number | undefined;
     const stop = (reason: string) => {
+      resumeFocus.current = undefined;
       access.close();
       if (content.current) content.current.hidden = true;
       setApi(undefined);
@@ -134,12 +136,21 @@ export function SessionView({
         return { ...session, can_write };
       },
       hide() {
-        if (content.current) content.current.hidden = true;
+        const root = content.current;
+        if (root && !root.hidden) {
+          root.querySelector<HTMLDialogElement>("dialog[data-workspace-switch][open]")?.close();
+          const field = document.activeElement;
+          if (defenseCase && field instanceof HTMLElement && root.contains(field))
+            resumeFocus.current = returnToField(field);
+          root.hidden = true;
+        }
         setRetryCheck(undefined);
         setChecking(true);
       },
       interrupted: defenseWorkspace ? () => setRetryCheck(() => recheck) : undefined,
       admit(session, signal, sequence) {
+        // Never transfer focus or a selection across a grant change.
+        resumeFocus.current = undefined;
         admitted = true;
         const permit = async (writer: AbortSignal) => {
           const allowed = await access.permit(writer);
@@ -177,6 +188,7 @@ export function SessionView({
     }
     recheck();
     return () => {
+      resumeFocus.current = undefined;
       access.close();
       window.clearTimeout(timer);
       window.removeEventListener("omniforge:auth-lost", expire);
@@ -189,6 +201,10 @@ export function SessionView({
   }, [historical, home, id, deny, error, standalone]);
   useLayoutEffect(() => {
     if (content.current) content.current.hidden = checking;
+    if (checking || !resumeFocus.current) return;
+    const restore = resumeFocus.current;
+    resumeFocus.current = undefined;
+    if (!document.hidden && document.activeElement === document.body) restore();
   });
 
   if (!auth.isIntegrated())
@@ -243,6 +259,7 @@ export function SessionView({
         (retryCheck ? (
           <Notice retry={retryCheck}>
             The access check was interrupted. Your work is hidden until access is verified.
+            {id && " Keep this window open. Unsaved changes and queued files are held in memory only."}
           </Notice>
         ) : (
           <CheckingAccess canReturn={!!id} />

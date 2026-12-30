@@ -7,12 +7,11 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 from uuid import UUID, uuid4
 
 from infra.core import install_profile as profile, personal
 from infra.core import workbench_backup_db as stores, workbench_backup_stream as stream
-from infra.core.install_profile import need
+from infra.core.install_profile import local as _local, need
 
 EDITION = "personal-workbench-v1"
 PROOF = "workbench-backup.proof"
@@ -53,23 +52,6 @@ def _profile(root, ports, *, pending=False):
         pointer = root / "personal.json"
         need(not pointer.exists() and not pointer.is_symlink(), "occupied_store")
     return _ids(profile.decode(profile.read(root, "restore.pending" if pending else "personal.json", ports)))
-
-
-def _local(path):
-    need(isinstance(path, Path) and path.is_absolute(), "invalid_root")
-    if os.name == "nt":
-        import ctypes
-        need(re.fullmatch(r"[a-zA-Z]:", path.drive) and ":" not in str(path)[2:]
-             and ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 3, "invalid_root")
-    need(".." not in path.parts, "invalid_root")
-    for node in (*reversed(path.parents), path):
-        try:
-            info = node.lstat()
-        except FileNotFoundError:
-            need(node == path, "invalid_root")
-            break
-        need(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
-             and (node == path or stat.S_ISDIR(info.st_mode)), "invalid_root")
 
 
 def _file(path, ports):

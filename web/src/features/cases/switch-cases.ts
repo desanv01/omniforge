@@ -1,5 +1,11 @@
 type SwitchItem = { id: string; updated_at: string };
 
+export function switchMatches(query: string) {
+  const normalize = (value: string) => value.normalize().toLocaleLowerCase();
+  const term = normalize(query.trim());
+  return (label: string, id?: string) => normalize(label).includes(term) || !!id?.toLowerCase().includes(term);
+}
+
 // Switch receives one server-authorized projection, even for large libraries.
 export async function readSwitchCases<T extends SwitchItem>(
   read: () => Promise<{ items: T[]; limited: boolean }>,

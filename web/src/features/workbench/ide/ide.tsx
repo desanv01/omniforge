@@ -53,10 +53,11 @@ const busyNames: Record<Action, string> = {
 
 const advice: Record<Lease["status"], string> = {
   planned: "Review the permissions before starting. Approval expires three minutes after the preview.",
-  starting: "Startup is unconfirmed. Refresh status or stop the guest. A launch cannot be replayed.",
+  starting: "Startup is unconfirmed. Refresh status. If startup remains unconfirmed, stop the guest after its deadline.",
   running:
     "Save the second line in the editor and return here to preview your change. If the tab did not open, allow pop-ups for Workbench, close the guest and start a fresh preview.",
-  cleanup_pending: "Cleanup is incomplete. Reconcile this lease before opening another workspace.",
+  cleanup_pending:
+    "Cleanup is incomplete. Reconcile this lease before opening another workspace. If startup was unconfirmed, wait until the guest deadline and check again.",
   closed: "The lease is closed. The original is unchanged.",
   failed: "The editor could not start. Check the optional installation and use the existing Source reader meanwhile.",
   interrupted: "The guest stopped before publishing. Check the current case and member before trying again.",
@@ -233,7 +234,8 @@ function LeaseDetails({
             <p>
               Change only “Review ready” on line 2. Use 1–120 characters, starting with a letter or digit. Use ASCII
               letters, digits, spaces, periods, commas, parentheses or hyphens. Keep the final line break. Press Ctrl+S
-              to save.
+              to save. Wait for the unsaved indicator on the training.txt tab to clear. The preview reads the saved
+              file only.
             </p>
             <Button type="button" variant="outline" disabled={!!open} onClick={() => act("changes")}>
               Preview IDE changes
@@ -241,7 +243,7 @@ function LeaseDetails({
             {changes && <Changes key={changes.preview_sha256} change={changes} act={act} />}
           </>
         )}
-        {active(status) && <Stop act={act} reconcile={status === "cleanup_pending"} />}
+        {active(status) && <Stop key={status} act={act} reconcile={status === "cleanup_pending"} />}
       </fieldset>
       {copy_id && (
         <div className={box}>

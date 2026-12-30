@@ -27,16 +27,18 @@ export function useDraftActions(actions: Actions) {
 
 type Decision = { leave: () => void; restoreFocus: () => void; actions?: Actions };
 
-function returnToField(field: HTMLElement | null) {
-  if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
-    const { selectionStart, selectionEnd, selectionDirection } = field;
-    return () => {
-      field.focus({ preventScroll: true });
-      if (selectionStart !== null && selectionEnd !== null)
-        field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
-    };
-  }
-  return () => field?.focus({ preventScroll: true });
+export function returnToField(field: HTMLElement | null) {
+  const input = field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement ? field : null;
+  const start = input?.selectionStart;
+  const end = input?.selectionEnd;
+  const direction = input?.selectionDirection;
+  return () => {
+    if (!field?.isConnected || !field.getClientRects().length || field.matches(":disabled")) return;
+    field.focus({ preventScroll: true });
+    if (input && input === document.activeElement && typeof start === "number" && typeof end === "number")
+      input.setSelectionRange(start, end, direction ?? undefined);
+    if (field === document.activeElement) field.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
 }
 
 // The decision belongs to the page, outside the session keyed by case ID.
