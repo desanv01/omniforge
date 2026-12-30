@@ -41,11 +41,12 @@ class LocalActions(TestCase):
 
     def test_manifest_protection_binding(self):
         from uuid import uuid4
-        ids = dict(edition=ctl.backup.EDITION, principal_id=str(uuid4()), core=str(uuid4()), history=str(uuid4()))
+        from infra.core import workbench_backup as backup
+        ids = dict(edition=backup.EDITION, principal_id=str(uuid4()), core=str(uuid4()), history=str(uuid4()))
         for offline in (False, True):
-            doc = ctl.backup._manifest(ids, "2026-12-27T00:00:00+00:00", offline)
+            doc = backup._manifest(ids, "2026-12-27T00:00:00+00:00", offline)
             frames = Mock()
             frames.take.return_value = profile.encoded(doc)
-            self.assertEqual(ctl.backup._read_manifest(frames, offline), doc)
+            self.assertEqual(backup._read_manifest(frames, offline), doc)
             with self.assertRaises(profile.ProfileError):
-                ctl.backup._read_manifest(frames, not offline)
+                backup._read_manifest(frames, not offline)

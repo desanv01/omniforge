@@ -243,6 +243,58 @@ class LeaseTests(TestCase):
         self.stop.return_value = True
         self.assertEqual(self.call("reconcile", {"id": request["id"]})["status"], "closed")
 
+    def test_cancel_preview_revokes_consent_without_starting_or_stopping(self):
+        plan = self.plan()
+        ref = {"id": plan["id"]}
+        closed = self.call("close", ref)
+        self.assertEqual(closed["status"], "closed")
+        self.assertIsNone(closed["approval_digest"])
+        self.assertEqual(self.call("close", ref), closed)
+        with self.assertRaises(Problem):
+            self.call("start", dict(**ref, approval_digest=plan["approval_digest"]))
+        self.start.assert_not_called()
+        self.stop.assert_not_called()
+
+    def test_cancel_pending_blocks_publication_and_reconciles_only_the_same_lease(self):
+        request = self.proposal()
+        ref = {"id": request["id"]}
+        identity = UUID(ref["id"])
+        self.stop.return_value = False
+        pending = self.call("close", ref)
+        self.assertEqual(pending["status"], "cleanup_pending")
+        self.assertEqual(ide.execute(self.tx, self.binding, None, "status", {}, lease_id=identity), pending)
+        self.assertFalse(self.start.call_args.args[3]())
+        with self.assertRaises(Problem):
+            self.call("publish", request)
+        self.read.assert_called_once_with(identity, freeze=False)
+        with self.assertRaises(Problem):
+            self.call("reconcile", {"id": str(uuid4())})
+        self.stop.assert_called_once_with(identity)
+        self.stop.return_value = True
+        closed = self.call("reconcile", ref)
+        self.assertEqual(closed["status"], "closed")
+        self.assertEqual(self.call("reconcile", ref), closed)
+        self.assertEqual(self.stop.call_count, 2)
+        self.stop.assert_called_with(identity)
+        self.assertFalse(self.series.copies or self.published)
+        self.assertFalse(any(row["status"] in ide._ACTIVE for row in self.rows.values()))
+
+    def test_expiry_does_not_clear_an_unverified_guest_after_worker_loss(self):
+        ref = self.run_guest()
+        identity = UUID(ref["id"])
+        self.clock = self.rows[identity]["deadline"]
+        self.assertFalse(self.start.call_args.args[3]())
+        self.stop.return_value = False
+        self.start.call_args.args[4]()
+        result = ide.execute(self.tx, self.binding, None, "status", {}, lease_id=identity)
+        self.assertEqual(result["status"], "cleanup_pending")
+        self.assertIsNone(result["launch"])
+        self.stop.return_value = True
+        self.assertEqual(self.call("reconcile", ref)["status"], "expired")
+        self.stop.assert_called_with(identity)
+        self.read.assert_not_called()
+        self.assertFalse(self.series.copies or self.published)
+
     def test_approval_window_and_abandoned_runtime(self):
         plan = self.plan()
         req = dict(id=plan["id"], approval_digest=plan["approval_digest"])

@@ -145,6 +145,8 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
     data: { items: CaseRecord[]; next_cursor: string | null };
   }>();
   const records = currentLibraryPage(page, accessVersion);
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  const paging = useRef(false);
   const lastStarted = useRef<number | undefined>(undefined);
   const [cursors, setCursors] = useState<string[]>([]);
   const [mode, setMode] = useState<Mode>("library");
@@ -183,12 +185,12 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
     (stack: string[]) =>
       run("Checking workspace…", async (api) => {
         lastStarted.current = accessVersion;
+        // Do not keep old links actionable during a manual refresh or failed page change.
+        setPage(undefined);
+        setCaps(undefined);
         const state = await api.capabilities();
         setCaps(state);
-        if (state.features.cases?.status !== "available") {
-          setPage(undefined);
-          return;
-        }
+        if (state.features.cases?.status !== "available") return;
         const result = await api.list(stack.at(-1));
         setPage({ accessVersion, data: result });
         setCursors(stack);
@@ -213,6 +215,15 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
     : "Choose a Defense recovery package (v3) up to 128 MiB.";
   const invalidSize = defense && !!file && (file.size === 0 || file.size > 128 * 1024 * 1024);
   const busy = !!work.busy;
+  useLayoutEffect(() => {
+    if (!paging.current || busy) return;
+    paging.current = false;
+    if (!document.hidden && document.activeElement === document.body) pageHeading.current?.focus();
+  }, [busy]);
+  function changePage(stack: string[]) {
+    paging.current = true;
+    load(stack);
+  }
   function change(next: Mode) {
     work.clear();
     setMode(next);
@@ -224,7 +235,7 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
     <div className="space-y-5" data-case-dirty={mode !== "library"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-semibold text-xl tracking-tight">
+          <h2 ref={pageHeading} tabIndex={-1} className="scroll-mt-20 font-semibold text-xl tracking-tight">
             {detection
               ? "Detection"
               : section === "review"
@@ -245,8 +256,9 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
               variant="outline"
               size="icon"
               aria-label="Refresh library"
-              disabled={busy}
-              onClick={() => load(cursors)}
+              className="aria-disabled:cursor-wait aria-disabled:opacity-60"
+              aria-disabled={busy}
+              onClick={() => !busy && load(cursors)}
             >
               <RefreshCw />
             </Button>
@@ -467,11 +479,11 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                       className="hidden size-5 shrink-0 text-muted-foreground group-hover:text-foreground sm:block"
                     />
                     <div className="min-w-0 flex-1">
-                      <h3 className="font-medium text-base">{row.title}</h3>
+                      <h3 className="font-medium text-base" dir="auto">{row.title}</h3>
                       {row.objective && <p className="mt-0.5 line-clamp-2 text-muted-foreground">{row.objective}</p>}
                       <p className="mt-2 text-muted-foreground text-xs">
                         Revision {row.revision} · Updated {date(row.updated_at)} ·{" "}
-                        <span className="font-mono">{row.id.slice(0, 8)}</span>
+                        <bdi className="font-mono">{row.id}</bdi>
                       </p>
                     </div>
                     <ChevronRight aria-hidden className="size-4 shrink-0" />
@@ -481,18 +493,18 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
             )}
           </div>
           {(!!records.next_cursor || !!cursors.length) && (
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="mr-auto text-muted-foreground">
                 Page {cursors.length + 1}
                 {records.next_cursor ? " · More cases available" : ""}
               </span>
-              <Button variant="outline" disabled={busy || !cursors.length} onClick={() => load(cursors.slice(0, -1))}>
+              <Button variant="outline" disabled={busy || !cursors.length} onClick={() => changePage(cursors.slice(0, -1))}>
                 Previous
               </Button>
               <Button
                 variant="outline"
                 disabled={busy || !records.next_cursor}
-                onClick={() => records.next_cursor && load([...cursors, records.next_cursor])}
+                onClick={() => records.next_cursor && changePage([...cursors, records.next_cursor])}
               >
                 Next
               </Button>

@@ -34,6 +34,19 @@ function isFullBleed(pathname: string) {
   return normalized.startsWith("/function/tasks/");
 }
 
+export function WorkspaceSkipLink() {
+  const pathname = usePathname();
+  if (isFullBleed(pathname)) return null;
+  return (
+    <a
+      href="#workspace-content"
+      className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-background focus:p-3 focus:outline-2"
+    >
+      Skip to workspace
+    </a>
+  );
+}
+
 export function MainContent({ children }: { children: ReactNode }) {
   const currentUser = useCurrentUser();
   const pathname = usePathname();
@@ -56,9 +69,6 @@ export function MainContent({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <a href="#workspace-content" className="sr-only focus:not-sr-only focus:z-50 focus:bg-background focus:p-3">
-        Skip to workspace
-      </a>
       <header
         className={cn(
           "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",

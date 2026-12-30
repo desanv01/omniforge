@@ -256,6 +256,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const work = useWork(props);
   const { run, setMessage } = work;
   const [state, setState] = useState<Snapshot>();
+  const [refreshRequired, setRefreshRequired] = useState("");
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Results>();
@@ -269,7 +271,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const searchField = useRef<HTMLInputElement>(null);
   const returnPane = useRef<EvidencePane>("reader");
   const quickSwitch = useEffectEvent((event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
+    if (refreshRequired || !(event instanceof CustomEvent)) return;
     const name = event.detail;
     if (name === "report") switchPanel("review", "Review report and package");
     else if (name === "notes" || name === "review" || name === "detection" || name === "findings") switchPanel(name);
@@ -279,13 +281,17 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     return () => window.removeEventListener("omniforge:case-section", quickSwitch);
   }, []);
   useLayoutEffect(() => {
+    if (refreshRequired && !work.busy) {
+      refreshButton.current?.focus();
+      return;
+    }
     if (!restoreFocus.current || work.busy || passage) return;
     restoreFocus.current = false;
     const source = trigger.current;
     trigger.current = null;
     if (source?.isConnected && !source.matches(":disabled") && source.getClientRects().length) source.focus();
     else searchField.current?.focus();
-  }, [work.busy, passage]);
+  }, [work.busy, passage, refreshRequired]);
   const load = useCallback(
     () =>
       run("Checking case and citations…", async (api) => {
@@ -293,6 +299,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         const current = await snapshot(api, id);
         if (api.signal.aborted) return;
         setState(current);
+        setRefreshRequired("");
         setPending("");
         setPassage((previous) =>
           previous &&
@@ -336,6 +343,17 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
         : undefined,
   });
 
+  if (refreshRequired)
+    return (
+      <div ref={root} className="space-y-4" data-case-dirty={dirty}>
+        <Back />
+        <p role="status">{refreshRequired} Refresh this case before continuing with the latest revision.</p>
+        <Feedback work={work} />
+        <Button ref={refreshButton} variant="outline" disabled={busy} onClick={load}>
+          Refresh case
+        </Button>
+      </div>
+    );
   if (!state)
     return (
       <div className="space-y-4">
@@ -483,11 +501,20 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       setDraft(undefined);
       setPassage(undefined);
       setPending("");
-      setState((prev) => prev && { ...prev, notes: [saved, ...prev.notes.filter((n) => n.id !== saved.id)] });
-      const fresh = await snapshot(api, id);
+      const outcome = saved.resolved ? "Note saved." : "Note saved with an unresolved citation.";
+      let fresh: Snapshot;
+      try {
+        fresh = await snapshot(api, id);
+      } catch (error) {
+        if (api.signal.aborted || (error instanceof CaseError && [401, 403, 404].includes(error.status))) throw error;
+        // A durable save advances the case revision. A partial refresh must
+        // never enable writes against the previously loaded snapshot.
+        setRefreshRequired(outcome);
+        throw new CaseError("The case could not be refreshed. Use Refresh case to check the latest notes.");
+      }
       if (api.signal.aborted) return;
       setState(fresh);
-      setMessage(saved.resolved ? "Note saved." : "Note saved with an unresolved citation.");
+      setMessage(outcome);
       if (saved.resolved && !document.hidden && !root.current?.closest("[hidden]")) confirmed?.();
     });
   }
@@ -499,7 +526,9 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     if (tool) return switchPanel(tool);
     if (value === "detection" || value === "investigate") return switchPanel(value);
     if (value === "sources" || value === "reader" || value === "timeline") {
-      if (switchPanel("notes")) setPane(value);
+      if (!switchPanel("notes")) return;
+      if (value === "timeline") setInspector(true);
+      setPane(value);
     }
   }
   let section: string = pane;
@@ -804,7 +833,10 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                   variant="ghost"
                   aria-expanded={inspector}
                   aria-controls="case-note-timeline"
-                  onClick={() => setInspector(!inspector)}
+                  onClick={() => {
+                    if (inspector && pane === "timeline") setPane("reader");
+                    setInspector(!inspector);
+                  }}
                 >
                   {inspector ? "Hide notes" : "Show notes"} · {notes.length}
                 </Button>
@@ -812,6 +844,11 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
               <div
                 className={styles.grid}
                 data-inspector={inspector}
+                onFocusCapture={(event) => {
+                  // A resize to one column must keep the active editor or list visible.
+                  const active = event.target.closest<HTMLElement>("[data-pane]")?.dataset.pane;
+                  if (active === "sources" || active === "reader" || active === "timeline") setPane(active);
+                }}
                 style={{ "--source-width": `${sourceWidth}%` } as CSSProperties}
               >
                 <div data-pane="sources" data-inactive={pane !== "sources"}>
@@ -1018,6 +1055,13 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                               }}
                             />
                           </label>
+                          {draft && (
+                            <p className="text-muted-foreground text-xs">
+                              {receipt
+                                ? "Check whether the note was saved before leaving. Closing clears the local draft."
+                                : "Unsaved draft · Keep this window open until you save or discard it."}
+                            </p>
+                          )}
                           <div className="flex flex-wrap justify-end gap-2">
                             <Button disabled={busy} type="button" variant="ghost" onClick={discard}>
                               {draft ? "Discard draft" : "Close passage"}

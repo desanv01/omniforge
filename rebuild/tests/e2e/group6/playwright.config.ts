@@ -22,7 +22,7 @@ if (
 
 export default defineConfig({
   testDir: ".",
-  testMatch: ["release.spec.ts", "draft.spec.ts", "navigation.spec.ts"],
+  testMatch: ["release.spec.ts", "draft.spec.ts", "navigation.spec.ts", "readiness.spec.ts", "appearance.spec.ts", "reflow.spec.ts"],
   outputDir: join(root, "group6-browser-" + randomUUID()),
   workers: 1,
   retries: 0,

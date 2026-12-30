@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from infra.core import workbench_desktop as desktop
+from infra.core import personal, workbench_backup, workbench_desktop as desktop
 from infra.core.install_profile import ProfileError, need
 
 ROOT = Path("C:/synthetic/workbench")
@@ -84,8 +84,8 @@ class Launcher(TestCase):
         self.enterContext(patch.object(desktop.profile, "node", return_value=self.metadata))
         self.enterContext(patch.object(Path, "exists", side_effect=lambda: self.pending))
         self.enterContext(patch.object(Path, "is_symlink", return_value=False))
-        self.root_check = self.enterContext(patch.object(desktop.workbench_backup, "_profile", return_value=self.ids))
-        self.app = self.enterContext(patch.object(desktop.personal, "application", side_effect=self.managed))
+        self.root_check = self.enterContext(patch.object(workbench_backup, "_profile", return_value=self.ids))
+        self.app = self.enterContext(patch.object(personal, "application", side_effect=self.managed))
         self.enterContext(patch.object(desktop.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True))
         self.spawn = self.enterContext(patch.object(desktop.subprocess, "Popen", return_value=self.child))
         self.pause = self.enterContext(patch.object(desktop.time, "sleep"))

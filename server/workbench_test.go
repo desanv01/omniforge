@@ -172,6 +172,37 @@ func TestWorkbenchPairedStatus(t *testing.T) {
 	serveOwner(t, h, ownerRequest("POST", "/api/auth/login", testLogin, nil), 503)
 }
 
+func TestWorkbenchTimingEnvelope(t *testing.T) {
+	s := workbenchFixture(t)
+	h := s.Handler()
+	cookie, meta := offlineSignIn(t, h, s.owner.cookieName())
+	valid := "core;dur=19.00, sql;dur=1.00, history;dur=2.11, history_connect;dur=0.21, " +
+		"dispatch;dur=1.23, admission;dur=1.12, owner;dur=1.00, status_queue;dur=0.03, " +
+		"health_queue;dur=0.11, history_queue;dur=1.32, health_db;dur=4.53, free_space;dur=0.01, " +
+		"proof;dur=0.01, status_projection;dur=1.45, queries;desc=\"5\""
+	for _, tc := range []struct {
+		values []string
+		want   string
+	}{
+		{[]string{valid}, valid},
+		{[]string{valid, valid}, ""},
+		{[]string{strings.Repeat(valid, 7)}, ""},
+		{[]string{strings.Replace(valid, "sql;", "private;", 1)}, ""},
+		{[]string{strings.Replace(valid, "1.00", "NaN", 1)}, ""},
+		{[]string{strings.Replace(valid, "1.00", "1.00;desc=private", 1)}, ""},
+		{[]string{strings.Replace(valid, "proof;", "sql;", 1)}, ""},
+	} {
+		s.owner.pair.client.Transport = defenseTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Header: http.Header{"Server-Timing": tc.values},
+				ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})
+		w := serveOwner(t, h, generationRequest("GET", workbenchStatusPath, "", cookie, meta), 200)
+		if w.Body.String() != "{}" || w.Header().Get("Server-Timing") != tc.want {
+			t.Fatal("incorrect timing or payload")
+		}
+	}
+}
+
 func TestWorkbenchWithholdsInvalidStatus(t *testing.T) {
 	s := workbenchFixture(t)
 	h := s.Handler()

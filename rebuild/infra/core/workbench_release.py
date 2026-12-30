@@ -3,13 +3,14 @@ import time
 
 LAUNCH_STARTED = time.monotonic()
 
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from importlib import import_module
 import json
 import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,13 +23,18 @@ INVALID = "Release files changed or unavailable. Keep the profile stopped and re
 
 
 def digest(path):
-    if not path.is_file() or path.resolve() != path or path.stat().st_nlink != 1:
-        raise SystemExit(INVALID)
-    with path.open("rb") as file:
-        h = sha256()
-        for piece in iter(lambda: file.read(1 << 20), b""):
-            h.update(piece)
-        return h.hexdigest()
+    try:
+        # Refuse devices before opening. Validate type and link count again
+        # on the same handle whose bytes are hashed.
+        if not path.is_file() or path.resolve(strict=True) != path:
+            raise SystemExit(INVALID)
+        with path.open("rb") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise SystemExit(INVALID)
+            return file_digest(file, "sha256").hexdigest()
+    except OSError:
+        raise SystemExit(INVALID) from None
 
 
 def manifest():
@@ -69,10 +75,22 @@ def check_runtime(desktop):
     with ThreadPoolExecutor(max_workers=4) as pool:
         for _ in pool.map(verify_file, files.items()):
             pass
-    for item in CORE.rglob("*"):
-        if item.suffix.lower() in (".py", ".pyc", ".pyd", ".pth", ".dll", ".exe", ".zip") and (
-                item.relative_to(HERE).as_posix() not in files):
+    # A single traversal, including hidden directories. Never silently skip
+    # an unreadable subtree or follow a redirected runtime directory.
+    pending = [CORE]
+    while pending:
+        folder = pending.pop()
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise SystemExit(INVALID)
+        with os.scandir(folder) as entries:
+            for item in entries:
+                if item.is_dir(follow_symlinks=False):
+                    pending.append(Path(item.path))
+                elif item.is_symlink() or (
+                        item.name.lower().endswith((".py", ".pyc", ".pyd", ".pth", ".dll", ".exe", ".zip"))
+                        and Path(item.path).relative_to(HERE).as_posix() not in files):
+                    raise SystemExit(INVALID)
 
 
 def install(root, binary, ports):
@@ -90,6 +108,24 @@ def install(root, binary, ports):
 def confirm_backup():
     print("Space for a full backup and local recovery is not assured. Keep the original.")
     return input("Type BACKUP to create an unverified archive anyway > ") == "BACKUP"
+
+
+def _prepare_services():
+    """Load the profile dependencies and establish the one-way offline policy."""
+    from infra.core.install_profile import ProfileError
+    started = time.monotonic()
+    try:
+        from infra.core import personal, workbench_backup
+        from services.api.review import example
+        example.hold_for_personal_release()
+    except Exception:
+        raise ProfileError("service_modules_unavailable") from None
+    return personal, workbench_backup, time.monotonic() - started
+
+
+def _after_hold(preparing):
+    preparing.result()
+    return _load_services()
 
 
 def _load_services():
@@ -116,9 +152,11 @@ def run():
         raise SystemExit("Select one Workbench launcher.")
     mode = sys.argv[1]
     started = time.monotonic()
+    cpu = time.process_time()
     print(f"Python launcher initialized in {started-LAUNCH_STARTED:.3f} s. Checking release files.", flush=True)
     check_runtime(mode in ("desktop", "verify"))
-    print(f"Runtime verified in {time.monotonic()-started:.3f} s", flush=True)
+    print(f"Runtime verified in {time.monotonic()-started:.3f} s "
+          f"(launcher CPU {time.process_time()-cpu:.3f} s)", flush=True)
     if mode == "verify":
         print("Pinned Workbench files match. No profile was opened.")
         return 0
@@ -126,26 +164,25 @@ def run():
     os.chdir(CORE)
     sys.path.append(str(CORE / ".venv/Lib/site-packages"))
     sys.path.insert(0, str(CORE))
-    from infra.core import install_profile as profile, personal, workbench_backup as backup
-    # All three interactive entry points share this process. Keep passive
-    # reading and cleanup available without admitting a new observation.
-    from services.api.review import example
-    example.hold_for_personal_release()
+    from infra.core import install_profile as profile
+    primary_start = mode in ("browser", "desktop")
+    if not primary_start:
+        personal, backup, _ = _prepare_services()
+        from infra.core import personal_rehearsal as controls, recovery_target
     ports = profile.WindowsPorts()
     home = Path(os.environ["LOCALAPPDATA"])
     profile.need(home.is_absolute() and len(home.drive) == 2, "invalid_root")
-    backup._local(home)
+    profile.local(home)
     profile.node(home, directory=True)
     primary = home / "OmniForge-Personal-6"
-    from infra.core import personal_rehearsal as controls, recovery_target
 
     def select(allow_primary):
         label = "Primary or recovery ID" if allow_primary else "Recovery ID"
         key = input(label + " (keep the volume prefix for alternate copies) > ").strip()
         return recovery_target.select(home, key, primary=allow_primary)
     folder = home / "OmniForge-Personal-6-Backups"
-    backup._local(primary)
-    backup._local(folder)
+    profile.local(primary)
+    profile.local(folder)
     print(f"Launcher modules and local profile location verified in {time.monotonic()-start:.3f} s", flush=True)
     if mode == "diagnose":
         print("Browser installation unverified. Desktop viewer", "present" if VIEWER.exists() else "absent")
@@ -203,23 +240,32 @@ def run():
             print("Verified independent restore. Choose recovery from OmniForge.cmd for a fresh sign-in.")
         return 0
     root = select(False) if mode == "recovery" else primary
-    backup._local(root)
+    profile.local(root)
     with ThreadPoolExecutor(max_workers=1) as pool:
         return _interactive(root, ports, mode, pool)
 
 
 def _interactive(root, ports, mode, pool):
-    from infra.core import install_profile as profile, personal, personal_rehearsal as controls
-    from infra.core import workbench_backup as backup, workbench_desktop
+    from infra.core import install_profile as profile, personal_rehearsal as controls, workbench_desktop
     # Serialize setup before a profile lock even exists. Release this short
     # claim before the viewer's own session/focus protocol takes over.
     with workbench_desktop._Windows().claim("Preparation") as first:
         profile.need(first, "startup_in_progress")
         print("Checking the pinned engine and storage while loading local services", flush=True)
         start = time.monotonic()
-        loading = pool.submit(_load_services)
+        # Keep SQLAlchemy/FastAPI imports on one worker. The independent
+        # space check only needs the standard library. No profile operation
+        # or service import can pass a failed policy installation.
+        cpu = time.process_time()
+        preparing = pool.submit(_prepare_services)
+        loading = pool.submit(_after_hold, preparing)
         controls.reserve(root.parent, ports, mode=mode)
         print(f"Engine and storage checked in {time.monotonic()-start:.3f} s", flush=True)
+        waiting = time.monotonic()
+        personal, backup, elapsed = preparing.result()
+        print(f"Profile modules and offline hold ready in {elapsed:.3f} s (overlapping). "
+              f"Final wait {time.monotonic()-waiting:.3f} s. "
+              f"Launcher CPU during checks {time.process_time()-cpu:.3f} s.", flush=True)
         if loading.done():
             loading.result()  # Fail early if the parallel check already failed.
         if not root.exists():

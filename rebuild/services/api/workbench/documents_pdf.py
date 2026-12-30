@@ -110,6 +110,12 @@ def _parse(on_count=None, deadline=None):
             return "time_limit", []
         pages, total = [], 0
         for page in reader.pages:
+            # The parent watchdog is the last resort. Do not start another
+            # page after a long extraction exhausts this worker's budget.
+            if deadline is not None and perf_counter_ns() >= deadline:
+                return "time_limit", []
+            if len(pages) >= count:
+                return "unreadable", []
             # A successfully read blank page is distinct from a parser failure.
             # Never allow a later page error to publish an earlier prefix.
             text = page.extract_text()
@@ -119,7 +125,7 @@ def _parse(on_count=None, deadline=None):
             if _CONTROLS.search(text):
                 return "unreadable", []
             pages.append(text)
-        return ("ready", pages) if pages else ("unreadable", [])
+        return ("ready", pages) if pages and len(pages) == count else ("unreadable", [])
     except MemoryError:
         return "memory_limit", []
     except RecursionError:
@@ -159,7 +165,8 @@ def _decode(output, termination, times):
     # The final marker follows the flushed JSON. An interrupted write cannot
     # manufacture it from page text (JSON escapes literal line breaks).
     payload, marker, ended = output[offset:].rpartition(b"\nexit=")
-    if marker and 0 < len(ended) <= 20 and ended.isdigit():
+    complete = marker and 0 < len(ended) <= 20 and ended.isdigit()
+    if complete:
         times["exit"] = int(ended)
     else:
         payload = output[offset:]
@@ -168,7 +175,7 @@ def _decode(output, termination, times):
         return termination, [], count
     try:
         code, pages = json.loads(payload)
-        if (code == "ready" and type(pages) is list and 0 < len(pages) == count
+        if (complete and code == "ready" and type(pages) is list and 0 < len(pages) == count
                 and all(type(p) is str and not _CONTROLS.search(p) for p in pages)
                 and sum(len(p.encode()) for p in pages) <= MAX_BYTES):
             return code, pages, count

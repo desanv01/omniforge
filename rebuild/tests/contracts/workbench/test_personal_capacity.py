@@ -19,7 +19,7 @@ class Capacity(unittest.TestCase):
     def reserve(self, mode, windows, engine):
         ports = SimpleNamespace(docker_call=lambda _: f"dev 0 0 {engine // 1024} 0 /".encode())
         image = dict(Id=profile.IMAGE, Os="linux", Architecture="amd64")
-        with patch.object(controls.backup, "_local"), patch.object(profile, "node"), \
+        with patch.object(profile, "local"), patch.object(profile, "node"), \
                 patch.object(profile, "one", return_value=image), \
                 patch.object(controls.shutil, "disk_usage", return_value=SimpleNamespace(free=windows)):
             return controls.reserve(Path("."), ports, mode=mode)

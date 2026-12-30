@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -8,15 +8,20 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 
 const exercise = "Workbench training\nReview ready\n";
 const edited = "Review ready checked";
+const result = "Workbench training\n" + edited + "\n";
+const sha = (content: string) => createHash("sha256").update(content).digest("hex");
 const start = /^http:\/\/ide-[a-f0-9]{32}\.localhost:[1-9][0-9]{3,4}\/start$/;
+const scenario = process.env.OF_GROUP5_IDE_CASE;
 
-test("the detached IDE publishes one reviewed training change and the Source editor rolls it back", async ({
-  page,
-  baseURL,
-  context,
-}) => {
+const title = scenario === "dirty-cancel"
+  ? "an unsaved detached edit cannot be previewed and closing discards it on the same lease"
+  : "the detached IDE publishes one reviewed training change and the Source editor rolls it back";
+
+test(title, async ({ page, baseURL, context }) => {
   const profile = process.env.OF_GROUP5_IDE;
   if (profile !== "running" && profile !== "unavailable") throw new Error("Disposable IDE profile required.");
+  if (scenario !== undefined && (scenario !== "dirty-cancel" || profile !== "running"))
+    throw new Error("The dirty-cancel scenario requires a running disposable IDE.");
   const root = process.env.OF_GROUP5_DIR;
   const password = process.env.OF_GROUP5_PASSWORD;
   if (
@@ -106,6 +111,7 @@ test("the detached IDE publishes one reviewed training change and the Source edi
   const local = async (name: string) => panel.getByRole("button", { name, exact: true }).click();
   await local("Preview IDE permissions");
   await expect(panel).toContainText("Lease · planned");
+  const lease = await panel.getByText(/^Lease ID [a-f0-9-]{36}$/).innerText();
   await expect(panel).toContainText("Approved extensions · none");
   await expect(button(page, "Start trusted IDE")).toBeDisabled();
   await expect(panel.locator("pre")).toHaveText(exercise);
@@ -169,34 +175,85 @@ test("the detached IDE publishes one reviewed training change and the Source edi
   ).toBeVisible();
   await editor.click();
   await expect(trust).toBeHidden();
+  const tab = guest.locator(".tabs-container .tab.active").filter({ hasText: "training.txt" });
+  await expect(tab).toBeVisible();
+  await expect(tab).toHaveClass(/\bdirty\b/);
+  const prepare = button(page, "Prepare copy");
+  const backToSource = async () => {
+    await guest.close({ runBeforeUnload: false });
+    await local("Back to Source");
+    const open = button(page, "Open member");
+    await expect(prepare.or(open).first()).toBeVisible();
+    if (!(await prepare.isVisible())) await open.click();
+    await expect(prepare).toBeEnabled();
+  };
+  if (scenario === "dirty-cancel") {
+    await page.bringToFront();
+    await local("Refresh IDE status");
+    await expect(panel).toContainText("Lease · running");
+    await expect(panel).toContainText(lease);
+    await expect(panel).toContainText("Wait for the unsaved indicator");
+    await local("Preview IDE changes");
+    await expect(panel).toContainText("No valid change was verified.");
+    await expect(button(page, "Publish reviewed copy")).toHaveCount(0);
+    await local("Refresh IDE status");
+    await expect(panel).toContainText("Lease · running");
+    await expect(panel).toContainText(lease);
+    await local("Close guest");
+    await expect(panel).toContainText("discard any unpublished changes?");
+    await local("Cancel");
+    await expect(tab).toHaveClass(/\bdirty\b/);
+    await local("Close guest");
+    await local("Confirm close");
+    await expect(panel).toContainText(/Lease · (closed|cleanup pending)/, { timeout: 30000 });
+    await expect(panel).toContainText(lease);
+    if (await panel.getByText("Lease · cleanup pending", { exact: true }).isVisible()) {
+      await expect(panel).toContainText("Cleanup is incomplete.");
+      await expect(button(page, "Confirm reconciliation")).toHaveCount(0);
+      await local("Reconcile lease");
+      await local("Confirm reconciliation");
+    }
+    await expect(panel).toContainText("Lease · closed", { timeout: 30000 });
+    await expect(panel).toContainText(lease);
+    await expect(panel).toContainText("The original is unchanged.");
+    await expect(button(page, "Publish reviewed copy")).toHaveCount(0);
+    await backToSource();
+    await expect(button(page, "Open revision 1")).toHaveCount(0);
+    await prepare.click();
+    await expect(page.getByLabel("Edited source")).toHaveValue(exercise);
+    expect(submissions).toBe(1);
+    expect(errors).toBe(0);
+    return;
+  }
   await guest.keyboard.press("Control+s");
+  await expect(tab).toBeVisible();
   await expect(guest.locator(".tabs-container .tab.dirty")).toHaveCount(0);
   await page.bringToFront();
   await local("Refresh IDE status");
   await expect(panel).toContainText("Lease · running");
+  await expect(panel).toContainText(lease);
   await expect(button(page, "Open editor tab")).toHaveCount(0);
   await local("Preview IDE changes");
   const preview = panel.getByRole("region", { name: "IDE change preview" });
   await expect(preview.locator("pre")).toHaveText(["Review ready", edited]);
+  await expect(preview).toContainText("Result SHA-256 " + sha(result));
   await expect(button(page, "Publish reviewed copy")).toBeDisabled();
   await preview.getByRole("checkbox", { name: /I reviewed this exact change/ }).check();
   await local("Publish reviewed copy");
   await expect(panel).toContainText("Lease · published", { timeout: 30000 });
+  await expect(panel).toContainText(lease);
   await expect(panel).toContainText("Review copy saved");
-  await guest.close({ runBeforeUnload: false });
-  await local("Back to Source");
-  const prepare = button(page, "Prepare copy");
-  const open = button(page, "Open member");
-  await expect(prepare.or(open).first()).toBeVisible();
-  if (!(await prepare.isVisible())) await open.click();
-  await expect(button(page, "Open revision 1")).toBeVisible();
+  await backToSource();
+  const revision = (n: number) => page.getByRole("region", { name: "Reversible copies" })
+    .getByRole("listitem").filter({ has: button(page, "Open revision " + n) });
+  await expect(revision(1)).toContainText("SHA-256 " + sha(result));
   await prepare.click();
-  await expect(page.getByLabel("Edited source")).toHaveValue("Workbench training\n" + edited + "\n");
+  await expect(page.getByLabel("Edited source")).toHaveValue(result);
   await page.getByLabel("Change reason").fill("Restore the fixed training example.");
   await page.getByLabel("Rollback target").selectOption({ label: "Original member" });
   await click("Preview rollback");
   await click("Confirm rollback");
-  await expect(button(page, "Open revision 2")).toBeVisible();
+  await expect(revision(2)).toContainText("SHA-256 " + sha(exercise));
   await prepare.click();
   await expect(page.getByLabel("Edited source")).toHaveValue(exercise);
   expect(submissions).toBe(1);

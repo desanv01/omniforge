@@ -7,7 +7,7 @@ import secrets
 import shutil
 from uuid import uuid4
 
-from infra.core import install_profile as profile, workbench_backup as backup, workbench_backup_stream as stream
+from infra.core import install_profile as profile, workbench_backup_stream as stream
 from infra.core.install_profile import need
 
 SCOPE = b"OmniForge-Personal-6-Synthetic\n"
@@ -49,7 +49,7 @@ def capacity_report(free, mode):
 
 def reserve(home, ports, *, mode, preview=False):
     """Never count deletion of the original. Show backup and restore separately."""
-    backup._local(home)
+    profile.local(home)
     profile.node(home, directory=True)
     image = profile.one(ports, ["image", "inspect", profile.IMAGE])
     need(image["Id"] == profile.IMAGE and image["Os"] == "linux" and image["Architecture"] == "amd64",
@@ -111,6 +111,7 @@ def _claims(ids, scope):
 
 
 def comparison(root, ports, scope):
+    from infra.core import workbench_backup as backup
     if not os.path.lexists(root / MARKER):
         return None
     body = stream.unprotect(profile.read(root, MARKER, ports))
@@ -159,7 +160,7 @@ def _sample(folder, *, pause, resume):
 
 def rehearse(root, ports, *, pause=False, resume=False, operation=None):
     from uuid import UUID
-    from infra.core import personal, workbench_backup_db as stores
+    from infra.core import personal, workbench_backup as backup, workbench_backup_db as stores
     from services.api import db
     from services.api.workbench import access
     from services.api.workbench.release import Counts

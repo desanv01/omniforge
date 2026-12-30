@@ -226,11 +226,14 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           onCloseAutoFocus={(event) => {
-            const opener = mobileOpener.current
+            const previous = mobileOpener.current
+            const opener = previous?.isConnected && previous.getClientRects().length && !previous.matches(":disabled")
+              ? previous : document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
             mobileOpener.current = null
             if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || document.activeElement.closest('[data-mobile="true"]'))) {
               event.preventDefault()
               opener.focus({ preventScroll: true })
+              if (document.activeElement === opener) opener.scrollIntoView({ block: "nearest", inline: "nearest" })
             }
           }}
           showCloseButton={false}

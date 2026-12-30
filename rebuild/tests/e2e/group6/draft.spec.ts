@@ -346,3 +346,33 @@ test("an absent operation after a competing save permits explicit review before 
   expect(new Set(keys).size).toBe(2);
   expect(errors).toEqual([]);
 });
+
+test("a confirmed save gates stale revisions until a complete case refresh succeeds", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  const text = "Refresh check " + randomUUID();
+  await createTrainingDraft(page, text);
+  let writes = 0;
+  let failures = 0;
+  await page.route((url) => url.origin === baseURL && /^\/api\/v1\/cases\/[^/]+\/notes$/.test(url.pathname), async (route) => {
+    if (route.request().method() === "POST") writes++;
+    if (writes && route.request().method() === "GET" && failures < 2) {
+      failures++;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.fallback();
+  });
+  await button(page, "Save note").click();
+  const refresh = button(page, "Refresh case");
+  for (const count of [1, 2]) {
+    await expect.poll(() => failures).toBe(count);
+    await expect(page.getByText(/Note saved\. Refresh this case/)).toBeVisible();
+    await expect(refresh).toBeFocused();
+    await expect(page.locator("#evidence-files")).toHaveCount(0);
+    await expect(button(page, "Save note")).toHaveCount(0);
+    await refresh.press("Enter");
+  }
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  await expect(page.locator("#evidence-files")).toBeAttached();
+  expect(writes).toBe(1);
+  expect(errors).toEqual([]);
+});

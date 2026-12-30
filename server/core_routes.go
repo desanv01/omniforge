@@ -7,12 +7,41 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 )
+
+// Match the request-local labels from workbench/measure.py. No free-form
+// descriptions, identifiers, raw queries or multiple headers cross this proxy.
+var workbenchDuration = regexp.MustCompile(`^(core|sql|dispatch|admission|owner|projection|checkout|workspace|workspace_final|workspace_queue|owner_final|storage|health_queue|health_db|health_folders|free_space|proof|history_queue|history|history_connect|history_query|status_queue|status_projection|metadata|range_grant|range_file|range_digest|range_final|exposure|sql_scope|sql_principal|sql_schema|sql_grant|sql_exposure|sql_other);dur=[0-9]{1,9}\.[0-9]{2}$`)
+var workbenchCount = regexp.MustCompile(`^queries;desc="[0-9]{1,9}"$`)
+
+func workbenchTiming(header http.Header) string {
+	values := header.Values("Server-Timing")
+	if len(values) != 1 || len(values[0]) > 1536 {
+		return ""
+	}
+	fields := strings.Split(values[0], ", ")
+	if len(fields) < 3 || !workbenchCount.MatchString(fields[len(fields)-1]) {
+		return ""
+	}
+	seen := make(map[string]bool)
+	for _, field := range fields[:len(fields)-1] {
+		label, _, _ := strings.Cut(field, ";")
+		if seen[label] || !workbenchDuration.MatchString(field) {
+			return ""
+		}
+		seen[label] = true
+	}
+	if !seen["core"] || !seen["sql"] {
+		return ""
+	}
+	return values[0]
+}
 
 func defensePage(value string) bool {
 	n, err := strconv.Atoi(value)
@@ -328,7 +357,7 @@ func (s *Server) forwardCore(w http.ResponseWriter, r *http.Request, params url.
 		}
 	}
 	if s.owner.workbench && resp.StatusCode == http.StatusOK {
-		if timing := resp.Header.Get("Server-Timing"); len(timing) > 0 && len(timing) <= 256 {
+		if timing := workbenchTiming(resp.Header); timing != "" {
 			w.Header().Set("Server-Timing", timing)
 		}
 	}

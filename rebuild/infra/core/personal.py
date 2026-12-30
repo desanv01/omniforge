@@ -327,9 +327,12 @@ def _serve_core(root, session, ports, settings, principal, *, owner_port=None, a
                 runtime = ai_factory(current) if ai_factory else Runtime(FlashKeys(root, ports=ports), current)
         def history_ready():
             import psycopg
+            from services.api.workbench.measure import phase
             url = make_url(history_settings.database_url).set(drivername="postgresql")
-            with psycopg.connect(url.render_as_string(hide_password=False), connect_timeout=2,
-                                 options="-c statement_timeout=2000 -c default_transaction_read_only=on") as conn:
+            with phase("history_connect"):
+                connection = psycopg.connect(url.render_as_string(hide_password=False), connect_timeout=2,
+                                             options="-c statement_timeout=2000 -c default_transaction_read_only=on")
+            with connection as conn, phase("history_query"):
                 return conn.execute("SELECT 1").fetchone() == (1,)
 
         def comparison(scope):

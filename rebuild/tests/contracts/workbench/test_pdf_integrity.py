@@ -10,6 +10,46 @@ from tests.contracts.workbench.test_documents import training_pdf
 
 
 class PdfIntegrity(TestCase):
+    def test_only_a_complete_worker_reply_can_publish_text(self):
+        body = b'pages=1\n["ready",["prefix"]]'
+        for tail in (b"", b"\nexit=", b"\nexit=bad", b"\nexit=8\ntrailing"):
+            with self.subTest(tail=tail):
+                self.assertEqual(pdf._decode(body + tail, None, {}), ("extractor_unavailable", [], 1))
+        self.assertEqual(pdf._decode(body + b"\nexit=8", None, {}), ("ready", ["prefix"], 1))
+        self.assertEqual(pdf._decode(body + b"\nexit=8", "time_limit", {}), ("time_limit", [], 1))
+
+    def test_expired_between_pages_does_not_start_another_extraction(self):
+        reader = Mock(__version__=pdf.VERSION)
+        first, second = Mock(), Mock()
+        first.extract_text.return_value = "prefix"
+        reader.PdfReader.return_value = SimpleNamespace(is_encrypted=False, pages=[first, second])
+        with patch.object(pdf, "_bounded", return_value=True), \
+                patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf(2)))), \
+                patch.object(pdf.sys, "stdout", SimpleNamespace(buffer=BytesIO())), \
+                patch.dict(pdf.sys.modules, {"pypdf": reader}), \
+                patch.object(pdf, "perf_counter_ns", side_effect=[1, 2, 3, 4, 5]):
+            self.assertEqual(pdf._parse(deadline=5), ("time_limit", []))
+        first.extract_text.assert_called_once()
+        second.extract_text.assert_not_called()
+
+    def test_short_or_extra_page_iterator_never_publishes_a_prefix(self):
+        for claimed in (1, 3):
+            class Pages(list):
+                def __len__(self):
+                    return claimed
+
+            pages = Pages([Mock(), Mock()])
+            for page in pages:
+                page.extract_text.return_value = "valid"
+            reader = Mock(__version__=pdf.VERSION)
+            reader.PdfReader.return_value = SimpleNamespace(is_encrypted=False, pages=pages)
+            with self.subTest(claimed=claimed), patch.object(pdf, "_bounded", return_value=True), \
+                    patch.object(pdf.sys, "stdin", SimpleNamespace(buffer=BytesIO(training_pdf(2)))), \
+                    patch.dict(pdf.sys.modules, {"pypdf": reader}):
+                self.assertEqual(pdf._parse(), ("unreadable", []))
+            if claimed == 1:
+                pages[1].extract_text.assert_not_called()
+
     def test_page_exception_or_invalid_text_drops_every_page(self):
         for last in (ValueError("malformed"), "bad\0page", None):
             reader = Mock(__version__=pdf.VERSION)

@@ -31,7 +31,8 @@ from services.api.db import GROUP1_MIGRATION, MIGRATION, digest, engine_for, loc
 from services.api.errors import Problem, response
 from services.api.settings import Settings
 from packages.contracts.evidence.capture import parse_capture
-from services.api.evidence_access import bind_read_range
+from services.api.evidence_access import _verified_bytes, bind_read_range
+from services.api.workbench.measure import checkout, phase, scheduled
 from services.api.runs.routes import RunBindings, build_router
 from services.api.profiles.routes import ProfileBindings, build_router as profile_router
 from services.api.streams import PrincipalContext, StreamService
@@ -193,7 +194,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             result = await call_next(request)
             if workbench and result.status_code < 400 and hasattr(request.state, "workspace"):
                 from services.api.workbench import access
-                await run_in_threadpool(access.validate, app.state.engine, request.state.workspace)
+                def validate():
+                    with phase("workspace_final"):
+                        access.validate(app.state.engine, request.state.workspace)
+                await scheduled("workspace_queue", validate)
         except Problem as exc:
             result = response(request_id, exc.status, exc.code, exc.category, exc.message, exc.retryable)
         except SQLAlchemyError:
@@ -253,7 +257,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             if timing:
                 timing.principal = perf_counter()
         token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
-        with engine().connect() as conn:
+        with checkout(engine()) as conn:
             if integrated and migration_at(conn) != expected_migration:
                 raise Problem(503, "schema_unavailable", "storage", "Unexpected core schema")
             principal_id = conn.execute(text("SELECT id FROM principals WHERE token_hash=:hash"), {"hash": token_hash}).scalar_one_or_none()
@@ -270,7 +274,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 if workbench:
                     from services.api.workbench import access
                     request.state.workspace = app.state.workspace
-                    access.validate(engine(), request.state.workspace)
+                    with phase("workspace"):
+                        access.validate(engine(), request.state.workspace)
                 bindings = request.headers.getlist("x-omniforge-owner-binding")
 
                 def recheck():
@@ -283,7 +288,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                         from services.api.workbench.measure import current
                         timing = current.get()
                         if timing:
-                            timing.owner += perf_counter() - started
+                            elapsed = perf_counter() - started
+                            timing.owner += elapsed
+                            if timing.admitted:
+                                timing.add("owner_final", elapsed)
                             if not timing.admitted:
                                 timing.admitted = perf_counter()
 
@@ -293,9 +301,10 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 if workbench and request.scope["route"].name != "workbench_case" and (request.method in ("POST", "PUT", "PATCH") or
                                   request.scope["route"].name == "read_range"):
                     from services.api.workbench.health import writable
-                    if not writable(settings.artifact_root):
-                        raise Problem(503, "workbench_storage", "storage",
-                                      "Check evidence storage and free space before saving.")
+                    with phase("storage"):
+                        if not writable(settings.artifact_root):
+                            raise Problem(503, "workbench_storage", "storage",
+                                          "Check evidence storage and free space before saving.")
             return context
         event_principal = paired_principal
 
@@ -335,7 +344,7 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
         version = None
         if settings:
             try:
-                with engine().connect() as conn:
+                with phase("health_db"), checkout(engine()) as conn:
                     if runtime_engine is not None:
                         admitted = admit_runtime_connection(settings, runtime_engine, conn)
                     version = migration_at(conn)
@@ -348,7 +357,8 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
                 if runtime_engine is None:
                     raise
                 database = DependencyHealth(status="unavailable")
-            available = all((settings.artifact_root / name).is_dir() and os.access(settings.artifact_root / name, os.R_OK | os.W_OK) for name in ("staging", "blobs"))
+            with phase("health_folders"):
+                available = all((settings.artifact_root / name).is_dir() and os.access(settings.artifact_root / name, os.R_OK | os.W_OK) for name in ("staging", "blobs"))
             artifacts = DependencyHealth(status="ready" if available else "unavailable", ready=available)
         return Health(database=database, artifacts=artifacts,
                       provider=DependencyHealth(status="unverified"), scheduler=DependencyHealth(status="unverified"),
@@ -476,6 +486,19 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
             raise HTTPException(404)
         return dict(found)
 
+    def range_snapshot(conn, principal_id, association_id, *, lock=False):
+        # Bind the exact association, case revision and grant incarnation in
+        # one statement. Only the post-read snapshot holds locks until audit.
+        query = f"""SELECT origin.*, c.revision AS case_revision, g.review_epoch, g.can_write
+            FROM ({evidence.ASSOCIATION_SQL}) origin
+            JOIN cases c ON c.id=origin.case_id JOIN case_grants g ON g.case_id=c.id
+            WHERE origin.id=:id AND g.principal_id=:p"""
+        row = conn.execute(text(query + (" FOR SHARE" if lock else "")),
+                           {"id": association_id, "p": principal_id}).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404)
+        return dict(row)
+
     @app.get("/api/v1/cases/{case_id}/artifacts", response_model=ArtifactPage, operation_id="list_case_artifacts")
     def list_artifacts(case_id: UUID, principal_id=Depends(principal),
                        cursor: str | None = Query(default=None, max_length=100),
@@ -582,30 +605,46 @@ def create_app(settings=None, *, stream_policy=None, import_fixture_manifest=Non
 
     @app.get("/api/v1/artifacts/{association_id}", response_model=ArtifactAssociation, operation_id="get_artifact_association")
     def get_artifact(association_id: UUID, principal_id=Depends(principal)):
-        with engine().connect() as conn:
+        with phase("metadata"), checkout(engine()) as conn:
             return ArtifactAssociation.model_validate(permitted_association(conn, principal_id, association_id))
 
     @app.get("/api/v1/artifacts/{association_id}/ranges", response_class=Response, operation_id="read_artifact_range",
              responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
                               "headers": {name: {"schema": {"type": "string"}} for name in ("X-Artifact-SHA256", "X-Start-Byte", "X-End-Byte", "X-Total-Bytes")}}})
-    def read_range(association_id: UUID, context=Depends(event_principal if integrated else principal), start_byte: int = Query(ge=0), end_byte: int = Query(gt=0)):
+    def read_range(association_id: UUID, context=Depends(event_principal if integrated else principal),
+                   start_byte: int = Query(ge=0), end_byte: int = Query(gt=0), request: Request = None):
         principal_id = context.principal_id if integrated else context
-        with engine().connect() as conn:
-            item = permitted_association(conn, principal_id, association_id)
-        read = bind_read_range(engine(), settings.artifact_root, principal_id, item["case_id"])
-        data = read(association_id, item["sha256"], start_byte, end_byte)
+        with phase("range_grant"), checkout(engine()) as conn:
+            lookup = range_snapshot if workbench else permitted_association
+            item = lookup(conn, principal_id, association_id)
+        if workbench:
+            from services.api.workbench.measure import current
+            with phase("range_file"):
+                data = _verified_bytes(settings.artifact_root, item, item["sha256"], start_byte, end_byte,
+                                       timing=current.get())
+            request.state.check_defense_owner()
+        else:
+            read = bind_read_range(engine(), settings.artifact_root, principal_id, item["case_id"])
+            data = read(association_id, item["sha256"], start_byte, end_byte)
         if integrated:
-            with engine().begin() as conn:
+            with phase("range_final"), engine().begin() as conn:
                 case_restore.current_case(conn, context, item["case_id"])
-                if permitted_association(conn, principal_id, association_id) != item:
+                latest = (range_snapshot(conn, principal_id, association_id, lock=True) if workbench else
+                          permitted_association(conn, principal_id, association_id))
+                if latest != item:
                     raise Problem(409, "evidence_changed", "conflict", "Evidence changed during the read")
                 if defense:
                     # A label may be visible in any byte range, including a
                     # correction opened without saving it. Audit the whole
                     # source before release under the existing case lock.
-                    conn.execute(text("""INSERT INTO defense_exposures(case_id,sha256,first_action)
-                        VALUES (:case,:source,'range_read') ON CONFLICT DO NOTHING"""),
-                        {"case": item["case_id"], "source": item["sha256"]})
+                    with phase("exposure"):
+                        conn.execute(text("""INSERT INTO defense_exposures(case_id,sha256,first_action)
+                            VALUES (:case,:source,'range_read') ON CONFLICT DO NOTHING"""),
+                            {"case": item["case_id"], "source": item["sha256"]})
+                    if workbench:
+                        # The transaction may have waited for a lock after the file read.
+                        # Roll back its audit entry if the session ended during that wait.
+                        request.state.check_defense_owner()
         return Response(data, media_type="application/octet-stream", headers={
             "X-Artifact-SHA256": item["sha256"], "X-Start-Byte": str(start_byte),
             "X-End-Byte": str(end_byte), "X-Total-Bytes": str(item["bytes"]),
