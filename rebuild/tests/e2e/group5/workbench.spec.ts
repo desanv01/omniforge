@@ -131,7 +131,20 @@ test("Workbench checks local health, saves the second citation and reopens it af
     const prior = JSON.parse(await readFile(receipt, "utf8"));
     expect(prior).toMatchObject({ id: reopen, start_byte: start, end_byte: end });
     association = prior.association_id;
-    await page.locator('a[href="/cases/?source=core&id=' + reopen + '"]').press("Enter");
+    // The saved case may no longer be on the first page of a shared test profile.
+    const target = page.locator('a[href="/cases/?source=core&id=' + reopen + '"]');
+    const next = button(page, "Next");
+    await page.getByRole("heading", { name: "Case library", exact: true }).waitFor();
+    await page.locator('a[href^="/cases/?source=core&id="]').first().waitFor();
+    for (let number = 2; !(await target.count()) && (await next.isVisible()); number++) {
+      if (!(await next.isEnabled())) break;
+      await next.press("Enter");
+      await expect(next.locator("..").locator("span")).toHaveText(
+        new RegExp("^Page " + number + "(?: · More cases available)?$"),
+      );
+    }
+    await expect(target).toHaveCount(1);
+    await target.press("Enter");
   } else {
     await button(page, "New case").click();
     await page.locator("#case-title").fill("Workbench training " + randomUUID());
