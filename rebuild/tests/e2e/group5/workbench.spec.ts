@@ -112,11 +112,18 @@ test("Workbench checks local health, saves the second citation and reopens it af
   await button(page, "Check again").click();
   await expect(health).toContainText("Fixture capacity exhausted.");
   await expect(open).toHaveCount(0);
+  const tools = health.locator("summary").filter({ hasText: "Tools and integrations" });
+  const disconnected = health.getByText("Fixture IDE disconnected.", { exact: false });
+  // A health refresh preserves the user's expanded section, even on refusal.
+  await expect(disconnected).toBeVisible();
   blocked = false;
   await button(page, "Check again").click();
   await expect(open).toBeVisible();
-  await health.getByText("Tools and integrations").press("Enter");
-  await expect(health.getByText("Fixture IDE disconnected.", { exact: false })).toBeVisible();
+  await expect(disconnected).toBeVisible();
+  await tools.press("Enter");
+  await expect(disconnected).toBeHidden();
+  await tools.press("Enter");
+  await expect(disconnected).toBeVisible();
   await open.press("Enter");
   let association: string;
   if (reopen) {
