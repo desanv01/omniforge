@@ -1,12 +1,11 @@
 import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { size } from "@/features/cases/common";
 
 import { compareExchanges, type Exchange, filters, type Session } from "./browser-data";
-import { type Selection, selectBytes } from "./passages";
+import { PassageText } from "./passage-text";
+import type { Selection } from "./passages";
 
 function Omitted({ codes }: { codes: string[] }) {
   if (!codes.length) return null;
@@ -18,53 +17,13 @@ function Omitted({ codes }: { codes: string[] }) {
 }
 
 function TextPassage({ text, exact }: { text: string; exact: boolean }) {
-  const [query, setQuery] = useState("");
-  const [position, setPosition] = useState(-1);
   const [selected, setSelected] = useState<Selection>();
-  const normalized = text.replace(/\r\n?/g, "\n");
-  const next = normalized.indexOf(query, position + 1);
-  const match = next < 0 ? normalized.indexOf(query) : next;
   return (
     <div className="min-w-0 space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label="Find in passage"
-          className="min-w-0 flex-1 basis-44"
-          maxLength={256}
-          placeholder="Find exact text"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setPosition(-1);
-            setSelected(undefined);
-          }}
-        />
-        <Button
-          variant="outline"
-          disabled={!query || match < 0}
-          onClick={() => {
-            setPosition(match);
-            setSelected(selectBytes(text, match, match + query.length));
-          }}
-        >
-          Next match
-        </Button>
-      </div>
-      {query && match < 0 && <p>No exact match.</p>}
-      <Textarea
-        readOnly
-        spellCheck={false}
-        aria-label={exact ? "Original page text" : "Retained response text"}
-        value={normalized}
-        className="h-40 resize-y bg-muted/40 font-mono text-sm leading-6"
-        onSelect={({ currentTarget }) => {
-          setPosition(-1);
-          setSelected(selectBytes(text, currentTarget.selectionStart, currentTarget.selectionEnd));
-        }}
-      />
+      <PassageText label={exact ? "Original page text" : "Retained response text"} raw={text} change={setSelected} />
       {selected ? (
         <div className="space-y-1 border-primary/50 border-l-2 pl-3">
-          <p className="text-muted-foreground text-xs">
+          <p role="status" className="text-muted-foreground text-xs">
             {exact ? "Original page" : "Decoded response"} bytes [{selected.start_byte}, {selected.end_byte})
           </p>
           <p className="max-h-28 overflow-auto whitespace-pre-wrap font-mono">{selected.text}</p>
@@ -205,8 +164,8 @@ export function Recording({ entry }: { entry: Session }) {
         </p>
       )}
       <Omitted codes={entry.omissions} />
-      {entry.text !== null && <TextPassage text={entry.text} exact={entry.original === "exact"} />}
-      {(entry.kind === "har" || entry.kind === "example") && <Traffic entries={entry.exchanges} />}
+      {entry.text !== null && <TextPassage key={entry.sha256} text={entry.text} exact={entry.original === "exact"} />}
+      {(entry.kind === "har" || entry.kind === "example") && <Traffic key={entry.sha256} entries={entry.exchanges} />}
     </section>
   );
 }
@@ -243,7 +202,7 @@ export function Comparison({ left, right }: { left: Session; right: Session }) {
           })}
         </ol>
       )}
-      {right.text !== null && <TextPassage text={right.text} exact={right.original === "exact"} />}
+      {right.text !== null && <TextPassage key={right.sha256} text={right.text} exact={right.original === "exact"} />}
     </section>
   );
 }

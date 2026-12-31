@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { interruptedRead } from "@/features/cases/access";
 import { Notice, ScrollTarget, size } from "@/features/cases/common";
 
+import { usePanelBlock } from "../findings/panel";
 import {
   type Citation,
   type Coverage,
@@ -113,6 +114,7 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
   const [checkFailed, setCheckFailed] = useState(false);
   const [interrupted, setInterrupted] = useState<Edit>();
   const [conflict, setConflict] = useState("");
+  usePanelBlock(editing || conflict ? "draft" : null);
   const draft = useRef("");
   const [retry, setRetry] = useState<{ label: string; job: Job }>();
   const [reading, setReading] = useState(false);

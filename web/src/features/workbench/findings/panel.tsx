@@ -1,6 +1,15 @@
 "use client";
 
-import { type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { RefreshCw } from "lucide-react";
 
@@ -30,6 +39,18 @@ type PanelProps<T> = ResearchProps & {
   children: (view: View<T>) => ReactNode;
 };
 type Commit = () => void;
+export type PanelBlock = "busy" | "draft" | null;
+export const PanelNavigation = createContext<((reason: PanelBlock) => void) | null>(null);
+
+export function usePanelBlock(block: PanelBlock) {
+  const reportBlock = useContext(PanelNavigation);
+  useLayoutEffect(() => {
+    if (!block || !reportBlock) return;
+    reportBlock(block);
+    return () => reportBlock(null);
+  }, [block, reportBlock]);
+}
+
 function problem(error: unknown) {
   const status = error && typeof error === "object" && "status" in error ? error.status : null;
   if (status === 401 || status === 403 || status === 404)
@@ -56,6 +77,9 @@ export function Panel<T>({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [draft, lockRefresh] = useState(false);
+  const pendingDraft = draft ? "draft" : null;
+  const block = busy ? "busy" : pendingDraft;
+  usePanelBlock(block);
   const epoch = useRef(0);
   const locked = useRef(false);
   const reader = useRef(request);
@@ -149,7 +173,7 @@ export function Panel<T>({
   return (
     <section
       aria-label={`Case ${title.toLowerCase()}`}
-      data-case-dirty={draft || !!busy}
+      data-case-dirty={!!block}
       className="min-w-0 space-y-4 border-t pt-5 text-sm [overflow-wrap:anywhere]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -166,12 +190,18 @@ export function Panel<T>({
       <p role="status" className="empty:hidden">
         {busy || message}
       </p>
-      {view && (
-        <fieldset key={`${view.state.generation}/${view.saved ?? ""}`} className="min-w-0 space-y-5" disabled={!!busy}>
-          <legend className="sr-only">{title} controls</legend>
-          {children({ ...view, caseId, read, save, canWrite, lockRefresh })}
-        </fieldset>
-      )}
+      <div aria-busy={!!busy} className="empty:hidden">
+        {view && (
+          <fieldset
+            key={`${view.state.generation}/${view.saved ?? ""}`}
+            className="min-w-0 space-y-5"
+            disabled={!!busy}
+          >
+            <legend className="sr-only">{title} controls</legend>
+            {children({ ...view, caseId, read, save, canWrite, lockRefresh })}
+          </fieldset>
+        )}
+      </div>
     </section>
   );
 }

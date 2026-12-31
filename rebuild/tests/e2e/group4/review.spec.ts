@@ -13,6 +13,77 @@ const packageName = "training-package.json";
 const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const recordings = process.env.OF_ISOLATED_EXAMPLE === "yes" ? 2 : 1;
 
+async function checkPassages(page: Page, occurrence: "first" | "second") {
+  for (const kind of ["Page", "Source"]) {
+    const panel = page.getByRole("region", { name: kind, exact: true });
+    const area = panel.getByRole("textbox", { name: kind + " text", exact: true });
+    const raw = await area.inputValue();
+    const index = occurrence === "first" ? raw.indexOf("Review ready") : raw.lastIndexOf("Review ready");
+    const offset = Buffer.byteLength(raw.slice(0, index));
+    await expect(area).toHaveJSProperty("selectionStart", index);
+    await expect(area).toHaveJSProperty("selectionEnd", index + 12);
+    await expect(panel).toContainText(`Selected bytes [${offset}, ${offset + 12})`);
+    await expect(panel.getByRole("textbox", { name: "Find in " + kind + " text" })).toHaveValue("");
+  }
+}
+
+async function keyboardPassages(page: Page) {
+  const notice = page.getByText(/Selected the second/);
+  await checkPassages(page, "second");
+  const pageFind = page.getByRole("textbox", { name: "Find in Page text" });
+  await pageFind.fill("Review ready");
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Page", exact: true })).not.toContainText("Selected bytes");
+  for (const kind of ["Page", "Source"]) {
+    const panel = page.getByRole("region", { name: kind, exact: true });
+    const area = panel.getByRole("textbox", { name: kind + " text", exact: true });
+    const raw = await area.inputValue();
+    await expect(area).toHaveJSProperty("readOnly", true);
+    await area.click();
+    await area.press("Control+Home");
+    await area.press("ArrowRight");
+    await area.press("Shift+ArrowRight");
+    await expect(area).toBeFocused();
+    await expect(panel).toContainText("Selected bytes [1, 2)");
+    await area.press("Shift+ArrowLeft");
+    await area.press("Shift+ArrowLeft");
+    await expect(panel).toContainText("Selected bytes [0, 1)");
+    await expect(area).toHaveJSProperty("selectionDirection", "backward");
+    await area.press("x");
+    await expect(area).toHaveValue(raw);
+    const find = panel.getByRole("textbox", { name: "Find in " + kind + " text" });
+    const next = panel.getByRole("button", { name: "Next match in " + kind + " text" });
+    await find.fill("absent passage");
+    await expect(next).toBeDisabled();
+    await find.fill("Review ready");
+    const first = raw.indexOf("Review ready");
+    const last = raw.lastIndexOf("Review ready");
+    expect(last).toBeGreaterThan(first);
+    for (const index of [first, last, first]) {
+      await next.press("Enter");
+      const offset = Buffer.byteLength(raw.slice(0, index));
+      await expect(panel).toContainText(`Selected bytes [${offset}, ${offset + 12})`);
+      await expect(area).toHaveJSProperty("selectionStart", index);
+      await expect(area).toHaveJSProperty("selectionEnd", index + 12);
+    }
+  }
+  await expect(notice).toHaveCount(0);
+  await button(page, "Attach training files").click();
+  await expect(notice).toBeVisible();
+  await checkPassages(page, "second");
+  for (const kind of ["Page", "Source"]) {
+    await page.getByRole("textbox", { name: "Find in " + kind + " text" }).fill("Review ready");
+    await page.getByRole("button", { name: "Next match in " + kind + " text" }).press("Enter");
+    await expect(notice).toHaveCount(0);
+  }
+  await page.getByRole("tab", { name: "Browser", exact: true }).click();
+  await page.getByRole("tab", { name: "Linked evidence", exact: true }).click();
+  await checkPassages(page, "first");
+  await button(page, "Attach training files").click();
+  await expect(notice).toBeVisible();
+  await checkPassages(page, "second");
+}
+
 async function reports(page: Page) {
   const counts = { recordings, snapshots: 1, scans: 1, decisions: 1, copies: 2, links: 1 };
   const omissions = ["Original bytes", "Names and identifiers", "Owner text", "Private drafts", "Relationships and locations"];
@@ -205,6 +276,7 @@ test("linked passages survive a lost list response and a cold restart", async ({
   if (!reopen) {
     await button(page, "Attach training files").click();
     await expect(page.getByText(/Selected the second/)).toBeVisible();
+    await test.step("navigate immutable passages and restore both second matches", () => keyboardPassages(page));
     await page.getByRole("textbox", { name: "Reason for linking" }).fill(reason);
     let failed = false;
     await page.route("**/review/links", async route => {
@@ -218,6 +290,10 @@ test("linked passages survive a lost list response and a cold restart", async ({
       button(page, "Save link").click(),
     ]);
     expect(receipt.status()).toBe(201);
+    expect(receipt.request().postDataJSON()).toMatchObject({
+      page: { start_byte: 48, end_byte: 60 },
+      member: { start_byte: 85, end_byte: 97 },
+    });
     const entry = await receipt.json();
     expect(entry.page.start_byte).toBe(48);
     expect(entry.member.start_byte).toBe(85);
@@ -240,7 +316,15 @@ test("linked passages survive a lost list response and a cold restart", async ({
   await tab("Browser").click();
   if (!reopen) {
     await button(page, "Load training HAR").click();
+    await page.getByRole("checkbox", { name: "Retain response bodies" }).check();
     await button(page, "Preview import").click();
+    const traffic = page.getByRole("region", { name: "Ordered exchanges" });
+    await traffic.locator("summary").filter({ hasText: "#2" }).press("Enter");
+    const retained = traffic.getByRole("textbox", { name: "Retained response text" });
+    await expect(retained).toHaveJSProperty("readOnly", true);
+    await retained.press("Control+Home");
+    await retained.press("Shift+ArrowRight");
+    await expect(traffic).toContainText("Decoded response bytes [0, 1)");
     await button(page, "Decline").click();
     await expect(page.getByText("No active recordings in this case.")).toBeVisible();
     await button(page, "Load training HAR").click();

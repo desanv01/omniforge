@@ -23,6 +23,7 @@ import { type StageName, stages } from "@/features/review/stage";
 import { Review } from "@/features/review/workspace";
 import { Evaluation } from "@/features/workbench/evaluation/evaluation";
 import { Findings } from "@/features/workbench/findings/findings";
+import { type PanelBlock, PanelNavigation } from "@/features/workbench/findings/panel";
 import { Integrations } from "@/features/workbench/integrations/integrations";
 import { Research } from "@/features/workbench/research/research";
 import { SessionRecovery } from "@/features/workbench/tasks/recovery";
@@ -135,6 +136,9 @@ export function isCasePanel(value: string): value is Panel {
 
 type Relation = { selection: string; root: string };
 
+const busyPanelNotice = "This section is busy. Try switching again when it’s ready.";
+const draftPanelNotice = "Finish or discard the current edit before switching sections.";
+
 function CasePanel({
   api,
   item,
@@ -191,6 +195,13 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const sectionChooser = useRef<HTMLSelectElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [navigationError, setNavigationError] = useState("");
+  // The shared leave guard protects both reads and edits. Retire only the
+  // current panel's advice when that particular reason changes.
+  const panelBlock = useRef<PanelBlock>(null);
+  const reportPanelBlock = useCallback((reason: PanelBlock) => {
+    panelBlock.current = reason;
+    setNavigationError((notice) => (notice === busyPanelNotice || notice === draftPanelNotice ? "" : notice));
+  }, []);
   const [pane, setPane] = useState<EvidencePane>("sources");
   const [sourceWidth, setSourceWidth] = useState(28);
   const [inspector, setInspector] = useState(true);
@@ -209,6 +220,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       root.current?.querySelector<HTMLElement>("#exercise-navigation")?.focus();
       return;
     }
+    if (panelWriting && panelBlock.current === "busy") return setNavigationError(busyPanelNotice);
     if (work.busy || panelWriting || (reviewWriting && next !== "review"))
       return setNavigationError("Wait for the current action to finish before changing sections.");
     if (
@@ -218,7 +230,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
     )
       return setNavigationError("This section is unavailable in the current case.");
     if (panel && panel !== next && !discardResearch && root.current?.querySelector('[data-case-dirty="true"]'))
-      return setNavigationError("Finish or discard the current edit before switching sections.");
+      return setNavigationError(panelBlock.current === "busy" ? busyPanelNotice : draftPanelNotice);
     if (detect && next !== "detection" && root.current?.querySelector('[data-case-dirty="true"]'))
       return setNavigationError("Wait for Detection to finish or discard its edits before changing sections.");
     if (reviewing && next !== "review" && unsaved.current && !window.confirm("Discard your unsaved Review changes?"))
@@ -735,16 +747,18 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       >
         {panel &&
           (state.workbench ? (
-            <CasePanel
-              key={`${panel}/${item.id}/${item.revision}`}
-              api={props.api}
-              item={item}
-              panel={panel}
-              writing={setPanelWriting}
-              openRelation={(target) => {
-                if (switchPanel("review", "Relationships", panel === "research")) setRelation(target);
-              }}
-            />
+            <PanelNavigation.Provider value={reportPanelBlock}>
+              <CasePanel
+                key={`${panel}/${item.id}/${item.revision}`}
+                api={props.api}
+                item={item}
+                panel={panel}
+                writing={setPanelWriting}
+                openRelation={(target) => {
+                  if (switchPanel("review", "Relationships", panel === "research")) setRelation(target);
+                }}
+              />
+            </PanelNavigation.Provider>
           ) : (
             <Notice>Workbench is unavailable. Check this installation.</Notice>
           ))}

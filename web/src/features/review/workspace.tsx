@@ -49,6 +49,7 @@ type Props = WorkspaceProps & {
   onStage: (name: StageName) => void;
 };
 type List = { version: number; accessRevision: string; entries: EvidenceLink[]; initialState?: StageState };
+const trainingNotice = "Selected the second “Review ready” in each file. Add a reason to save the link.";
 
 export function Review(props: Props) {
   return <CaseReview key={props.item.id} {...props} />;
@@ -81,6 +82,7 @@ function CaseReview({
   const [opened, setOpened] = useState<string>();
   const [left, setLeft] = useState<Preview>();
   const [right, setRight] = useState<Preview>();
+  const [trainingVersion, setTrainingVersion] = useState(0);
   const [reason, setReason] = useState("");
   const [stage, setStage] = useState<StageName>(initialStage ?? "Linked evidence");
   const selected = useRef(stage);
@@ -306,6 +308,11 @@ function CaseReview({
         change(value);
       });
   }
+  function selectPassage(kind: "Page" | "Source", next: Preview) {
+    setMessage((current) => (current === trainingNotice ? "" : current));
+    if (kind === "Page") setLeft(next);
+    else setRight(next);
+  }
   function attach() {
     attaching.current = true;
     run(
@@ -346,7 +353,9 @@ function CaseReview({
           if (result.access_revision !== list?.accessRevision) return;
           setLeft(samples[0]);
           setRight(samples[1]);
-          setMessage("Selected the second “Review ready” in each file. Add a reason to save the link.");
+          // A repeat attachment reuses the same origin IDs but resets both finders and ranges.
+          setTrainingVersion((version) => version + 1);
+          setMessage(trainingNotice);
         } finally {
           if (!signal.aborted) attaching.current = false;
         }
@@ -562,14 +571,14 @@ function CaseReview({
                     <FilePlus2 /> Attach training files
                   </Button>
                 </div>
-                <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+                <div key={trainingVersion} className="grid min-w-0 gap-5 lg:grid-cols-2">
                   <Picker
                     kind="Page"
                     origins={origins}
                     preview={left}
                     disabled={!!busy}
                     choose={(origin) => choose("Page", origin)}
-                    change={setLeft}
+                    change={(next) => selectPassage("Page", next)}
                   />
                   <Picker
                     kind="Source"
@@ -577,7 +586,7 @@ function CaseReview({
                     preview={right}
                     disabled={!!busy}
                     choose={(origin) => choose("Source", origin)}
-                    change={setRight}
+                    change={(next) => selectPassage("Source", next)}
                   />
                 </div>
                 <div className="grid gap-2">
