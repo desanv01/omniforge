@@ -1,5 +1,5 @@
 """Synthetic ports only: never invokes Windows ACL tools or a Docker engine."""
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import copy
 import io
 import json
@@ -523,6 +523,86 @@ class InstallProfileTests(unittest.TestCase):
                     result = profile.lifecycle(action, self.root, self.ports)
                     self.assertEqual(result['status'], 'observed')
         self.assertEqual((self.root/'operation.lock').read_bytes(), b'0')
+
+    def lock_fixture(self):
+        self.root.mkdir()
+        self.ports.protect(self.root)
+        path = self.root / 'operation.lock'
+        path.write_bytes(b'0')
+        return path
+
+    @unittest.skipUnless(profile.os.name == 'nt', 'Windows byte-range locks')
+    def test_duplicate_windows_lock_preserves_owner_then_allows_reentry(self):
+        self.lock_fixture()
+        lock = profile.WindowsPorts.lock
+        with lock(self.ports, self.root) as owner:
+            for _ in range(2):
+                with self.assertRaises(profile.ProfileError) as error:
+                    with lock(self.ports, self.root):
+                        self.fail('Second handle entered the protected operation')
+                self.assertEqual(error.exception.code, 'operation_busy')
+                profile._lock_file(self.root, self.ports, owner)
+        with lock(self.ports, self.root) as next_owner:
+            self.assertEqual(next_owner.read(), b'0')
+
+    def test_windows_lock_conflict_precedes_read_and_does_not_hide_access_denial(self):
+        path = self.lock_fixture()
+        kernel, crt = Mock(), Mock()
+        crt.get_osfhandle.return_value = 31
+        kernel.LockFile.return_value = False
+        denied = PermissionError(13, 'Synthetic denial')
+        for code, expected in ((33, profile.ProfileError), (5, PermissionError)):
+            with self.subTest(code=code), path.open('r+b') as stream:
+                handle = Mock(wraps=stream)
+                handle.read.side_effect = PermissionError(13, 'Synthetic locked byte')
+                kernel.reset_mock()
+                with (patch.object(Path, 'open', return_value=nullcontext(handle)),
+                      patch.dict('sys.modules', msvcrt=crt),
+                      patch.object(profile.ctypes, 'WinDLL', create=True, return_value=kernel),
+                      patch.object(profile.ctypes, 'get_last_error', create=True, return_value=code),
+                      patch.object(profile.ctypes, 'WinError', create=True, return_value=denied),
+                      self.assertRaises(expected) as error):
+                    with profile.WindowsPorts.lock(self.ports, self.root):
+                        self.fail('Failed acquisition yielded the handle')
+                if code == 33:
+                    self.assertEqual(error.exception.code, 'operation_busy')
+                else:
+                    self.assertIs(error.exception, denied)
+                handle.read.assert_not_called()
+                kernel.LockFile.assert_called_once_with(31, 0, 0, 1, 0)
+                kernel.UnlockFile.assert_not_called()
+
+    def test_windows_lock_revalidates_acl_identity_and_contents_before_yield(self):
+        path = self.lock_fixture()
+        kernel, crt = Mock(), Mock()
+        crt.get_osfhandle.return_value = 31
+        kernel.LockFile.return_value = kernel.UnlockFile.return_value = True
+        actual = path.stat()
+        different = Mock(st_mode=actual.st_mode, st_dev=actual.st_dev, st_ino=actual.st_ino + 1)
+        for checks, acl, content, expected, acquired in (
+            ([different], [None], b'0', 'ownership_unconfirmed', False),
+            ([actual, different], [None, None], b'0', 'ownership_unconfirmed', True),
+            ([actual], [profile.ProfileError('acl_unconfirmed')], b'0', 'acl_unconfirmed', False),
+            ([actual], [None, profile.ProfileError('acl_unconfirmed')], b'0', 'acl_unconfirmed', True),
+            ([actual, actual], [None, None], b'00', 'invalid_state', True),
+        ):
+            with self.subTest(expected=expected, acquired=acquired):
+                path.write_bytes(content)
+                kernel.reset_mock()
+                with (patch.dict('sys.modules', msvcrt=crt),
+                      patch.object(profile.ctypes, 'WinDLL', create=True, return_value=kernel),
+                      patch.object(profile.os, 'fstat', side_effect=checks),
+                      patch.object(self.ports, 'private', side_effect=acl),
+                      self.assertRaises(profile.ProfileError) as error):
+                    with profile.WindowsPorts.lock(self.ports, self.root):
+                        self.fail('Unverified lock yielded the handle')
+                self.assertEqual(error.exception.code, expected)
+                if acquired:
+                    kernel.LockFile.assert_called_once_with(31, 0, 0, 1, 0)
+                    kernel.UnlockFile.assert_called_once_with(31, 0, 0, 1, 0)
+                else:
+                    kernel.LockFile.assert_not_called()
+                    kernel.UnlockFile.assert_not_called()
 
     def test_lock_content_identity_and_post_lock_config_remain_checked(self):
         self.prepared()

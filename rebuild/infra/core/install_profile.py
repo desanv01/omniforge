@@ -203,17 +203,27 @@ class WindowsPorts:
     def lock(self, root):
         import msvcrt
         with (root / 'operation.lock').open('r+b') as handle:
-            _lock_file(root, self, handle)
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                raise ProfileError('operation_busy') from None
+            # A second handle cannot read the owner's locked byte. Check its
+            # identity first, then use nonblocking LockFile to distinguish a
+            # byte conflict from access denial (both map to CRT errno 13).
+            _lock_identity(root, self, handle)
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            for function in (kernel.LockFile, kernel.UnlockFile):
+                function.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.DWORD, wintypes.DWORD]
+                function.restype = wintypes.BOOL
+            native = msvcrt.get_osfhandle(handle.fileno())
+            if not kernel.LockFile(native, 0, 0, 1, 0):
+                error = ctypes.get_last_error()
+                if error == 33:  # ERROR_LOCK_VIOLATION
+                    raise ProfileError('operation_busy')
+                raise ctypes.WinError(error)
             try:
                 _lock_file(root, self, handle)
                 yield handle
             finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                if not kernel.UnlockFile(native, 0, 0, 1, 0):
+                    raise ctypes.WinError(ctypes.get_last_error())
 
     def port(self):
         with socket.socket() as reservation:
@@ -319,16 +329,20 @@ def volume_pin(value, receipt):
     return digest({key: value[key] for key in ('Name', 'Labels', 'Driver', 'Scope', 'Options', 'CreatedAt')})
 
 
-def _lock_file(root, ports, handle=None):
-    if handle is None:
-        need(read(root, 'operation.lock', ports) == b'0', 'invalid_state')
-        return
+def _lock_identity(root, ports, handle):
     # Metadata/ACL queries do not read locked bytes through another handle.
     named = node(root / 'operation.lock')
     ports.private(root / 'operation.lock')
     opened = os.fstat(handle.fileno())
     need(stat.S_ISREG(opened.st_mode) and (opened.st_dev, opened.st_ino)
          == (named.st_dev, named.st_ino), 'ownership_unconfirmed')
+
+
+def _lock_file(root, ports, handle=None):
+    if handle is None:
+        need(read(root, 'operation.lock', ports) == b'0', 'invalid_state')
+        return
+    _lock_identity(root, ports, handle)
     handle.seek(0)
     need(handle.read(2) == b'0', 'invalid_state')
     handle.seek(0)
