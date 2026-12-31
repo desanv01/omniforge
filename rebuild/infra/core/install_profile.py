@@ -220,8 +220,8 @@ class WindowsPorts:
             reservation.bind(('127.0.0.1', 0))
             return reservation.getsockname()[1]
 
-    def pause(self):
-        time.sleep(1)
+    def pause(self, seconds=1):
+        time.sleep(seconds)
 
     def clock(self):
         return time.monotonic()
@@ -398,15 +398,44 @@ def _health_command(receipt):
     return 'pg_isready -h 127.0.0.1 -p 5432 -U ' + receipt['role'] + ' -d ' + receipt['database']
 
 
-def owned(root, receipt, ports, *, require_tcp_health=False):
-    volume = one(ports, ['volume', 'inspect', receipt['volume']])
-    need(volume_pin(volume, receipt) == receipt['volume_pin'])
-    container = one(ports, ['container', 'inspect', receipt['container_id']])
-    state = _container_state(root, receipt, container)
-    if require_tcp_health:
-        need(container['Config'].get('Healthcheck', {}).get('Test') == ['CMD-SHELL', _health_command(receipt)],
-             'health_probe_unconfirmed')
-    return state
+def owned(root, receipt, ports, *, require_tcp_health=False, startup_probe=False):
+    def check_volume():
+        volume = one(ports, ['volume', 'inspect', receipt['volume']])
+        need(volume_pin(volume, receipt) == receipt['volume_pin'])
+
+    def inspect_state():
+        container = one(ports, ['container', 'inspect', receipt['container_id']])
+        state = _container_state(root, receipt, container)
+        if require_tcp_health:
+            need(container['Config'].get('Healthcheck', {}).get('Test') == ['CMD-SHELL', _health_command(receipt)],
+                 'health_probe_unconfirmed')
+        return state
+
+    if startup_probe:
+        # Only after both targets passed sequential preflight under the
+        # same lock. Join even on failure and keep the volume error primary.
+        # A slow volume check must not age a completed process observation.
+        need(require_tcp_health)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            volume = pool.submit(check_volume)
+            try:
+                state = inspect_state()
+            except Exception:
+                volume.result()
+                raise
+            # Completion can race the response. A healthy observation
+            # always needs a new check after the volume is confirmed.
+            refresh = not volume.done() or (state.get('Health') or {}).get('Status') == 'healthy'
+            volume.result()
+        if refresh:
+            current = inspect_state()
+            need(all(current.get(key) == state.get(key) for key in ('StartedAt', 'Pid', 'Status')),
+                 'store_start_changed')
+            return current
+        return state
+    check_volume()
+    return inspect_state()
 
 
 def _container_state(root, receipt, container):

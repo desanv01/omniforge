@@ -199,6 +199,7 @@ def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
         installation = _installation(root, ports)
         marker = "Session." + profile.digest(["viewer-v1", installation, port, expected_sha256])
         with _pinned(viewer_path, expected_sha256, ports, windows) as validate:
+            personal._launch_elapsed(ports, "Desktop installation and viewer pin verified")
             with windows.claim("Launcher") as first:
                 if not first:
                     windows.focus(marker, port)
@@ -216,6 +217,7 @@ def launch(root, ports, viewer_path, expected_sha256, *, port=8827):
                         ticket = secrets.token_hex(16)
                         with windows.claim(f"Supervised.{port}.{ticket}") as granted:
                             need(granted, _BUSY)
+                            personal._launch_elapsed(ports, "Desktop session and supervision granted")
                             _viewer(viewer_path, port, go, server, ticket, ports)
         return 0
     except profile.ProfileError:

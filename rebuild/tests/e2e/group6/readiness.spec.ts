@@ -4,6 +4,37 @@ import { signIn } from "./fixture";
 
 test.skip(process.env.OF_GROUP6_NAVIGATION !== "yes", "Requires an isolated offline Workbench.");
 
+test("independent readiness checks overlap without loading private cases early", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  const recent = page.getByRole("region", { name: "Recent cases" });
+  const check = page.getByRole("button", { name: "Check again", exact: true });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  let checks = 0;
+  let reads = 0;
+  await page.route((url) => url.origin === baseURL && url.pathname === "/api/v1/workbench/status", async (route) => {
+    checks++;
+    await hold;
+    await route.fallback();
+  });
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/cases") reads++;
+  });
+  try {
+    const capabilities = page.waitForResponse((reply) => new URL(reply.url()).pathname === "/api/v1/capabilities");
+    await check.press("Enter");
+    await capabilities;
+    await expect.poll(() => checks).toBe(1);
+    await expect(recent.getByRole("link")).toHaveCount(0);
+    expect(reads).toBe(0);
+  } finally {
+    release();
+  }
+  await expect(recent.getByRole("link", { name: "Open Cases" })).toBeVisible();
+  expect(reads).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 test("a fresh health stamp cannot enable case work before the list is authorized", async ({ page, baseURL }) => {
   const errors = await signIn(page, baseURL);
   const health = page.getByRole("region", { name: "System health" });

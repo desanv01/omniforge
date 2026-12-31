@@ -187,12 +187,15 @@ def _database(root, expected, ports, *, report_stop=False, locked=None, stops=No
             ports.docker_call(["container", "start", container])
             if report_stop:
                 _report(f"{label} start returned in {ports.clock()-started:.3f} s")
+            probes = 0
+            inspecting = paused = 0.0
             while True:
                 # One inspection after a successful start establishes which
                 # process to settle even if the command itself returned late.
+                probe_start = ports.clock()
                 if not report_stop or generation is not None:
-                    need(ports.clock() < deadline, timeout)
-                state = profile.owned(root, receipt, ports, require_tcp_health=report_stop)
+                    need(probe_start < deadline, timeout)
+                state = profile.owned(root, receipt, ports, require_tcp_health=report_stop, startup_probe=report_stop)
                 need(state["Running"], "store_early_exit" if report_stop else "start_unconfirmed")
                 if report_stop and generation is None:
                     from infra.core.workbench_update import _utc
@@ -206,15 +209,26 @@ def _database(root, expected, ports, *, report_stop=False, locked=None, stops=No
                 healthy = _final_health(state) if report_stop else state.get("Health", {}).get("Status") == "healthy"
                 observed = ports.clock()
                 need(observed < deadline, timeout)
+                probes += 1
+                inspecting += observed - probe_start
                 if healthy:
                     break
                 if report_stop and observed >= next_progress:
                     _report(f"{label} waiting for final TCP health ({observed-started:.1f}/{budget} s). "
                             "Keep this window open.")
                     next_progress = observed + 10
-                ports.pause()
+                if report_stop:
+                    # The pinned image probes every two seconds. Sample at
+                    # one-second intervals including inspection, keeping a
+                    # short rest on slow hosts and respecting the deadline.
+                    pause = min(deadline - observed, max(0.25, 1 - (observed - probe_start)))
+                    ports.pause(pause)
+                    paused += ports.clock() - observed
+                else:
+                    ports.pause()
             if report_stop:
-                _report(f"{label} final health verified in {ports.clock()-started:.3f} s")
+                _report(f"{label} final health verified in {ports.clock()-started:.3f} s "
+                        f"({probes} inspections, {inspecting:.3f} s checking, {paused:.3f} s waiting)")
             yield _settings(root, ports)
 
 
