@@ -14,7 +14,7 @@ import ssl
 from time import monotonic
 from urllib.parse import urlencode
 
-from .source_connector import (INFO, SELF, EXPORT, IDENTITY_BYTES, MAX_BYTES,
+from .source_connector import (INFO, SELF, EXPORT, IDENTITY_BYTES, MAX_BYTES, TIMEOUT,
                                Peer, Reply, Read, preview)
 
 
@@ -26,7 +26,9 @@ def _require(value):
 def _remaining(deadline):
     remaining = deadline - monotonic()
     _require(remaining > 0)
-    return remaining
+    # When both reads land on the same clock tick, adding the budget
+    # then subtracting the tick can round above the original timeout.
+    return min(remaining, TIMEOUT)
 
 
 def _context():
