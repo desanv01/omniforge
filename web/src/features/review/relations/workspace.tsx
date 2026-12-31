@@ -132,7 +132,8 @@ function Result({
     <section aria-label="Verified relationships" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold text-base">
-          {graph.nodes.length} visible items · {graph.edges.length} relationships
+          {graph.nodes.length} visible item{graph.nodes.length === 1 ? "" : "s"} · {graph.edges.length} relationship
+          {graph.edges.length === 1 ? "" : "s"}
         </h4>
         <div className="flex flex-wrap gap-1">
           <Button

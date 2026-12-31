@@ -46,6 +46,36 @@ test("dropping a file queues it next to the picker selection without submitting 
   expect(errors).toEqual([]);
 });
 
+test("an interrupted upload check keeps the attempted file distinct from a new selection", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  await page.getByRole("link", { name: "Open Cases", exact: true }).click();
+  await button(page, "New case").click();
+  await page.locator("#case-title").fill("Upload confirmation " + randomUUID());
+  await button(page, "Create case").click();
+  const picker = page.locator("#evidence-files");
+  const evidence = page.getByRole("region", { name: "Evidence", exact: true });
+  await picker.setInputFiles([file, { ...file, name: "queued.txt" }]);
+  await expect(evidence).toContainText("Not uploaded");
+  // Interrupt only the verification read after the server has returned the staged artifact.
+  await page.route("**/api/v1/artifacts/*", (route) => route.abort("failed"), { times: 1 });
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText(/The write is unconfirmed/)).toBeVisible();
+  await expect(evidence).toContainText("Check first upload result");
+  await expect(evidence).not.toContainText("Not uploaded");
+  await button(page, "Remove queued.txt from selection").click();
+  await expect(evidence).toContainText("Check upload result");
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText("Evidence committed.", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("1 origin", { exact: true })).toBeVisible();
+  await expect(evidence).toContainText("No files selected");
+  await page.reload();
+  await expect(evidence.getByText("1 origin", { exact: true })).toBeVisible();
+  await picker.setInputFiles({ ...file, name: "new.txt" });
+  await expect(evidence).toContainText("Not uploaded");
+  await evidence.getByRole("button", { name: "Clear", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
 test("history navigation retains citation, focus and pending files, then saves or discards only on request", async ({
   page,
   baseURL,

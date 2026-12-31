@@ -391,8 +391,10 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                 <div className="rounded-lg bg-muted/70 p-4">
                   <h4 className="font-medium text-base">{review.title}</h4>
                   <p>
-                    Revision {review.revision} · {review.associations} origins · {review.artifacts} originals ·{" "}
-                    {review.notes} notes · {size(review.total_bytes)}
+                    Revision {review.revision} · {review.associations}{" "}
+                    {review.associations === 1 ? "origin" : "origins"} · {review.artifacts}{" "}
+                    {review.artifacts === 1 ? "original" : "originals"} · {review.notes}{" "}
+                    {review.notes === 1 ? "note" : "notes"} · {size(review.total_bytes)}
                   </p>
                   <p className="mt-2 font-mono text-xs">SHA-256 {review.sha256}</p>
                   <p className="mt-2 text-muted-foreground text-sm">{t("packageHint")}</p>
@@ -479,7 +481,9 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                       className="hidden size-5 shrink-0 text-muted-foreground group-hover:text-foreground sm:block"
                     />
                     <div className="min-w-0 flex-1">
-                      <h3 className="font-medium text-base" dir="auto">{row.title}</h3>
+                      <h3 className="font-medium text-base" dir="auto">
+                        {row.title}
+                      </h3>
                       {row.objective && <p className="mt-0.5 line-clamp-2 text-muted-foreground">{row.objective}</p>}
                       <p className="mt-2 text-muted-foreground text-xs">
                         Revision {row.revision} · Updated {date(row.updated_at)} ·{" "}
@@ -498,7 +502,11 @@ export function Library(props: WorkspaceProps & { accessVersion?: number }) {
                 Page {cursors.length + 1}
                 {records.next_cursor ? " · More cases available" : ""}
               </span>
-              <Button variant="outline" disabled={busy || !cursors.length} onClick={() => changePage(cursors.slice(0, -1))}>
+              <Button
+                variant="outline"
+                disabled={busy || !cursors.length}
+                onClick={() => changePage(cursors.slice(0, -1))}
+              >
                 Previous
               </Button>
               <Button

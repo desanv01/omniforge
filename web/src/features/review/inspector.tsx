@@ -1,12 +1,11 @@
 import { ArrowLeft, CodeXml, FileText } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import type { Artifact } from "@/features/cases/client";
 import { date, ScrollTarget, size } from "@/features/cases/common";
 
 import { type EvidenceLink, eligible, type Preview } from "./api";
-import { selectBytes } from "./passages";
+import { PassageText } from "./passage-text";
 
 type PickerProps = {
   kind: "Page" | "Source";
@@ -43,22 +42,19 @@ export function Picker({ kind, origins, preview, disabled, choose, change }: Pic
       </select>
       {preview && (
         <>
-          <Textarea
-            aria-label={`${kind} text`}
-            spellCheck={false}
-            readOnly
+          <PassageText
+            key={preview.origin.id}
+            label={`${kind} text`}
+            picker
             disabled={disabled}
-            className="h-36 resize-y bg-muted/40 font-mono text-sm leading-6"
-            value={preview.raw}
-            onSelect={({ currentTarget }) => {
-              const { selectionStart, selectionEnd } = currentTarget;
-              change({ ...preview, selection: selectBytes(preview.raw, selectionStart, selectionEnd) });
-            }}
+            raw={preview.raw}
+            initialSelection={selection}
+            change={(next) => change({ ...preview, selection: next })}
           />
           <div className="space-y-1 border-primary/50 border-l-2 pl-3 text-xs">
             {selection ? (
               <>
-                <p className="text-muted-foreground">
+                <p role="status" className="text-muted-foreground">
                   Selected bytes [{selection.start_byte}, {selection.end_byte})
                 </p>
                 <p className="max-h-24 overflow-auto whitespace-pre-wrap font-mono">{selection.text}</p>

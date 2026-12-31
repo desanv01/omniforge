@@ -104,16 +104,58 @@ test("supplied findings, event revisions and scoped suggestion decisions", async
     await click("Inspect original");
     await expect(panel.getByRole("combobox", { name: "Observation" })).toBeVisible();
   };
-  await button(page, "Case findings").press("Enter");
+  // Hold the real initial read so an immediate section change cannot race the response.
+  const caseId = new URL(page.url()).searchParams.get("id");
+  expect(caseId).toBeTruthy();
+  const work = `**/api/v1/cases/${caseId}/workbench/work`;
+  const waiting = page.getByText("This section is busy. Try switching again when it’s ready.", { exact: true });
+  const editing = page.getByText("Finish or discard the current edit before switching sections.", { exact: true });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    work,
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    const [request] = await Promise.all([
+      page.waitForRequest(work),
+      button(page, "Case findings").press("Enter"),
+    ]);
+    expect(request.postDataJSON().action).toBe("state");
+    await expect(panel.locator(":scope > [aria-busy]")).toHaveAttribute("aria-busy", "true");
+    await click("Evidence and notes");
+    await expect(waiting).toBeVisible();
+    await expect(editing).toHaveCount(0);
+    await expect(panel).toHaveAttribute("data-case-dirty", "true");
+  } finally {
+    release();
+  }
+  await expect(panel.locator(":scope > [aria-busy]")).toHaveAttribute("aria-busy", "false");
+  await expect(panel).toHaveAttribute("data-case-dirty", "false");
+  await expect(waiting).toHaveCount(0);
+  await click("Evidence and notes");
+  await expect(panel).toHaveCount(0);
+  await click("Case findings");
   await inspect("exchange");
   await select("Observation", "1 · sample-1");
   await expect(panel).toContainText("source coverage");
   await click("New finding");
   await fill("Finding title", "Training status");
+  await click("Evidence and notes");
+  await expect(editing).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+  await expect(panel.getByLabel("Finding title", { exact: true })).toHaveValue("Training status");
   await select("Severity", "high");
   await fill("Reason", "Initial supplied status appeared inconsistent.");
   await click("Confirm finding");
   await expect(timeline).toContainText("Revision 1");
+  await expect(editing).toHaveCount(0);
   await click("Review finding");
   await expect(button(page, "Refresh findings")).toBeDisabled();
   await select("Review decision", "contradicts");
