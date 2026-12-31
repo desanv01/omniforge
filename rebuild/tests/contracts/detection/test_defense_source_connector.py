@@ -340,12 +340,25 @@ class ConnectorTests(TestCase):
         self.assertEqual(self.keys.change("remove").generation, 3)
         self.assertFalse(self.keys._ports.values)
 
-    def direct(self, connection):
+    def direct(self, connection, **changes):
         with patch.object(transport, "_context", return_value=object()), patch.object(
                 transport.http.client, "HTTPSConnection", return_value=connection) as factory:
-            result = self.run_once(transport=transport.DirectHTTPS())
+            result = self.run_once(transport=transport.DirectHTTPS(), **changes)
             self.assertEqual(factory.call_args.args, (PROFILE.host, PROFILE.port))
             return result
+
+    def test_same_tick_deadline_never_exceeds_operation_budget(self):
+        tick = 44.001
+        end = tick + connector.TIMEOUT
+        self.assertGreater(end - tick, connector.TIMEOUT)
+        con = FakeHTTPS([response(body) for body in self.port.bodies])
+        with patch.object(transport, "monotonic", return_value=tick):
+            self.assertEqual(transport._remaining(end), connector.TIMEOUT)
+            self.assertEqual(self.direct(con, clock=lambda: tick).original, DATA)
+        self.assertEqual((con.connected, con.closed, len(con.calls)), (1, 1, 3))
+        with patch.object(transport, "monotonic", return_value=end):
+            with self.assertRaises(ValueError):
+                transport._remaining(end)
 
     def test_tls_transport_with_real_http_framing_in_memory(self):
         chunked = b"%x\r\n" % len(DATA) + DATA + b"\r\n0\r\n\r\n"

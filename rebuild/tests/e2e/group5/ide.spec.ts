@@ -109,7 +109,15 @@ test(title, async ({ page, baseURL, context }) => {
   await click("Open trusted workspace");
   const panel = page.getByRole("region", { name: "Trusted workspace" });
   const local = async (name: string) => panel.getByRole("button", { name, exact: true }).click();
-  await local("Preview IDE permissions");
+  const [reservation] = await Promise.all([
+    page.waitForRequest((request) => request.url().endsWith("/workbench/work") &&
+      request.method() === "POST" && request.postDataJSON().action === "ide_preview"),
+    local("Preview IDE permissions"),
+  ]);
+  const work = reservation.url();
+  expect(new URL(work).origin).toBe(baseURL);
+  expect(new URL(work).pathname).toMatch(/^\/api\/v1\/cases\/[a-f0-9-]{36}\/workbench\/work$/);
+  const reserved = reservation.postDataJSON();
   await expect(panel).toContainText("Lease · planned");
   const lease = await panel.getByText(/^Lease ID [a-f0-9-]{36}$/).innerText();
   await expect(panel).toContainText("Approved extensions · none");
@@ -189,13 +197,57 @@ test(title, async ({ page, baseURL, context }) => {
   };
   if (scenario === "dirty-cancel") {
     await page.bringToFront();
+    const id = lease.slice("Lease ID ".length);
+    let failRecovery = true;
+    let closeResult = "";
+    const calls: string[] = [];
+    // Keep full-state storage unavailable for the dirty return. Also interrupt
+    // one scoped preflight and lose the reply to the single confirmed close.
+    await page.route(work, async (route) => {
+      const body = route.request().postDataJSON();
+      calls.push(body.action);
+      if (body.action === "state" || (body.action === "recovery" && failRecovery)) {
+        failRecovery = false;
+        return route.fulfill({ status: 503, json: { code: "workbench_storage" } });
+      }
+      if (body.action.startsWith("ide_")) {
+        expect(body.expected_revision).toBe(reserved.expected_revision);
+        expect(body.generation).toBe(reserved.payload.expected_generation);
+        expect(body.action === "ide_status" ? body.payload.lease_id : body.payload.id).toBe(id);
+      }
+      if (body.action !== "ide_close") return route.fallback();
+      const response = await route.fetch({ maxRedirects: 0 });
+      try {
+        expect(response.ok()).toBe(true);
+        const result = (await response.json()).result;
+        expect(result.id).toBe(id);
+        closeResult = result.status;
+      } finally {
+        await response.dispose();
+      }
+      return route.abort("failed");
+    });
+    await local("Refresh IDE status");
+    await expect(panel).toContainText("No IDE command was sent.");
+    expect(calls).toEqual(["recovery"]);
+    await expect(button(page, "Reconcile lease")).toHaveCount(0);
+    await expect(button(page, "Close guest")).toHaveCount(0);
+    await expect(tab).toHaveClass(/\bdirty\b/);
     await local("Refresh IDE status");
     await expect(panel).toContainText("Lease · running");
     await expect(panel).toContainText(lease);
+    expect(calls).toEqual(["recovery", "recovery", "ide_status"]);
+    await expect(panel).toContainText("cannot confirm that the editor is reachable");
     await expect(panel).toContainText("Wait for the unsaved indicator");
-    await local("Preview IDE changes");
+    const [refusal] = await Promise.all([
+      page.waitForResponse((response) => response.url() === work &&
+        response.request().postDataJSON().action === "ide_changes"),
+      local("Preview IDE changes"),
+    ]);
+    expect(refusal.status()).toBe(409);
     await expect(panel).toContainText("No valid change was verified.");
     await expect(button(page, "Publish reviewed copy")).toHaveCount(0);
+    await expect(button(page, "Reconcile lease")).toHaveCount(0);
     await local("Refresh IDE status");
     await expect(panel).toContainText("Lease · running");
     await expect(panel).toContainText(lease);
@@ -203,8 +255,14 @@ test(title, async ({ page, baseURL, context }) => {
     await expect(panel).toContainText("discard any unpublished changes?");
     await local("Cancel");
     await expect(tab).toHaveClass(/\bdirty\b/);
+    expect(calls).not.toContain("ide_close");
     await local("Close guest");
     await local("Confirm close");
+    await expect(panel).toContainText("Closure is unconfirmed.", { timeout: 30000 });
+    expect(["closed", "cleanup_pending"]).toContain(closeResult);
+    await expect(button(page, "Confirm close")).toHaveCount(0);
+    await expect(button(page, "Confirm reconciliation")).toHaveCount(0);
+    await local("Refresh IDE status");
     await expect(panel).toContainText(/Lease · (closed|cleanup pending)/, { timeout: 30000 });
     await expect(panel).toContainText(lease);
     if (await panel.getByText("Lease · cleanup pending", { exact: true }).isVisible()) {
@@ -217,6 +275,10 @@ test(title, async ({ page, baseURL, context }) => {
     await expect(panel).toContainText(lease);
     await expect(panel).toContainText("The original is unchanged.");
     await expect(button(page, "Publish reviewed copy")).toHaveCount(0);
+    expect(calls.filter((action) => action === "ide_close")).toHaveLength(1);
+    expect(calls).not.toContain("state");
+    expect(calls).not.toContain("ide_publish");
+    await page.unroute(work);
     await backToSource();
     await expect(button(page, "Open revision 1")).toHaveCount(0);
     await prepare.click();
@@ -238,7 +300,7 @@ test(title, async ({ page, baseURL, context }) => {
   await expect(preview.locator("pre")).toHaveText(["Review ready", edited]);
   await expect(preview).toContainText("Result SHA-256 " + sha(result));
   await expect(button(page, "Publish reviewed copy")).toBeDisabled();
-  await preview.getByRole("checkbox", { name: /I reviewed this exact change/ }).check();
+  await preview.getByRole("checkbox", { name: /I reviewed this exact change.*discard any unsaved edits/ }).check();
   await local("Publish reviewed copy");
   await expect(panel).toContainText("Lease · published", { timeout: 30000 });
   await expect(panel).toContainText(lease);

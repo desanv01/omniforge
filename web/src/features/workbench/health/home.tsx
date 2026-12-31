@@ -185,12 +185,17 @@ export function Home({ api, deny }: WorkspaceProps) {
     let active = true;
     async function refresh() {
       try {
-        const report = await api.workbenchStatus();
+        // Both reads are session-scoped and independent. Keep case data
+        // behind both checks, including on a keyboard-triggered refresh.
+        const [report, caps] = await Promise.all([
+          api.workbenchStatus().then((value) => {
+            if (active && !api.signal.aborted) setStatus(value);
+            return value;
+          }),
+          api.capabilities(),
+        ]);
         if (!active || api.signal.aborted) return;
-        setStatus(report);
         if (!casesReady(report)) return;
-        const caps = await api.capabilities();
-        if (!active || api.signal.aborted) return;
         if (caps.features.workbench?.status !== "available" || caps.features.cases?.status !== "available")
           throw new CaseError("Check the Workbench profile and try again.");
         const page = await api.list();
@@ -204,6 +209,8 @@ export function Home({ api, deny }: WorkspaceProps) {
         setError("Check that the local Workbench services are running, then check again.");
       } finally {
         if (active && !api.signal.aborted) setChecking(false);
+        // Ignore a late health reply if the capability read failed first.
+        active = false;
       }
     }
     void refresh();

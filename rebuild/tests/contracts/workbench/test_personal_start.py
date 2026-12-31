@@ -255,6 +255,89 @@ class Start(unittest.TestCase):
         self.assertIn("needs inspection", errors.getvalue())
         ports.docker_call.assert_called_once_with(["container", "start", "owned"])
 
+    def test_preflight_and_cleanup_validate_volume_before_reading_container(self):
+        receipt = dict(RECEIPT, volume="volume", volume_pin="pin")
+        for tcp in (False, True):
+            with self.subTest(tcp=tcp), patch.object(profile, "one") as read, \
+                    patch.object(profile, "volume_pin", return_value="other"), self.assertRaises(profile.ProfileError):
+                profile.owned(None, receipt, None, require_tcp_health=tcp)
+            read.assert_called_once_with(None, ["volume", "inspect", "volume"])
+
+    def test_start_inspections_overlap_and_join_on_failure(self):
+        receipt = dict(RECEIPT, volume="volume", volume_pin="pin", role="role", database="db")
+        for failure in (None, RuntimeError("unavailable"), KeyboardInterrupt()):
+            both = threading.Barrier(2, timeout=5)
+            settled = threading.Event()
+            def read(ports, args):
+                if args[0] == "volume":
+                    try:
+                        both.wait()
+                        if failure:
+                            raise profile.ProfileError("volume_unavailable")
+                        return {}
+                    finally:
+                        settled.set()
+                if not settled.is_set():
+                    both.wait()
+                if failure:
+                    raise failure
+                return {"Config": {"Healthcheck": {"Test": ["CMD-SHELL", profile._health_command(receipt)]}}}
+
+            with self.subTest(failure=failure), patch.object(profile, "one", side_effect=read), \
+                    patch.object(profile, "volume_pin", return_value="pin"), \
+                    patch.object(profile, "_container_state", return_value=LIVE):
+                if failure is None:
+                    self.assertIs(profile.owned(None, receipt, None, require_tcp_health=True, startup_probe=True), LIVE)
+                else:
+                    interrupted = isinstance(failure, KeyboardInterrupt)
+                    with self.assertRaises(KeyboardInterrupt if interrupted else profile.ProfileError) as fault:
+                        profile.owned(None, receipt, None, require_tcp_health=True, startup_probe=True)
+                    if not interrupted:
+                        self.assertEqual(fault.exception.code, "volume_unavailable")
+                self.assertTrue(settled.is_set())
+
+    def test_slow_volume_does_not_reuse_an_earlier_container_generation(self):
+        receipt = dict(RECEIPT, volume="volume", volume_pin="pin", role="role", database="db")
+        config = {"Healthcheck": {"Test": ["CMD-SHELL", profile._health_command(receipt)]}}
+        for completed in (True, False):
+            with patch("concurrent.futures.ThreadPoolExecutor") as pool, \
+                    patch.object(profile, "one", return_value={"Config": config}), \
+                    patch.object(profile, "_container_state", side_effect=[LIVE, dict(LIVE, Pid=42)]), \
+                    self.assertRaises(profile.ProfileError) as failure:
+                pending = pool.return_value.__enter__.return_value.submit.return_value
+                pending.done.return_value = completed
+                profile.owned(None, receipt, None, require_tcp_health=True, startup_probe=True)
+            pending.result.assert_called_once()
+            self.assertEqual(failure.exception.code, "store_start_changed")
+
+    def test_store_poll_cadence_includes_inspection_and_caps_wait_at_deadline(self):
+        for cost, expected, expires in ((0.375, 0.625, False), (2, 0.25, False), (89.875, 0.125, True)):
+            ports = Mock()
+            ports.clock.return_value = 0
+            ports.lock.return_value = nullcontext("handle")
+            def delay(seconds):
+                ports.clock.return_value += seconds
+            ports.pause.side_effect = delay
+            def observations():
+                yield PRIOR
+                delay(cost)
+                yield dict(LIVE, Health={"Status": "starting"})
+                if not expires:
+                    yield LIVE
+                yield LIVE
+                yield STOPPED
+            with self.subTest(cost=cost), patch.object(profile, "checked", return_value=RECEIPT), \
+                    patch.object(profile, "owned", side_effect=observations()), \
+                    patch.object(personal, "_settings"), redirect_stdout(StringIO()) as output:
+                with self.assertRaises(profile.ProfileError) if expires else nullcontext() as failure:
+                    with personal._database(Path("history"), "id", ports, report_stop=True):
+                        self.assertFalse(expires)
+                        self.assertIn("2 inspections", output.getvalue())
+                if expires:
+                    self.assertEqual(failure.exception.code, "store_ready_timeout")
+                ports.pause.assert_called_once_with(expected)
+                self.assertIn("History shutdown verified", output.getvalue())
+
     def test_changed_pid_at_cleanup_and_stale_setup_health(self):
         ports = Mock()
         ports.clock.return_value = 0
@@ -382,7 +465,7 @@ class Start(unittest.TestCase):
     def test_store_deadline_counts_inflight_observation_and_stops_once(self):
         for before, elapsed, ready in ((CREATED, 98.2, True), (CREATED, 149.99, True),
                                        (CREATED, 150, False), (CREATED, 150.01, False),
-                                       (PRIOR, 89.99, True), (PRIOR, 90.01, False)):
+                                       (PRIOR, 89.99, True), (PRIOR, 90, False), (PRIOR, 90.01, False)):
             with self.subTest(before=before["Status"], elapsed=elapsed):
                 ports = Mock()
                 ports.clock.return_value = 0
@@ -412,8 +495,9 @@ class Start(unittest.TestCase):
 
         marker = b"OMNIFORGE-WORKBENCH-READY 127.0.0.1:8827\n"
         for first, elapsed, data, failure in (
-                (False, 39.99, marker, None), (False, 40.01, marker, "entry_timeout"),
-                (True, 40.01, marker, None), (True, 89.99, marker, None), (True, 90.01, marker, "entry_timeout"),
+                (False, 39.99, marker, None), (False, 40, marker, "entry_timeout"),
+                (False, 40.01, marker, "entry_timeout"), (True, 40.01, marker, None),
+                (True, 89.99, marker, None), (True, 90, marker, "entry_timeout"), (True, 90.01, marker, "entry_timeout"),
                 (True, 1, b"x"*512 + marker, "entry_marker_missing")):
             with self.subTest(first=first, elapsed=elapsed), redirect_stdout(StringIO()), \
                     redirect_stderr(StringIO()) as errors, patch.object(profile, "node"), \
@@ -440,18 +524,19 @@ class Start(unittest.TestCase):
                 child.stdin.close.assert_called_once()
 
     def test_late_first_migration_is_not_retried_or_followed_by_owner_writes(self):
-        engine = Mock()
-        engine.connect.return_value = nullcontext(Mock())
-        with redirect_stdout(StringIO()) as output, patch("sqlalchemy.inspect") as inspect, \
-                patch.object(personal.db, "admit_runtime_connection"), \
-                patch.object(personal.migrate, "upgrade") as upgrade, self.assertRaises(profile.ProfileError) as error:
-            inspect.return_value.get_table_names.return_value = []
-            personal._principal(None, engine, "id", "token", personal.migrate.GROUP5,
-                                clock=Mock(side_effect=[0, 90.01]))
-        self.assertEqual(error.exception.code, "migration_over_budget")
-        self.assertIn("90.010 s", output.getvalue())
-        upgrade.assert_called_once()
-        engine.begin.assert_not_called()
+        for elapsed in (90, 90.01):
+            engine = Mock()
+            engine.connect.return_value = nullcontext(Mock())
+            with self.subTest(elapsed=elapsed), redirect_stdout(StringIO()) as output, \
+                    patch("sqlalchemy.inspect") as inspect, patch.object(personal.db, "admit_runtime_connection"), \
+                    patch.object(personal.migrate, "upgrade") as upgrade, self.assertRaises(profile.ProfileError) as error:
+                inspect.return_value.get_table_names.return_value = []
+                personal._principal(None, engine, "id", "token", personal.migrate.GROUP5,
+                                    clock=Mock(side_effect=[0, elapsed]))
+            self.assertEqual(error.exception.code, "migration_over_budget")
+            self.assertIn(f"{elapsed:.3f} s", output.getvalue())
+            upgrade.assert_called_once()
+            engine.begin.assert_not_called()
 
     def test_only_already_current_workbench_skips_migration(self):
         target = personal.migrate.GROUP5

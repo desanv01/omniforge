@@ -11,6 +11,41 @@ const prompt = (page: Page) => page.getByRole("dialog", { name: "Leave this case
 const back = (page: Page) => page.evaluate(() => history.back());
 const file = { name: "handoff.txt", mimeType: "text/plain", buffer: Buffer.from("Read here. Read here.") };
 
+test("dropping a file queues it next to the picker selection without submitting either file", async ({ page, baseURL }) => {
+  const errors = await signIn(page, baseURL);
+  await page.getByRole("link", { name: "Open Cases", exact: true }).click();
+  await button(page, "New case").click();
+  await page.locator("#case-title").fill("File queue " + randomUUID());
+  await button(page, "Create case").click();
+  const picker = page.locator("#evidence-files");
+  await picker.setInputFiles(file);
+  const original = page.url();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.includes("/artifacts"))
+      writes.push(request.method());
+  });
+  const dataTransfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Training"], "drop.txt", { type: "text/plain" }));
+    return data;
+  });
+  const evidence = page.getByRole("region", { name: "Evidence", exact: true });
+  await evidence.getByRole("heading", { name: "Evidence", exact: true }).dispatchEvent("drop", { dataTransfer });
+  await expect(button(page, "Remove drop.txt from selection")).toHaveCount(0);
+  await button(page, "Add files").dispatchEvent("dragover", { dataTransfer });
+  await button(page, "Add files").dispatchEvent("drop", { dataTransfer });
+  await dataTransfer.dispose();
+  await expect(evidence).toContainText("2 selected");
+  await button(page, "Remove drop.txt from selection").click();
+  await expect(button(page, "Remove handoff.txt from selection")).toBeVisible();
+  await evidence.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(evidence).toContainText("No files selected");
+  await expect(page).toHaveURL(original);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 test("history navigation retains citation, focus and pending files, then saves or discards only on request", async ({
   page,
   baseURL,

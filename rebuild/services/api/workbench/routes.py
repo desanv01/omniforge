@@ -182,6 +182,10 @@ def controlled(transaction, session, history, key, value, origin):
 
     family, _, action = value.action.partition("_")
     payload = dict(value.payload)
+    if value.action in ("ide_close", "ide_reconcile"):
+        # Session recovery has its own restricted ide_settle route. In the
+        # editor the user must confirm the specific state they were shown.
+        research.require(payload.keys() == {"id", "expected_status", "expected_generation"})
     if action == "settle":
         research.require(family in ("task", "ide") and payload.keys() == {"id"})
         action = "reconcile"

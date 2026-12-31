@@ -10,6 +10,67 @@ from tests.contracts.workbench.test_documents import training_pdf
 
 
 class PdfIntegrity(TestCase):
+    def test_windows_parser_rejects_wrong_interpreter_or_missing_venv_path(self):
+        with patch.object(pdf.sys, "_base_executable", "foreign-python.exe", create=True):
+            with self.assertRaises(ValueError):
+                pdf._windows_runtime()
+        with patch.object(pdf.sys, "path", []):
+            with self.assertRaises(ValueError):
+                pdf._windows_runtime()
+
+    @skipUnless(pdf.os.name == "nt", "Windows venv launcher")
+    def test_windows_direct_worker_uses_only_the_current_isolated_runtime(self):
+        base, site = pdf._windows_runtime()
+        self.assertIn(site, pdf.sys.path)
+        self.assertNotEqual(base, pdf.sys.executable)
+        with patch("subprocess.Popen", side_effect=OSError) as spawn:
+            self.assertEqual(pdf.extract(training_pdf(2), 5), ("extractor_unavailable", []))
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[:4], [base, "-I", "-S", "-B"])
+        self.assertEqual(command[-2], site)
+        self.assertEqual(spawn.call_args.kwargs["env"]["PATH"], "")
+        with patch.object(pdf.sys, "_base_executable", "foreign-python.exe"), patch("subprocess.Popen") as spawn:
+            self.assertEqual(pdf.extract(training_pdf(2), 5), ("extractor_unavailable", []))
+            spawn.assert_not_called()
+
+    def test_watchdog_time_is_never_charged_to_an_unfinished_import(self):
+        transcript = b"init=1,1\njob=2,2\ninput=3,3\nadmit=4,4\nsearch=5,5\nimport=6,6\n"
+        for tail in (b"", b"reader=7,", b"serialize=9,9\n"):
+            with self.subTest(tail=tail), patch.object(pdf, "_run", return_value=(transcript + tail, "time_limit")), \
+                    self.assertLogs(pdf.__name__) as log:
+                self.assertEqual(pdf.extract(training_pdf(2), 5), ("time_limit", []))
+            self.assertNotIn("import_ms=", log.output[0])
+            self.assertNotIn("import_cpu_ms=", log.output[0])
+            self.assertIn("search_cpu_ms=", log.output[0])
+            self.assertNotIn("Training excerpt", log.output[0])
+
+    def test_parent_validation_shares_the_deadline_and_refuses_memory_failure(self):
+        response = b'pages=1\n["ready",["prefix"]]\nexit=8'
+        with patch.object(pdf, "_run", return_value=(response, None)):
+            with patch.object(pdf, "perf_counter_ns", side_effect=[0, pdf.NS + 1_000_000]), \
+                    self.assertLogs(pdf.__name__) as log:
+                self.assertEqual(pdf.extract(training_pdf(), 1), ("time_limit", []))
+            self.assertIn("overrun_ms=1.000", log.output[0])
+            with patch.object(pdf, "_decode", side_effect=MemoryError):
+                self.assertEqual(pdf.extract(training_pdf(), 1), ("memory_limit", []))
+
+    def test_late_start_counts_cleanup_after_process_exit(self):
+        with patch("subprocess.Popen") as spawn, patch.object(pdf, "perf_counter_ns",
+                side_effect=[0, pdf.NS + 1, pdf.NS + 3_000_000]), patch.object(
+                pdf.time, "perf_counter_ns", side_effect=[0, pdf.NS + 2_000_000]), self.assertLogs(pdf.__name__) as log:
+            self.assertEqual(pdf.extract(training_pdf(), 1), ("time_limit", []))
+        spawn.return_value.__enter__.return_value.kill.assert_called_once()
+        spawn.return_value.__exit__.assert_called_once()
+        self.assertIn("cleanup_overrun_ms=2.000", log.output[0])
+
+    def test_failed_watchdog_allocation_kills_and_reaps_worker(self):
+        with patch("subprocess.Popen") as spawn, patch("threading.Timer", side_effect=MemoryError):
+            self.assertEqual(pdf.extract(training_pdf(), 5), ("memory_limit", []))
+            worker = spawn.return_value.__enter__.return_value
+            worker.kill.assert_called_once()
+            worker.communicate.assert_not_called()
+            spawn.return_value.__exit__.assert_called_once()
+
     def test_only_a_complete_worker_reply_can_publish_text(self):
         body = b'pages=1\n["ready",["prefix"]]'
         for tail in (b"", b"\nexit=", b"\nexit=bad", b"\nexit=8\ntrailing"):
@@ -80,6 +141,8 @@ class PdfIntegrity(TestCase):
         self.assertEqual(status, "ready")
         self.assertEqual(len(pages), 1)
         self.assertIn("Training excerpt", pages[0])
-        for phase in ("spawn", "startup", "import", "count", "extract", "serialize", "exit"):
+        for phase in ("admission", "spawn", "startup", "init", "job", "input", "admit", "import", "import_cpu",
+                      "reader", "count", "extract", "serialize", "flush", "exit", "reap", "cleanup_overrun"):
             self.assertRegex(log.output[0], rf"\b{phase}_ms=\d+\.\d+")
         self.assertNotIn("Training excerpt", log.output[0])
+        self.assertNotIn(pdf.sys.executable, log.output[0])

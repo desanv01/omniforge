@@ -11,7 +11,20 @@ export const leaseId = z
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const selected = z.object({ snapshot_id: uuid, member_id: uuid });
 export type Source = z.infer<typeof selected>;
-export const state = z.object({ generation: z.int().nonnegative() });
+const state = z.object({ generation: z.int().nonnegative() });
+const recovery = state
+  .extend({
+    tasks: z.array(z.unknown()),
+    leases: z.array(
+      z.strictObject({
+        id: leaseId,
+        deadline: z.iso.datetime({ offset: true }),
+        status: z.enum(["starting", "running", "cleanup_pending"]),
+      }),
+    ),
+  })
+  .strict()
+  .refine(({ leases }) => new Set(leases.map((row) => row.id)).size === leases.length);
 
 const source = selected
   .extend({
@@ -89,6 +102,32 @@ export type Lease = Omit<z.infer<typeof response>, "launch">;
 export type Action = "preview" | "start" | "status" | "changes" | "publish" | "close" | "reconcile";
 export function active(status: Lease["status"]) {
   return status === "running" || status === "starting" || status === "cleanup_pending";
+}
+
+export class LeaseChanged extends Error {}
+
+// Only the owner with write access can read recovery. It can identify an
+// unsettled lease even when storage blocks state. It cannot prove the member,
+// the grant on that lease, or the presence of a guest or unsaved edits.
+export async function leaseScope(
+  request: (action: string, payload: Record<string, unknown>, write: boolean) => Promise<unknown>,
+  id?: string,
+) {
+  if (!id) return { ...state.parse(await request("state", {}, false)), verify: undefined };
+  const summary = recovery.parse(await request("recovery", {}, false));
+  const row = summary.leases.find((entry) => entry.id === id);
+  return {
+    generation: summary.generation,
+    verify(lease: Lease, expectedGeneration?: number) {
+      if (
+        lease.id !== id ||
+        (expectedGeneration !== undefined && expectedGeneration !== summary.generation) ||
+        active(lease.status) !== !!row ||
+        (row && (row.status !== lease.status || Date.parse(row.deadline) !== Date.parse(lease.expires_at)))
+      )
+        throw new LeaseChanged();
+    },
+  };
 }
 export function localOwner() {
   return /^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}$/.test(window.location.origin) && Number(window.location.port) >= 1024;

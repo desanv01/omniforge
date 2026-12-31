@@ -53,6 +53,10 @@ export function Origins({
   const [filter, setFilter] = useState("");
   const visible = filterOrigins(origins, filter);
   const picker = useRef<HTMLInputElement>(null);
+  const dropArea = useRef<HTMLDivElement>(null);
+  const queue = (selection: FileList | null) => {
+    if (canWrite && !disabled && selection?.length) choose([...files, ...Array.from(selection)]);
+  };
   const over = files.some((file) => file.size > limit);
   let accepted = ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json";
   let types = "UTF-8 text or JSONL";
@@ -64,13 +68,28 @@ export function Origins({
     types = "UTF-8 text, JSONL, JSON source bundles, HTML or Python";
   }
   return (
-    <section aria-label="Evidence" className="min-w-0 space-y-3">
+    <section
+      aria-label="Evidence"
+      className="min-w-0 space-y-3"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          const allowed = canWrite && !disabled && dropArea.current?.contains(event.target as Node);
+          event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+        }
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        if (dropArea.current?.contains(event.target as Node)) queue(event.dataTransfer.files);
+      }}
+    >
       <div className="flex items-baseline justify-between">
         <h3 className="font-semibold text-base">Evidence</h3>
         <p className="text-muted-foreground text-xs">{origins.length} origins</p>
       </div>
       {canWrite && (
-        <div className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
+        <div ref={dropArea} className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
           <Button type="button" variant="outline" disabled={disabled} onClick={() => picker.current?.click()}>
             {files.length ? "Add files" : "Choose evidence files"}
           </Button>
@@ -84,8 +103,7 @@ export function Origins({
             disabled={disabled}
             accept={accepted}
             onChange={(event) => {
-              const additions = Array.from(event.target.files ?? []);
-              if (additions.length) choose([...files, ...additions]);
+              queue(event.target.files);
               event.target.value = "";
             }}
           />
@@ -95,7 +113,8 @@ export function Origins({
               : "No files selected"}
           </p>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {types} · {size(limit)} per file. Each upload has its own origin. Capture time is unknown.
+            Choose files or drop them here, then select Upload evidence. {types} · {size(limit)} per file. Each upload
+            has its own origin. Capture time is unknown.
           </p>
           {!!files.length && (
             <>
