@@ -25,6 +25,7 @@ type EvidenceProps = {
   origins: Artifact[];
   limit: number;
   files: File[];
+  uploadAttempted: boolean;
   disabled: boolean;
   selected: Artifact[];
   activeId?: string;
@@ -41,6 +42,7 @@ export function Origins({
   origins,
   limit,
   files,
+  uploadAttempted,
   disabled,
   selected,
   activeId,
@@ -58,6 +60,8 @@ export function Origins({
     if (canWrite && !disabled && selection?.length) choose([...files, ...Array.from(selection)]);
   };
   const over = files.some((file) => file.size > limit);
+  const checkResult = files.length > 1 ? "Check first upload result" : "Check upload result";
+  const uploadStatus = uploadAttempted ? checkResult : "Not uploaded";
   let accepted = ".txt,.log,.jsonl,.ndjson,.json,text/plain,application/json";
   let types = "UTF-8 text or JSONL";
   if (auth.isWorkbench()) {
@@ -86,7 +90,9 @@ export function Origins({
     >
       <div className="flex items-baseline justify-between">
         <h3 className="font-semibold text-base">Evidence</h3>
-        <p className="text-muted-foreground text-xs">{origins.length} origins</p>
+        <p className="text-muted-foreground text-xs">
+          {origins.length} {origins.length === 1 ? "origin" : "origins"}
+        </p>
       </div>
       {canWrite && (
         <div ref={dropArea} className="space-y-3 rounded-lg border border-dashed bg-muted/30 p-3">
@@ -109,7 +115,7 @@ export function Origins({
           />
           <p role="status" className="text-sm">
             {files.length
-              ? `${files.length} selected · ${size(files.reduce((sum, file) => sum + file.size, 0))} · Not uploaded`
+              ? `${files.length} selected · ${size(files.reduce((sum, file) => sum + file.size, 0))} · ${uploadStatus}`
               : "No files selected"}
           </p>
           <p className="text-muted-foreground text-xs leading-relaxed">
@@ -272,7 +278,7 @@ function Origin({
           >
             <p className="flex items-center gap-1 text-xs">
               <FileText className="size-3 shrink-0" aria-hidden />
-              {a.bytes} bytes · end excluded
+              {a.bytes} {a.bytes === 1 ? "byte" : "bytes"} · end excluded
             </p>
             <div className="grid grid-cols-2 gap-2">
               <label htmlFor={`start-${a.id}`} className="grid gap-1 text-xs">

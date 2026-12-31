@@ -43,7 +43,7 @@ function Summary({ data }: { data: Snapshot }) {
   return (
     <div className="min-w-0 space-y-1">
       <h4 className="font-semibold text-base">
-        {data.repository} · {data.members.length} files · {size(data.total_bytes)}
+        {data.repository} · {data.members.length} file{data.members.length === 1 ? "" : "s"} · {size(data.total_bytes)}
       </h4>
       <p>
         Issuer {data.issuer} · {data.enumeration.replaceAll("_", " ")}

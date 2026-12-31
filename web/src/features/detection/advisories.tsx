@@ -20,7 +20,7 @@ function SnapshotInfo({ source }: { source: Snapshot }) {
     <details className="min-w-0 space-y-1 text-sm">
       <summary className="cursor-pointer font-medium">
         {source.kind === "kev" ? "Advisories" : "Inventory"} · v{source.revision} · {source.total} active ·{" "}
-        {source.age_days} days old
+        {source.age_days} day{source.age_days === 1 ? "" : "s"} old
       </summary>
       <p>
         {source.publisher} · {source.title} · {source.source_version}

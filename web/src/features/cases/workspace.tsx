@@ -271,6 +271,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
   const [refreshRequired, setRefreshRequired] = useState("");
   const refreshButton = useRef<HTMLButtonElement>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [uploadAttempted, setUploadAttempted] = useState(false);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<Results>();
   const [unchecked, setUnchecked] = useState<string[]>([]);
@@ -395,8 +396,11 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
       let record = item;
       const added: Artifact[] = [];
       for (const file of files) {
+        // Only the queue head has been attempted. Keep that distinction if verification fails.
+        setUploadAttempted(true);
         const { origin, record: fresh } = await api.upload(record, file, limit);
         if (api.signal.aborted) return;
+        setUploadAttempted(false);
         record = fresh;
         added.push(origin);
         setFiles((previous) => previous.slice(1));
@@ -872,6 +876,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                     limit={limit}
                     origins={origins}
                     files={files}
+                    uploadAttempted={uploadAttempted}
                     selected={selected}
                     activeId={passage?.origin.id}
                     search={(origin) => {
@@ -884,6 +889,7 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                     }}
                     disabled={blocked}
                     choose={(value) => {
+                      if (value[0] !== files[0]) setUploadAttempted(false);
                       setFiles(value);
                       work.clear();
                     }}
@@ -930,7 +936,8 @@ export function Workspace(props: WorkspaceProps & { id: string; accessVersion: n
                     {result && (
                       <div className="rounded-lg border">
                         <p role="status" className="bg-muted/50 px-3 py-2 text-sm">
-                          {result.matches.length} of {result.total_matches} matches in selected evidence
+                          {result.matches.length} of {result.total_matches}{" "}
+                          {result.total_matches === 1 ? "match" : "matches"} in selected evidence
                           {result.has_more ? " · More available" : ""}
                         </p>
                         <ol className="max-h-64 divide-y overflow-y-auto">

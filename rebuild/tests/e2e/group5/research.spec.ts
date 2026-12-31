@@ -128,6 +128,7 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   const rejected = page.waitForResponse(response => response.url().endsWith("/workbench/work") && response.status() === 422);
   await button(page, "Save research note").press("Enter");
   await sent;
+  await expect(page.getByRole("timer").filter({ hasText: /[1-9]\d* s elapsed/ })).toBeInViewport();
   // Headless tabs do not reliably background each other. Force the same
   // visibility signal while the response is held, then restore the browser property.
   await page.evaluate(() => {
@@ -149,7 +150,8 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await expect(editor).toBeEnabled();
   await expect(editor).toHaveValue(note);
   await button(page, "Save research note").press("Enter");
-  await expect(panel.getByText(/Research interrupted/)).toBeVisible();
+  await expect(panel.getByText(/Research interrupted/)).toBeInViewport();
+  await expect(button(page, "Refresh research")).toBeInViewport();
   await expect(editor).toHaveValue(note);
   await expect(button(page, "Save research note")).toBeDisabled();
   expect(lost).toBe(1);
@@ -175,6 +177,10 @@ test("case research verifies duplicate origins and retires corrected notes", asy
     }),
   ]);
   await expect(panel.getByText("Research note saved.")).toBeVisible();
+  await button(page, "Correct").click();
+  await expect(panel.getByLabel("Corrected note")).toBeVisible();
+  await expect(panel.getByText("Research note saved.", { exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(passage).toHaveCount(0);
   await expect(panel.getByRole("article").filter({ hasText: note })).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 900 });

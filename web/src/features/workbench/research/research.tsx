@@ -69,7 +69,24 @@ function problem(error: unknown) {
   return "Research interrupted. Refresh to check the saved records before submitting another change.";
 }
 
-function Pending({ label, stop }: { label: string; stop?: () => void }) {
+// After a long submission the disabled field can be far below its status.
+// Reveal feedback once without focusing a new action or following the user.
+function revealFeedback(node: HTMLElement | null) {
+  if (!node?.isConnected || document.hidden || !node.getClientRects().length) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && !node.closest("section")?.contains(active)) return;
+  const { top, bottom } = node.getBoundingClientRect();
+  if (top < 64 || bottom > window.innerHeight)
+    node.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+}
+
+function Pending({ label, stop, saving }: { label: string; stop?: () => void; saving?: boolean }) {
+  const status = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!saving) return;
+    const timer = window.setTimeout(() => revealFeedback(status.current), 1200);
+    return () => window.clearTimeout(timer);
+  }, [saving]);
   const [seconds, setSeconds] = useState(0);
   useLayoutEffect(() => {
     const start = performance.now();
@@ -77,7 +94,7 @@ function Pending({ label, stop }: { label: string; stop?: () => void }) {
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div ref={status} className="flex flex-wrap items-center gap-2">
       <p role="status">
         {label} {seconds >= 15 && "Taking longer than expected."}
       </p>
@@ -114,6 +131,10 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
   const [checkFailed, setCheckFailed] = useState(false);
   const [interrupted, setInterrupted] = useState<Edit>();
   const [conflict, setConflict] = useState("");
+  const notice = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (interrupted && !busy && !checking && !signal.aborted) revealFeedback(notice.current);
+  }, [interrupted, busy, checking, signal]);
   usePanelBlock(editing || conflict ? "draft" : null);
   const draft = useRef("");
   const [retry, setRetry] = useState<{ label: string; job: Job }>();
@@ -354,27 +375,30 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
       data-case-dirty={!!editing || !!conflict}
       className="min-w-0 space-y-4 border-t pt-5 text-sm [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-semibold text-xl">Research</h3>
-        <Button
-          variant="outline"
-          disabled={!!busy || signal.aborted || !!checking || !!conflict || (!!editing && !interrupted)}
-          onClick={() => (interrupted ? setChecking(1) : refresh())}
-        >
-          <RefreshCw aria-hidden /> Refresh research
-        </Button>
+      <div ref={notice} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold text-xl">Research</h3>
+          <Button
+            variant="outline"
+            disabled={!!busy || signal.aborted || !!checking || !!conflict || (!!editing && !interrupted)}
+            onClick={() => (interrupted ? setChecking(1) : refresh())}
+          >
+            <RefreshCw aria-hidden /> Refresh research
+          </Button>
+        </div>
+        <p className="text-muted-foreground">
+          Only selected originals in this case are searched. Returning to an edit checks access again.
+        </p>
+        {error && (
+          <Notice retry={retry && !busy && !checking ? () => run(retry.label, retry.job) : undefined}>{error}</Notice>
+        )}
+        {interrupted && <p>Refresh research to check saved records before editing or submitting again.</p>}
       </div>
-      <p className="text-muted-foreground">
-        Only selected originals in this case are searched. Returning to an edit checks access again.
-      </p>
-      {error && (
-        <Notice retry={retry && !busy && !checking ? () => run(retry.label, retry.job) : undefined}>{error}</Notice>
-      )}
-      {interrupted && <p>Refresh research to check saved records before editing or submitting again.</p>}
       {editing && !interrupted && <p>Save or cancel the current edit before opening another note or refreshing.</p>}
       {busy ? (
         <Pending
           label={busy}
+          saving={!reading}
           stop={reading ? () => retire("Reading stopped. Refresh research to load the latest records.") : undefined}
         />
       ) : (
@@ -424,6 +448,7 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
             editing={editing}
             setEditor={(id) => {
               draft.current = "";
+              if (id) setMessage((previous) => (Object.values<string>(outcome).includes(previous) ? "" : previous));
               setEditor(id);
             }}
             request={request}
