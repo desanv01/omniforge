@@ -255,6 +255,21 @@ class LeaseTests(TestCase):
         self.start.assert_not_called()
         self.stop.assert_not_called()
 
+    def test_stale_preview_cancel_cannot_stop_a_guest_started_in_another_tab(self):
+        plan = self.plan()
+        cancel = dict(id=plan["id"], expected_status="planned", expected_generation=0)
+        self.call("start", dict(id=plan["id"], approval_digest=plan["approval_digest"]))
+        with self.assertRaises(Problem):
+            self.call("close", cancel)
+        with self.assertRaises(Problem):
+            self.call("reconcile", dict(cancel, expected_status="running", expected_generation=1))
+        self.assertEqual(self.rows[UUID(plan["id"])]["status"], "running")
+        self.stop.assert_not_called()
+        confirmed = dict(cancel, expected_status="running")
+        self.assertEqual(self.call("close", confirmed, key="confirmed")["status"], "closed")
+        self.assertEqual(self.call("close", confirmed, key="confirmed")["status"], "closed")
+        self.stop.assert_called_once_with(UUID(plan["id"]))
+
     def test_cancel_pending_blocks_publication_and_reconciles_only_the_same_lease(self):
         request = self.proposal()
         ref = {"id": request["id"]}
@@ -333,8 +348,17 @@ class LeaseTests(TestCase):
         self.read.return_value = change.BASE
         with self.assertRaises(Problem):
             self.call("changes", ref)
-        self.read.side_effect = OSError("Guest gone")
-        self.assertEqual(self.call("changes", ref)["status"], "interrupted")
+        for failure in (OSError(), TimeoutError(), ValueError()):
+            self.read.side_effect = failure
+            with self.assertRaises(Problem):
+                self.call("changes", ref)
+            self.stop.assert_not_called()
+            self.assertEqual(self.rows[UUID(ref["id"])]["status"], "running")
+        self.read.side_effect = None
+        self.read.return_value = EDITED
+        self.assertEqual(self.call("changes", ref)["changes"]["after"], EDITED.decode())
+        self.start.call_args.args[4]()
+        self.assertEqual(self.rows[UUID(ref["id"])]["status"], "interrupted")
         self.assertFalse(self.published or self.series.copies)
 
     def test_case_generation_and_review_version_are_rechecked(self):

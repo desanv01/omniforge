@@ -69,7 +69,14 @@ def _uuid(value):
 
 def _arguments(binding, key, action, payload, lease_id):
     _require(type(binding) is str and _PIN.fullmatch(binding) and type(action) is str
-             and action in _FIELDS and type(payload) is dict and payload.keys() == _FIELDS[action])
+             and action in _FIELDS and type(payload) is dict)
+    fields = _FIELDS[action]
+    if action in ("close", "reconcile") and "expected_status" in payload:
+        fields = fields | {"expected_status", "expected_generation"}
+        _require(payload["expected_status"] in ("planned", *_ACTIVE)
+                 and type(payload.get("expected_generation")) is int
+                 and 0 <= payload["expected_generation"] <= 2147483647)
+    _require(payload.keys() == fields)
     if action == "status":
         _require(key is None and type(lease_id) is UUID and lease_id.int)
         return lease_id, None, None
@@ -262,6 +269,10 @@ def _copy(transaction, binding, identity, action, payload, op, fingerprint, publ
     try:
         raw = runtime.read(identity, freeze=action == "publish")
     except Exception:
+        if action == "changes":
+            # A save in progress or a transport timeout cannot establish loss.
+            # The independent expiry and guest-loss callbacks still apply.
+            raise Problem(409, "ide_changed", "conflict", "Refresh status and retry the preview.") from None
         return _settle(transaction, binding, identity, "interrupted")
     if action == "publish" and not runtime.stop(identity):
         return _settle(transaction, binding, identity, "interrupted")
@@ -317,6 +328,12 @@ def execute(transaction, binding, key, action, payload, *, lease_id=None, publis
                 store.lease(row)
                 seconds = (row["deadline"] - store.now()).total_seconds()
             elif action in ("close", "reconcile"):
+                if "expected_status" in payload:
+                    # A second tab can start a preview between the confirmation
+                    # and this transaction. Never turn Cancel into guest loss.
+                    store.authorize(row)
+                    change.check(row["status"] == payload["expected_status"]
+                                 and store.generation() == payload["expected_generation"])
                 if action == "close" and row["status"] == "planned":
                     row["operations"][op] = fingerprint
                     store.save(row, "closed")

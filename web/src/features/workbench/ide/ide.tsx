@@ -53,9 +53,10 @@ const busyNames: Record<Action, string> = {
 
 const advice: Record<Lease["status"], string> = {
   planned: "Review the permissions before starting. Approval expires three minutes after the preview.",
-  starting: "Startup is unconfirmed. Refresh status. If startup remains unconfirmed, stop the guest after its deadline.",
+  starting:
+    "Startup is unconfirmed. Refresh status. If startup remains unconfirmed, stop the guest after its deadline.",
   running:
-    "Save the second line in the editor and return here to preview your change. If the tab did not open, allow pop-ups for Workbench, close the guest and start a fresh preview.",
+    "This lease record cannot confirm that the editor is reachable or that your edits are saved. Return to the editor tab to save line 2. If it did not open, check pop-up permissions before starting a fresh preview.",
   cleanup_pending:
     "Cleanup is incomplete. Reconcile this lease before opening another workspace. If startup was unconfirmed, wait until the guest deadline and check again.",
   closed: "The lease is closed. The original is unchanged.",
@@ -165,7 +166,8 @@ function Changes({ change, act }: { change: NonNullable<Lease["changes"]>; act: 
           checked={reviewed}
           onChange={(e) => setReviewed(e.target.checked)}
         />
-        <span>I reviewed this exact change and approve a new detached Review revision.</span>
+        <span>I reviewed this exact change and approve a new detached Review revision using only the saved bytes shown.
+          Stop the guest and discard any unsaved edits.</span>
       </label>
       <Button type="button" disabled={!reviewed} onClick={() => act("publish")}>
         Publish reviewed copy
@@ -234,8 +236,8 @@ function LeaseDetails({
             <p>
               Change only “Review ready” on line 2. Use 1–120 characters, starting with a letter or digit. Use ASCII
               letters, digits, spaces, periods, commas, parentheses or hyphens. Keep the final line break. Press Ctrl+S
-              to save. Wait for the unsaved indicator on the training.txt tab to clear. The preview reads the saved
-              file only.
+              to save. Wait for the unsaved indicator on the training.txt tab to clear. The preview reads the saved file
+              only.
             </p>
             <Button type="button" variant="outline" disabled={!!open} onClick={() => act("changes")}>
               Preview IDE changes
@@ -291,7 +293,7 @@ function Lookup({ lookup }: { lookup: (id: string) => void }) {
 }
 
 function Workspace(props: Props) {
-  const { model, busy, known, error, expired, refresh, act, ready, open, lookup } = useLease(props);
+  const { model, busy, error, expired, refresh, act, ready, open, lookup } = useLease(props);
   const lease = model?.lease;
   const canWrite = props.canWrite === true && !props.signal.aborted;
   const blocked = canWrite && !!lease && (active(lease.status) || lease.status === "planned");
@@ -315,8 +317,9 @@ function Workspace(props: Props) {
         lease before continuing.
       </p>
       <p>
-        If the IDE fails or you lose the lease ID, open <strong>Session recovery</strong> in this case to stop the guest
-        and discard unpublished changes.
+        If status is unavailable, keep the editor tab open. Back to Source opens the original without stopping the
+        guest. Use <strong>Session recovery</strong> in this case to check the lease ID before deciding whether to stop
+        the guest and discard unpublished changes.
       </p>
       {!canWrite && <Notice>Write access is required to start, change or close an IDE lease.</Notice>}
       {error && <Notice>{error}</Notice>}
@@ -338,7 +341,7 @@ function Workspace(props: Props) {
             </Button>
           </>
         )}
-        {model && !lease && <Lookup lookup={lookup} />}
+        {!lease && !busy && !props.signal.aborted && <Lookup lookup={lookup} />}
         {lease && (
           <LeaseDetails
             key={lease.id}
@@ -348,16 +351,6 @@ function Workspace(props: Props) {
             act={act}
             open={ready ? open : undefined}
           />
-        )}
-        {known && canWrite && (
-          <div className="space-y-2">
-            <p>
-              Check this lease ID before discarding any unpublished changes. Reconciliation only stops the specified
-              guest.
-            </p>
-            <p className="font-mono text-xs">Lease ID {known}</p>
-            <Stop act={act} reconcile />
-          </div>
         )}
         {props.onClose && (
           <Button type="button" variant="outline" disabled={blocked} onClick={props.onClose}>
