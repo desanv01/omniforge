@@ -367,6 +367,7 @@ test("rejections remain editable and recovery rechecks the same operation before
     await expect(editor).toHaveValue(text);
   }
   await button(page, "Save note").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Save unconfirmed." })).toContainText("Select “Check saved note”");
   const check = button(page, "Check saved note");
   await check.click();
   await expect.poll(() => reads).toBe(1);
@@ -376,6 +377,7 @@ test("rejections remain editable and recovery rechecks the same operation before
   await button(page, "Retry same note").click();
   await check.click();
   await expect(page.getByRole("alert").filter({ hasText: "matching note exists without a confirmed operation" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "The list may be out of date" })).toContainText("Select “Check saved note”");
   await expect(editor).toHaveValue(text);
   await expect(editor).toHaveJSProperty("readOnly", true);
   expect(keys[2]).toBeTruthy();

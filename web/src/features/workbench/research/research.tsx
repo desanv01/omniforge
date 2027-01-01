@@ -395,7 +395,9 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
         )}
         {interrupted && <p>Refresh research to check saved records before editing or submitting again.</p>}
       </div>
-      {editing && !interrupted && <p>Save or cancel the current edit before opening another note or refreshing.</p>}
+      {editing && !interrupted && !busy && !checking && (
+        <p>Save or cancel the current edit before opening another note or refreshing.</p>
+      )}
       {busy ? (
         <Pending
           label={busy}

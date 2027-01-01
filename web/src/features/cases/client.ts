@@ -207,10 +207,10 @@ export class PendingNote extends CaseError {
   ) {
     super(
       conflict
-        ? `${conflict} Your draft is preserved. Check the saved notes before continuing.`
+        ? `${conflict} Your draft is preserved. The list may be out of date. Select “Check saved note” to verify the result.`
         : retry
           ? "No matching saved note yet. Retry the unchanged note with the same operation key or check again."
-          : "Save unconfirmed. Check saved notes before retrying. Your draft is still here.",
+          : "Save unconfirmed. Select “Check saved note” before retrying. Your draft is still here.",
     );
   }
 }
