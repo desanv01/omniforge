@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { interruptedRead } from "@/features/cases/access";
 import { Notice, ScrollTarget, size } from "@/features/cases/common";
+import { counted } from "@/features/cases/count";
 
 import { usePanelBlock } from "../findings/panel";
 import {
@@ -394,7 +395,9 @@ export function Research({ caseId, revision, request, signal, canWrite = true, o
         )}
         {interrupted && <p>Refresh research to check saved records before editing or submitting again.</p>}
       </div>
-      {editing && !interrupted && <p>Save or cancel the current edit before opening another note or refreshing.</p>}
+      {editing && !interrupted && !busy && !checking && (
+        <p>Save or cancel the current edit before opening another note or refreshing.</p>
+      )}
       {busy ? (
         <Pending
           label={busy}
@@ -601,7 +604,7 @@ function Documents({ scope, canWrite, request, run, change, editing, setEditor, 
           setCoverage(state.coverage);
           setResults(undefined);
           setIndexed(
-            `Index verified · ${state.documents} originals · ${state.passages} passages · ${state.generation}`,
+            `Index verified · ${counted(state.documents, "original")} · ${counted(state.passages, "passage")} · ${state.generation}`,
           );
         };
       },

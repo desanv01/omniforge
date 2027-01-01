@@ -207,10 +207,10 @@ export class PendingNote extends CaseError {
   ) {
     super(
       conflict
-        ? `${conflict} Your draft is preserved. Check the saved notes before continuing.`
+        ? `${conflict} Your draft is preserved. The list may be out of date. Select “Check saved note” to verify the result.`
         : retry
           ? "No matching saved note yet. Retry the unchanged note with the same operation key or check again."
-          : "Save unconfirmed. Check saved notes before retrying. Your draft is still here.",
+          : "Save unconfirmed. Select “Check saved note” before retrying. Your draft is still here.",
     );
   }
 }
@@ -709,7 +709,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
       } while (next && items.length < 128);
       return { items, partial: !!next };
     },
-    async upload(item: CaseRecord, file: File, limit: number) {
+    async upload(item: CaseRecord, file: File, limit: number, onAttempt?: (file: File) => void) {
       if (file.size > limit) throw new CaseError("The file is over the upload limit.");
       const bytes = await file.arrayBuffer();
       if (!auth.isWorkbench() || !/\.(pdf|pcap)$/i.test(file.name)) decode(new Uint8Array(bytes));
@@ -724,6 +724,7 @@ export function client(signal: AbortSignal, { owner_scope: owner, session_id }: 
           await requireWrite();
           const body = new FormData();
           body.append("file", file);
+          onAttempt?.(file);
           const staged = await read(signal, `${base}/${item.id}/artifacts?expected_revision=${expected}`, artifact, {
             method: "POST",
             headers: { "Idempotency-Key": key },

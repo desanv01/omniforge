@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CaseError, digest, verify } from "@/features/cases/client";
 import { date, Notice, ScrollTarget } from "@/features/cases/common";
+import { counted } from "@/features/cases/count";
 
 import type { Stage } from "../stage-client";
 import {
@@ -55,7 +56,7 @@ function Assessment({ quality }: { quality: Opened["quality"] }) {
   return (
     <span>
       {quality.outcome.replaceAll("_", " ")} ·{" "}
-      {assessed ? `${quality.findings} findings` : quality.reason?.replaceAll("_", " ")} · {quality.method}{" "}
+      {assessed ? counted(quality.findings, "finding") : quality.reason?.replaceAll("_", " ")} · {quality.method}{" "}
       {quality.version}
     </span>
   );
@@ -66,7 +67,7 @@ function ProofView({ before, candidate }: { before: Opened; candidate: Preview }
   return (
     <section className="min-w-0 space-y-3" aria-label="Copy comparison">
       <h5 className="font-semibold">
-        Revision {candidate.revision} · {candidate.changed_lines} changed lines
+        Revision {candidate.revision} · {counted(candidate.changed_lines, "changed line")}
       </h5>
       <p>{candidate.reason}</p>
       <div className="grid min-w-0 gap-3 lg:grid-cols-2">
@@ -86,7 +87,7 @@ function ProofView({ before, candidate }: { before: Opened; candidate: Preview }
       <ol className="space-y-1">
         {candidate.spans.map((span) => (
           <li key={span.start_byte}>
-            Replace bytes [{span.start_byte}, {span.end_byte}) with {span.replacement_bytes} bytes
+            Replace bytes [{span.start_byte}, {span.end_byte}) with {counted(span.replacement_bytes, "byte")}
           </li>
         ))}
       </ol>

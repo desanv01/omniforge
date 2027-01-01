@@ -129,6 +129,7 @@ test("case research verifies duplicate origins and retires corrected notes", asy
   await button(page, "Save research note").press("Enter");
   await sent;
   await expect(page.getByRole("timer").filter({ hasText: /[1-9]\d* s elapsed/ })).toBeInViewport();
+  await expect(page.getByText(/Save or cancel the current edit/)).toHaveCount(0);
   // Headless tabs do not reliably background each other. Force the same
   // visibility signal while the response is held, then restore the browser property.
   await page.evaluate(() => {

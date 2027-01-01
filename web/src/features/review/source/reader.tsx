@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CaseError, digest, verify } from "@/features/cases/client";
 import { ScrollTarget, size } from "@/features/cases/common";
+import { counted } from "@/features/cases/count";
 
 import type { Stage } from "../stage-client";
 import { type Citation, type Member, type Passage, passage, pinOf, type Scan } from "./contracts";
@@ -187,7 +188,9 @@ export function Reader({
         )}
         {detail && detail.locations.length > 0 && (
           <details>
-            <summary className="cursor-pointer">Source structure · {detail.locations.length} locations</summary>
+            <summary className="cursor-pointer">
+              Source structure · {counted(detail.locations.length, "location")}
+            </summary>
             <ul className="max-h-52 divide-y overflow-y-auto">
               {detail.locations.map((item) => (
                 <li key={`${item.kind}/${item.start_byte}/${item.end_byte}`}>

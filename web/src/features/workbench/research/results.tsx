@@ -3,6 +3,7 @@ import { useState } from "react";
 import { BookOpen, Network, Table2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { counted } from "@/features/cases/count";
 
 import { type Coverage, type Hit, modes, pageSize, type Results } from "./data";
 
@@ -17,12 +18,12 @@ export function CoverageList({ rows }: { rows: Coverage }) {
         {rows.map((row) => (
           <li key={row.association_id} className="space-y-1 py-2">
             <p>
-              <bdi className="font-medium">{row.name}</bdi> · {row.status.replaceAll("_", " ")} · {row.passages}{" "}
-              passages
+              <bdi className="font-medium">{row.name}</bdi> · {row.status.replaceAll("_", " ")} ·{" "}
+              {counted(row.passages, "passage")}
             </p>
             <p>
               {row.extractor} · Revision {row.association_revision}
-              {row.pages > 0 && <> · {row.pages} pages</>}
+              {row.pages > 0 && <> · {counted(row.pages, "page")}</>}
             </p>
             {!!row.no_text_pages.length && <p>No text or scan · pages {row.no_text_pages.join(", ")}</p>}
             {!!row.unreadable_pages.length && <p>Unreadable pages · {row.unreadable_pages.join(", ")}</p>}
@@ -100,7 +101,7 @@ export function ResultViews({ data, open, turn }: { data: Results; open: Open; t
     <section aria-label="Research results" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">
-          {modes[data.mode]} · {data.total} results
+          {modes[data.mode]} · {counted(data.total, "result")}
         </h4>
         {data.hits.length > 0 && (
           <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
