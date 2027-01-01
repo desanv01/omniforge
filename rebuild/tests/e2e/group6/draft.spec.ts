@@ -70,8 +70,26 @@ test("an interrupted upload check keeps the attempted file distinct from a new s
   await expect(evidence).toContainText("No files selected");
   await page.reload();
   await expect(evidence.getByText("1 origin", { exact: true })).toBeVisible();
-  await picker.setInputFiles({ ...file, name: "new.txt" });
+  // Only the valid first entry reaches the write boundary. The next two files stay queued.
+  let uploads = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/artifacts")) uploads++;
+  });
+  await picker.setInputFiles([
+    { ...file, name: "new.txt", buffer: Buffer.from("Second original.") },
+    { ...file, name: "invalid.txt", buffer: Buffer.from([0xff]) },
+    { ...file, name: "later.txt" },
+  ]);
   await expect(evidence).toContainText("Not uploaded");
+  await button(page, "Upload evidence").click();
+  await expect(page.getByText(/not complete UTF-8 text/)).toBeVisible();
+  await expect(evidence.getByText("2 origins", { exact: true })).toBeVisible();
+  await expect(evidence).toContainText(/2 selected .*Not uploaded/);
+  await expect(evidence).not.toContainText("Check first upload result");
+  await button(page, "Remove invalid.txt from selection").click();
+  await expect(button(page, "Remove later.txt from selection")).toBeVisible();
+  await expect(evidence).toContainText(/1 selected .*Not uploaded/);
+  expect(uploads).toBe(1);
   await evidence.getByRole("button", { name: "Clear", exact: true }).click();
   expect(errors).toEqual([]);
 });

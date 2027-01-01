@@ -14,9 +14,16 @@ test("Home Switch searches a single authorized case snapshot, restores mobile fo
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
   const trigger = page.getByRole("button", { name: "Toggle Sidebar", exact: true });
   for (const width of [320, 360, 390]) {
-    await page.setViewportSize({ width, height: 720 });
+    await page.setViewportSize({ width, height: width === 320 ? 460 : 720 });
     await trigger.press("Enter");
-    await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeVisible();
+    const drawer = page.getByRole("dialog", { name: "Sidebar" });
+    await expect(drawer).toBeVisible();
+    const lastLink = drawer.getByRole("link", { name: "Historical cases", exact: true });
+    await lastLink.focus();
+    await expect(lastLink).toBeFocused();
+    await expect(lastLink).toHaveCSS("outline-style", "solid");
+    await expect(lastLink).toHaveCSS("outline-offset", "-3px");
+    await expect(drawer.getByRole("link", { name: "Cases", exact: true })).toHaveCSS("outline-style", "none");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
